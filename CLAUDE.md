@@ -385,10 +385,22 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `user://test_menu_saves`). Admite cuatro capturas tras `--`.
 - **Exportar a Windows**: `export_presets.cfg` tiene el preset «Windows Desktop» (incluye
   `data/*.json`, excluye `tests/*`, pck incrustado en el .exe, salida en `build/windows/`, carpeta
-  ignorada por git). Hacen falta las **plantillas de exportación** de la misma versión (4.7.2): en
-  el editor, *Editor → Administrar plantillas de exportación → Descargar e instalar*, o descargar
-  el `.tpz` de la página de Godot e instalarlo desde ese mismo diálogo (quedan en
-  `%APPDATA%/Godot/export_templates/4.7.2.stable/`). Después:
+  ignorada por git).
+
+  **Lo único que hay que instalar (una vez por equipo)** son las *export templates* de Godot
+  **4.7.2 estándar** (no las de .NET): son los ejecutables base sobre los que Godot pega el juego.
+  No van en el proyecto ni en git. Dos formas:
+
+  1. Desde el editor: abrir `Godot_v4.7.2-stable_win64.exe` (el de la carpeta de Godot, no el
+     `_console`), abrir este proyecto y en el menú *Editor → Manage Export Templates…*
+     (*Administrar plantillas de exportación…*) pulsar *Download and Install*.
+  2. A mano: en la web de Godot, descargar el archivo `Godot_v4.7.2-stable_export_templates.tpz`
+     (enlace «Export templates» de la versión 4.7.2 estándar) y, en ese mismo diálogo del editor,
+     pulsar *Install from File* y elegir el `.tpz`.
+
+  Quedan en `%APPDATA%\Godot\export_templates\4.7.2.stable\`; para Windows hacen falta
+  `windows_release_x86_64.exe` y `windows_debug_x86_64.exe`. Si la carpeta no existe o la versión
+  no coincide exactamente, `--export-release` falla con «No export template found». Después:
 
   ```bash
   "$GODOT" --headless --path . --export-release "Windows Desktop" build/windows/HotelTycoon.exe

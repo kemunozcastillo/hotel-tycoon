@@ -354,3 +354,47 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   Al cargar se rehace toda la vista (`main.gd`: `_build()`) y se conservan la cámara y el modo de
   paredes. Un archivo roto o inexistente avisa y no cambia nada.
 - Reloj: `Espacio` pausa, `1` / `2` / `3` velocidades.
+
+## Pantalla de inicio, partidas y exportación
+
+- **Pantalla de inicio** (`ui/start_menu.tscn` + `StartMenu`, escena principal en `project.godot`):
+  Continuar (la partida más reciente; desactivado si no hay ninguna), Nueva partida (elige ranura),
+  Cargar partida y Salir. La partida se carga y se **valida en el menú** (`SaveGame.load_slot`)
+  antes de cambiar de escena; si falla, avisa y se queda en el menú. Entra en la partida con
+  `change_scene_to_node` pasando a `view/main.gd` (`HotelGame`) `initial_state` (null = partida
+  nueva), `current_slot` y `save_directory`.
+- **Ranuras** (`sim/save_slots.gd`, `SaveSlots`): 5 del jugador más el autoguardado (`auto`,
+  compartido por todas). La ranura 1 es `SaveGame.MANUAL_SLOT` (`manual.json`, la de antes, y la
+  que usa F5 si se arranca `view/main.tscn` directamente); las demás `slot_2`..`slot_5`. El formato
+  de archivo no cambia. `SaveSlots.describe/list_all` resumen cada archivo (día y hora de juego,
+  saldo, fecha; vacía o dañada) y `most_recent` elige qué se continúa (con la misma fecha gana la
+  ranura del jugador de número más bajo). Textos en `ui/save_slot_texts.gd`. `SlotPicker` es la
+  lista de ranuras del menú de inicio y de la pausa: empezar o guardar sobre una ranura ocupada por
+  otra partida pide confirmación en la propia lista.
+- **En la partida**: F5 guarda en `current_slot` y F9 la vuelve a cargar (Mayús+F9, el
+  autoguardado). Tras cargar el autoguardado desde el menú la partida no tiene ranura: F5 abre la
+  pausa para elegir una.
+- **Menú de pausa** (`ui/pause_menu.gd`, `PauseMenu`, lo crea `main.gd` en `_build()`): `Esc` en
+  cascada: primero cancela el arrastre, luego deselecciona la herramienta (`BuildController` marca
+  el evento como usado y expone `has_cancelable_action()`), y solo si no hay nada de eso abre la
+  pausa. Pausa el árbol (`get_tree().paused`; el reloj se para) y el menú sigue vivo con
+  `process_mode = ALWAYS`. Volver al juego, Guardar (elige ranura) y Menú principal (lo no guardado
+  se pierde). Dentro, `Esc` vuelve atrás.
+- Verificación con ventana propia: `tests/menu_check.gd` (Nueva partida, Esc en cascada, guardar
+  desde la pausa, Continuar, Cargar, confirmar al sustituir, archivo roto; usa
+  `user://test_menu_saves`). Admite cuatro capturas tras `--`.
+- **Exportar a Windows**: `export_presets.cfg` tiene el preset «Windows Desktop» (incluye
+  `data/*.json`, excluye `tests/*`, pck incrustado en el .exe, salida en `build/windows/`, carpeta
+  ignorada por git). Hacen falta las **plantillas de exportación** de la misma versión (4.7.2): en
+  el editor, *Editor → Administrar plantillas de exportación → Descargar e instalar*, o descargar
+  el `.tpz` de la página de Godot e instalarlo desde ese mismo diálogo (quedan en
+  `%APPDATA%/Godot/export_templates/4.7.2.stable/`). Después:
+
+  ```bash
+  "$GODOT" --headless --path . --export-release "Windows Desktop" build/windows/HotelTycoon.exe
+  ```
+
+  Sin plantillas se puede comprobar el contenido con `--export-pack "Windows Desktop"
+  build/windows/HotelTycoon.pck` y arrancarlo con `"$GODOT" --main-pack build/windows/HotelTycoon.pck`.
+  El juego exportado guarda en la misma carpeta `user://` que el editor
+  (`%APPDATA%/Godot/app_userdata/Hotel-Tycoon/saves`).

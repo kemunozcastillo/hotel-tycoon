@@ -85,6 +85,11 @@ func select_room_type(type_id: StringName) -> void:
 		room_type_selected.emit(type_id)
 
 
+## Si Esc tiene algo que cancelar: un arrastre en curso o una herramienta elegida.
+func has_cancelable_action() -> bool:
+	return _stroke_button != 0 or current_tool != Tool.NONE
+
+
 func is_dragging_shape() -> bool:
 	return _stroke_button != 0 and _shape_mode
 
@@ -100,10 +105,13 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif button.button_index == _stroke_button:
 			_end_stroke()
 	elif event.is_action_pressed("ui_cancel"):
+		if not has_cancelable_action():
+			return # Esc no tiene uso aquí: lo atiende el menú de pausa.
 		if _stroke_button != 0:
 			_cancel_stroke()
 		else:
 			set_tool(Tool.NONE)
+		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_DELETE:
 		if current_tool == Tool.AGENT and selected_agent_id != 0:
 			_state.agents.remove(selected_agent_id)

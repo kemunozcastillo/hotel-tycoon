@@ -260,10 +260,10 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          PiecePiles (montones de piezas),
          EconomyRules / Ledger / BuildItem / PlacedPieces / Inventory / BuildOp / BuildQuote /
          Economy (dinero, costes, inventario y pagos), StorageCapacity (capacidad del almacén),
-         SaveGame / SaveReader (guardar y cargar la partida),
+         SaveGame / SaveReader (guardar y cargar la partida), SaveSlots (ranuras de partida),
          TerrainType / TerrainCatalog / TerrainGenerator (terreno exterior),
          GameClock, GameState (raíz de la simulación)
-view/    main.tscn/main.gd (escena principal), IsoProjection (única que conoce el rombo 64x32),
+view/    main.tscn/main.gd (`HotelGame`, la partida), IsoProjection (única que conoce el rombo 64x32),
          TilesetFactory (arte provisional por código), LevelView (TileMapLayer), GridLines,
          IsoCamera, CellCursor, ShapePreview, RoomOverlay, EntranceLayer, PilesLayer (montones),
          AgentsLayer / AgentView (uniformes del personal),
@@ -274,7 +274,8 @@ ui/      BuildToolbar (herramientas, paleta de tipos y Agente), WallModeBar, Roo
          (día, hora y velocidad), MoneyTexts (importes y textos de dinero), MoneyButton (saldo),
          FinancePanel, NoticeLabel (avisos), RemovalModeBar (Vender/Guardar), InventoryPanel,
          StaffPanel (contratar, despedir, avisos de cobertura), ScheduleEditor (horario 7 x 24),
-         StaffTexts (textos del personal)
+         StaffTexts (textos del personal), StartMenu (pantalla de inicio, escena principal),
+         PauseMenu, SlotPicker, SaveSlotTexts y MenuStyle (menús y ranuras de partida)
 data/    room_types.json (tipos de habitación, requisitos, precios de estancia, mantenimiento y
          capacidad de almacén),
          economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
@@ -453,8 +454,66 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   (con lo que ocupan los montones y lo que llevan los operarios), piezas nuevas y usadas con su
   valor y un botón para venderlas, más «Vender montones» si hay piezas esperando al operario. Para guardar piezas hace falta una habitación **Almacén** operativa (botón Almacén de
   la barra); la vista previa avisa de las piezas que no caben y se venden.
-- Partida: `F5` guarda, `F9` carga (sustituye la partida actual sin pedir confirmación) y
-  `Mayús+F9` carga el autoguardado, que se escribe solo al empezar cada día de juego en otra ranura.
+- Partida: el juego arranca en la pantalla de inicio (Continuar, Nueva partida, Cargar, Salir).
+  `F5` guarda en la ranura de la partida, `F9` la carga (sustituye la partida actual sin pedir
+  confirmación) y `Mayús+F9` carga el autoguardado, que se escribe solo al empezar cada día de juego en otra ranura.
   Al cargar se rehace toda la vista (`main.gd`: `_build()`) y se conservan la cámara y el modo de
-  paredes. Un archivo roto o inexistente avisa y no cambia nada.
+  paredes. Un archivo roto o inexistente avisa y no cambia nada. `Esc`, si no cancela nada de la
+  construcción, abre el menú de pausa (ver «Pantalla de inicio, partidas y exportación»).
 - Reloj: `Espacio` pausa, `1` / `2` / `3` velocidades.
+
+## Pantalla de inicio, partidas y exportación
+
+- **Pantalla de inicio** (`ui/start_menu.tscn` + `StartMenu`, escena principal en `project.godot`):
+  Continuar (la partida más reciente; desactivado si no hay ninguna), Nueva partida (elige ranura),
+  Cargar partida y Salir. La partida se carga y se **valida en el menú** (`SaveGame.load_slot`)
+  antes de cambiar de escena; si falla, avisa y se queda en el menú. Entra en la partida con
+  `change_scene_to_node` pasando a `view/main.gd` (`HotelGame`) `initial_state` (null = partida
+  nueva), `current_slot` y `save_directory`.
+- **Ranuras** (`sim/save_slots.gd`, `SaveSlots`): 5 del jugador más el autoguardado (`auto`,
+  compartido por todas). La ranura 1 es `SaveGame.MANUAL_SLOT` (`manual.json`, la de antes, y la
+  que usa F5 si se arranca `view/main.tscn` directamente); las demás `slot_2`..`slot_5`. El formato
+  de archivo no cambia. `SaveSlots.describe/list_all` resumen cada archivo (día y hora de juego,
+  saldo, fecha; vacía o dañada) y `most_recent` elige qué se continúa (con la misma fecha gana la
+  ranura del jugador de número más bajo). Textos en `ui/save_slot_texts.gd`. `SlotPicker` es la
+  lista de ranuras del menú de inicio y de la pausa: empezar o guardar sobre una ranura ocupada por
+  otra partida pide confirmación en la propia lista.
+- **En la partida**: F5 guarda en `current_slot` y F9 la vuelve a cargar (Mayús+F9, el
+  autoguardado). Tras cargar el autoguardado desde el menú la partida no tiene ranura: F5 abre la
+  pausa para elegir una.
+- **Menú de pausa** (`ui/pause_menu.gd`, `PauseMenu`, lo crea `main.gd` en `_build()`): `Esc` en
+  cascada: primero cancela el arrastre, luego deselecciona la herramienta (`BuildController` marca
+  el evento como usado y expone `has_cancelable_action()`), y solo si no hay nada de eso abre la
+  pausa. Pausa el árbol (`get_tree().paused`; el reloj se para) y el menú sigue vivo con
+  `process_mode = ALWAYS`. Volver al juego, Guardar (elige ranura) y Menú principal (lo no guardado
+  se pierde). Dentro, `Esc` vuelve atrás.
+- Verificación con ventana propia: `tests/menu_check.gd` (Nueva partida, Esc en cascada, guardar
+  desde la pausa, Continuar, Cargar, confirmar al sustituir, archivo roto; usa
+  `user://test_menu_saves`). Admite cuatro capturas tras `--`.
+- **Exportar a Windows**: `export_presets.cfg` tiene el preset «Windows Desktop» (incluye
+  `data/*.json`, excluye `tests/*`, pck incrustado en el .exe, salida en `build/windows/`, carpeta
+  ignorada por git).
+
+  **Lo único que hay que instalar (una vez por equipo)** son las *export templates* de Godot
+  **4.7.2 estándar** (no las de .NET): son los ejecutables base sobre los que Godot pega el juego.
+  No van en el proyecto ni en git. Dos formas:
+
+  1. Desde el editor: abrir `Godot_v4.7.2-stable_win64.exe` (el de la carpeta de Godot, no el
+     `_console`), abrir este proyecto y en el menú *Editor → Manage Export Templates…*
+     (*Administrar plantillas de exportación…*) pulsar *Download and Install*.
+  2. A mano: en la web de Godot, descargar el archivo `Godot_v4.7.2-stable_export_templates.tpz`
+     (enlace «Export templates» de la versión 4.7.2 estándar) y, en ese mismo diálogo del editor,
+     pulsar *Install from File* y elegir el `.tpz`.
+
+  Quedan en `%APPDATA%\Godot\export_templates\4.7.2.stable\`; para Windows hacen falta
+  `windows_release_x86_64.exe` y `windows_debug_x86_64.exe`. Si la carpeta no existe o la versión
+  no coincide exactamente, `--export-release` falla con «No export template found». Después:
+
+  ```bash
+  "$GODOT" --headless --path . --export-release "Windows Desktop" build/windows/HotelTycoon.exe
+  ```
+
+  Sin plantillas se puede comprobar el contenido con `--export-pack "Windows Desktop"
+  build/windows/HotelTycoon.pck` y arrancarlo con `"$GODOT" --main-pack build/windows/HotelTycoon.pck`.
+  El juego exportado guarda en la misma carpeta `user://` que el editor
+  (`%APPDATA%/Godot/app_userdata/Hotel-Tycoon/saves`).

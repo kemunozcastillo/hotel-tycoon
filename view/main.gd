@@ -1,3 +1,4 @@
+class_name HotelGame
 extends Node2D
 ## Escena principal: crea la simulación y la conecta con la vista. Se construye por código.
 
@@ -40,11 +41,18 @@ var save_directory: String = SaveGame.SAVE_DIR
 ## Si se guarda sola, en la ranura de autoguardado, al empezar cada día de juego.
 var autosave_enabled: bool = true
 var _autosave_day: int = 0
+## Ranura de partida en la que guarda F5 y que carga F9 (la elige la pantalla de inicio). Vacía tras
+## cargar el autoguardado desde el menú: entonces F5 abre el menú de pausa para elegir ranura.
+var current_slot: StringName = SaveGame.MANUAL_SLOT
+## Estado con el que empezar (lo pone la pantalla de inicio al cargar una partida); null = nueva.
+var initial_state: GameState = null
+var pause_menu: PauseMenu
 
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(BACKGROUND_COLOR)
-	state = GameState.new_hotel_game()
+	state = initial_state if initial_state != null else GameState.new_hotel_game()
+	initial_state = null
 	_build()
 
 
@@ -191,6 +199,10 @@ func _build() -> void:
 	state.staff.hire_failed.connect(_on_hire_failed)
 	state.staff.schedule_rejected.connect(_on_schedule_rejected)
 
+	pause_menu = PauseMenu.new()
+	add_child(pause_menu)
+	pause_menu.setup(self)
+
 
 func _process(delta: float) -> void:
 	state.tick(delta)
@@ -285,8 +297,9 @@ func _refresh_hovered_room() -> void:
 
 ## Atajos: Espacio pausa/reanuda el reloj; 1, 2 y 3 eligen la velocidad; C cambia el modo de
 ## visualización de las paredes; F abre y cierra las finanzas; I el inventario; P el personal;
-## V alterna entre vender y guardar lo que se quita; F5 guarda la partida, F9 la carga y Mayús+F9
-## carga el autoguardado.
+## V alterna entre vender y guardar lo que se quita; F5 guarda la partida en su ranura, F9 la carga
+## y Mayús+F9 carga el autoguardado. Esc (cuando no cancela nada de la construcción) lo atiende
+## PauseMenu.
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
@@ -295,9 +308,12 @@ func _unhandled_key_input(event: InputEvent) -> void:
 		KEY_F:
 			finance_panel.toggle()
 		KEY_F5:
-			save_game()
+			if current_slot.is_empty():
+				pause_menu.open_save_picker()
+			else:
+				save_game(current_slot)
 		KEY_F9:
-			load_game(SaveGame.AUTO_SLOT if key.shift_pressed else SaveGame.MANUAL_SLOT)
+			load_game(SaveGame.AUTO_SLOT if key.shift_pressed else current_slot)
 		KEY_I:
 			inventory_panel.toggle()
 		KEY_P:

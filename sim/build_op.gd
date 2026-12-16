@@ -13,6 +13,15 @@ var edge: Edge = null
 var new_floor: CellTypes.FloorType = CellTypes.FloorType.NONE
 var new_edge: CellTypes.EdgeType = CellTypes.EdgeType.NONE
 
+## Variante mueble (`is_floor` es false y no hay `edge`): coloca `furniture_type` en `origin` con
+## `rotation`, o retira el mueble `furniture_id` (0 = se coloca uno). Al retirar, `origin` es el
+## origen del mueble (donde queda su montón).
+var is_furniture: bool = false
+var furniture_type: FurnitureType = null
+var origin: Vector2i = Vector2i.ZERO
+var rotation: int = 0
+var furniture_id: int = 0
+
 ## La pieza que se retira (BuildItem.Kind, o -1 si no había) y en qué estado está.
 var freed_kind: int = -1
 var freed_condition: BuildItem.Condition = BuildItem.Condition.USED

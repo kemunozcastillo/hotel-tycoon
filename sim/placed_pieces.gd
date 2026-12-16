@@ -16,16 +16,19 @@ class Record:
 	var used: bool = false
 
 
+var _grid: GridMap2D
 var _clock: GameClock
 var _rules: EconomyRules
 var _records: Dictionary = {} # clave -> Record
 
 
 func _init(grid: GridMap2D, clock: GameClock, rules: EconomyRules) -> void:
+	_grid = grid
 	_clock = clock
 	_rules = rules
 	grid.cell_changed.connect(_on_cell_changed.bind(grid))
 	grid.edge_changed.connect(_on_edge_changed.bind(grid))
+	grid.furniture_changed.connect(_on_furniture_changed.bind(grid))
 
 
 ## Estado del suelo de la celda (USADA si no hay registro).
@@ -36,6 +39,15 @@ func floor_condition(cell: Vector2i, level: int) -> BuildItem.Condition:
 ## Estado de la pared o puerta de la arista (USADA si no hay registro).
 func edge_condition(edge: Edge, level: int) -> BuildItem.Condition:
 	return _condition_of(_edge_key(edge, level))
+
+
+## Estado del mueble con ese id (USADA si no hay registro).
+func furniture_condition(id: int) -> BuildItem.Condition:
+	return _condition_of(_furniture_key(id))
+
+
+func mark_furniture_used(id: int) -> void:
+	_mark_used(_furniture_key(id))
 
 
 func mark_floor_used(cell: Vector2i, level: int) -> void:
@@ -73,6 +85,22 @@ func _floor_key(cell: Vector2i, level: int) -> Vector4i:
 ## Una arista solo tiene una pieza a la vez (pared o puerta), así que el tipo no entra en la clave.
 func _edge_key(edge: Edge, level: int) -> Vector4i:
 	return Vector4i(level, edge.cell.x, edge.cell.y, 1 + edge.axis)
+
+
+## La clave lleva el nivel del mueble (0 si ya no existe, caso en que tampoco hay registro).
+func _furniture_key(id: int, level: int = -1) -> Vector4i:
+	if level < 0:
+		var item: PlacedFurniture = _grid.get_furniture_by_id(id)
+		level = item.level if item != null else 0
+	return Vector4i(level, id, 0, 3)
+
+
+func _on_furniture_changed(item: PlacedFurniture, _level: int, grid: GridMap2D) -> void:
+	var key: Vector4i = _furniture_key(item.id, item.level)
+	if grid.get_furniture_by_id(item.id) != null:
+		_stamp(key)
+	else:
+		_records.erase(key)
 
 
 func _on_cell_changed(cell: Vector2i, level: int, grid: GridMap2D) -> void:
@@ -127,5 +155,5 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 		record.used = row[5] as bool
 		var key := Vector4i(
 			reader.as_int(row[0], where + "[0]", -64, 64), reader.as_int(row[1], where + "[1]", 0, 4096),
-			reader.as_int(row[2], where + "[2]", 0, 4096), reader.as_int(row[3], where + "[3]", 0, 2))
+			reader.as_int(row[2], where + "[2]", 0, 4096), reader.as_int(row[3], where + "[3]", 0, 3))
 		_records[key] = record

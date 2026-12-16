@@ -21,12 +21,16 @@ signal funds_insufficient(required_balance: int, balance: int)
 ## se deja en un montón de aquí (ver `_pile_cell`) para que un operario lo lleve al almacén. Esas
 ## piezas ya ocupan sitio y no se pueden usar para construir, ni siquiera en la misma orden.
 var pile_sink: PiecePiles = null
+## Los montones del mapa (los pone GameState siempre): un mueble no se coloca sobre un montón.
+var piles: PiecePiles = null
 
 var _grid: GridMap2D
 var _rules: EconomyRules
 var _ledger: Ledger
 var _inventory: Inventory
 var _pieces: PlacedPieces
+## El id del último mueble que colocó `_apply_to_grid` (para marcarlo como usado).
+var _last_placed_id: int = 0
 
 
 func _init(grid: GridMap2D, rules: EconomyRules, ledger: Ledger, inventory: Inventory, pieces: PlacedPieces) -> void:
@@ -72,6 +76,27 @@ func clear_edge(edge: Edge, level: int) -> bool:
 	return execute(plan_clear_edge(edge, level)) > 0
 
 
+# --- Muebles ----------------------------------------------------------------------------------
+
+## Coloca un mueble (`type_id` del catálogo). Devuelve false si no existe el tipo, no se cumplen
+## las reglas de colocación (ver FurniturePlacement) o no hay dinero.
+func place_furniture(type_id: StringName, origin: Vector2i, rotation: int, level: int) -> bool:
+	var type: FurnitureType = _grid.furniture.get_type(type_id)
+	if type == null:
+		return false
+	return execute(plan_place_furniture(type, origin, rotation, level)) > 0
+
+
+## Quita un mueble (se vende o se guarda según el modo de retirada).
+func remove_furniture(id: int) -> bool:
+	return execute(plan_remove_furniture(id)) > 0
+
+
+## El motivo por el que no se puede colocar (NONE si se puede).
+func placement_problem(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> FurniturePlacement.Problem:
+	return FurniturePlacement.check(_grid, piles, type, origin, rotation, level)
+
+
 # --- Comandos de forma (rectángulos) ----------------------------------------------------
 
 ## Pone suelo en todas las celdas del rectángulo. Devuelve cuántas cambiaron.
@@ -109,12 +134,34 @@ func demolish_room(rect: Rect2i, level: int) -> int:
 
 # --- Planes (listas de operaciones) -----------------------------------------------------------
 
+func plan_place_furniture(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> Array[BuildOp]:
+	if placement_problem(type, origin, rotation, level) != FurniturePlacement.Problem.NONE:
+		return []
+	var op := BuildOp.new()
+	op.level = level
+	op.is_floor = false
+	op.is_furniture = true
+	op.furniture_type = type
+	op.origin = origin
+	op.rotation = posmod(rotation, 4)
+	op.needed_kind = _inventory.kinds.furniture_kind(type)
+	return _single(op)
+
+
+func plan_remove_furniture(id: int) -> Array[BuildOp]:
+	return _single(_furniture_removal_op(_grid.get_furniture_by_id(id)))
+
+
 func plan_place_floor(cell: Vector2i, level: int, type: CellTypes.FloorType = CellTypes.FloorType.BASIC) -> Array[BuildOp]:
 	return _single(_floor_op(cell, level, type))
 
 
 func plan_remove_floor(cell: Vector2i, level: int) -> Array[BuildOp]:
-	return _single(_floor_op(cell, level, CellTypes.FloorType.NONE))
+	var op: BuildOp = _floor_op(cell, level, CellTypes.FloorType.NONE)
+	var cells: Array[Vector2i] = []
+	if op != null:
+		cells.append(cell)
+	return _with_furniture_removals(cells, [op], level)
 
 
 func plan_place_wall(edge: Edge, level: int) -> Array[BuildOp]:
@@ -149,10 +196,14 @@ func plan_fill_rect_floor(rect: Rect2i, level: int) -> Array[BuildOp]:
 
 
 func plan_clear_rect_floor(rect: Rect2i, level: int) -> Array[BuildOp]:
-	var ops: Array[BuildOp] = []
+	var cells: Array[Vector2i] = []
+	var floor_ops: Array[BuildOp] = []
 	for cell: Vector2i in GridShapes.rect_cells(rect):
-		_append(ops, _floor_op(cell, level, CellTypes.FloorType.NONE))
-	return ops
+		var op: BuildOp = _floor_op(cell, level, CellTypes.FloorType.NONE)
+		if op != null:
+			cells.append(cell)
+			floor_ops.append(op)
+	return _with_furniture_removals(cells, floor_ops, level)
 
 
 func plan_outline_rect_walls(rect: Rect2i, level: int) -> Array[BuildOp]:
@@ -279,6 +330,8 @@ func _edge_op(edge: Edge, level: int, type: CellTypes.EdgeType) -> BuildOp:
 		return null
 	if type != CellTypes.EdgeType.NONE and not _grid.is_buildable_edge(edge, level):
 		return null
+	if type != CellTypes.EdgeType.NONE and _splits_furniture(edge, level):
+		return null # no se pone una pared entre dos celdas de un mismo mueble
 	var op := BuildOp.new()
 	op.level = level
 	op.is_floor = false
@@ -291,10 +344,52 @@ func _edge_op(edge: Edge, level: int, type: CellTypes.EdgeType) -> BuildOp:
 	return op
 
 
+## true si la arista separa dos celdas del mismo mueble.
+func _splits_furniture(edge: Edge, level: int) -> bool:
+	var cells: Array[Vector2i] = edge.cells()
+	if cells.size() != 2 or not _grid.in_bounds(cells[0]) or not _grid.in_bounds(cells[1]):
+		return false
+	var a: PlacedFurniture = _grid.get_furniture_at(cells[0], level)
+	return a != null and a == _grid.get_furniture_at(cells[1], level)
+
+
+func _furniture_removal_op(item: PlacedFurniture) -> BuildOp:
+	if item == null:
+		return null
+	var op := BuildOp.new()
+	op.level = item.level
+	op.is_floor = false
+	op.is_furniture = true
+	op.furniture_type = item.type
+	op.origin = item.origin
+	op.rotation = item.rotation
+	op.furniture_id = item.id
+	op.freed_kind = _inventory.kinds.furniture_kind(item.type)
+	op.freed_condition = _pieces.furniture_condition(item.id)
+	return op
+
+
+## Las operaciones de quitar suelo precedidas de la retirada de cada mueble que ocupa alguna de
+## `cells` (una sola vez por mueble).
+func _with_furniture_removals(cells: Array[Vector2i], floor_ops: Array, level: int) -> Array[BuildOp]:
+	var ops: Array[BuildOp] = []
+	var seen: Dictionary = {}
+	for cell: Vector2i in cells:
+		var item: PlacedFurniture = _grid.get_furniture_at(cell, level)
+		if item != null and not seen.has(item.id):
+			seen[item.id] = true
+			_append(ops, _furniture_removal_op(item))
+	for op: Variant in floor_ops:
+		_append(ops, op as BuildOp)
+	return ops
+
+
 ## Dónde queda el montón de lo que retira `op`: un suelo, en su celda; una pared o puerta, en la
 ## celda que posee la arista si se puede pisar y si no en la otra (salvo que la otra quede fuera
 ## del mapa). Se mira antes de aplicar `op`, con el mapa como lo dejaron las operaciones anteriores.
 func _pile_cell(op: BuildOp) -> Vector2i:
+	if op.is_furniture:
+		return op.origin
 	if op.is_floor:
 		return op.cell
 	if _grid.is_walkable(op.edge.cell, op.level):
@@ -306,13 +401,22 @@ func _pile_cell(op: BuildOp) -> Vector2i:
 
 
 func _apply_to_grid(op: BuildOp) -> bool:
+	if op.is_furniture:
+		if op.furniture_id > 0:
+			return _grid.remove_furniture(op.furniture_id)
+		var item: PlacedFurniture = _grid.add_furniture(op.furniture_type, op.origin, op.rotation, op.level)
+		_last_placed_id = item.id if item != null else 0
+		return item != null
 	if op.is_floor:
 		return _grid.set_floor_type(op.cell, op.level, op.new_floor)
 	return _grid.set_edge_type(op.edge, op.level, op.new_edge)
 
 
 func _mark_used(op: BuildOp) -> void:
-	if op.is_floor:
+	if op.is_furniture:
+		if _last_placed_id > 0:
+			_pieces.mark_furniture_used(_last_placed_id)
+	elif op.is_floor:
 		_pieces.mark_floor_used(op.cell, op.level)
 	else:
 		_pieces.mark_edge_used(op.edge, op.level)

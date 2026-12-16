@@ -39,6 +39,10 @@ func _initialize() -> void:
 	await _frames(5)
 
 	var camera: IsoCamera = main.camera
+	# El ratón real no debe salir en las capturas (cursor de celda ni paneles de información).
+	main.cursor.visible = false
+	main.room_info_panel.visible = false
+	main.agent_info_panel.visible = false
 	var shots: Array = [
 		# [nombre, centro (celda), zoom, modo de paredes, HUD visible]
 		["overview_cutaway", Vector2(16, 17), 0.9, WallViewMode.Mode.CUTAWAY, true],

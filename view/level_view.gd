@@ -3,6 +3,10 @@ extends Node2D
 ## Representación visual de un nivel de GridMap2D. Solo lee el mapa y reacciona a sus
 ## señales; nunca modifica la simulación.
 ##
+## El suelo de cada celda se dibuja con el acabado que el estilo (`ArtStyle`) da al tipo de su
+## habitación (moqueta en los dormitorios, baldosa en los baños...) o, sin habitación con tipo, con
+## el de por defecto. Para eso escucha al RoomRegistry (opcional: sin él, todo con el de por defecto).
+##
 ## Capas (de atrás hacia delante): terreno exterior, rejilla, suelo y un contenedor ordenado por Y
 ## con las paredes y las entidades (agentes). Las paredes comparten una sola capa con ordenación por
 ## Y, y las entidades se ordenan con ellas, para que lo que está delante tape a lo que está detrás.
@@ -22,11 +26,19 @@ var _lines: GridLines
 var _ground: TileMapLayer
 var _entities: Node2D
 var _walls: TileMapLayer
+var _rooms: RoomRegistry
+## Lo que se sabe de las habitaciones por sus señales (no se pregunta al registro al pintar una
+## celda: eso lo obligaría a recalcular en mitad de una construcción). Celdas de cada habitación
+## (id -> Array[Vector2i]), dueña de cada celda (celda -> id) y acabado de cada una (id -> índice).
+var _room_cells: Dictionary = {}
+var _cell_room: Dictionary = {}
+var _room_finish: Dictionary = {}
 
 
-func setup(grid: GridMap2D, level: int) -> void:
+func setup(grid: GridMap2D, level: int, rooms: RoomRegistry = null) -> void:
 	_grid = grid
 	_level = level
+	_rooms = rooms
 	var tile_set: TileSet = TilesetFactory.build(grid.terrain)
 
 	_terrain = TileMapLayer.new()
@@ -53,6 +65,13 @@ func setup(grid: GridMap2D, level: int) -> void:
 	grid.cell_changed.connect(_on_cell_changed)
 	grid.edge_changed.connect(_on_edge_changed)
 	grid.terrain_changed.connect(_on_terrain_changed)
+	if rooms != null:
+		rooms.room_created.connect(_on_room_changed)
+		rooms.room_changed.connect(_on_room_changed)
+		rooms.room_type_changed.connect(_on_room_changed)
+		rooms.room_removed.connect(_on_room_removed)
+		for room: Room in rooms.get_rooms(level):
+			_remember_room(room)
 	_redraw_all()
 
 
@@ -115,11 +134,58 @@ func get_terrain_coords(cell: Vector2i) -> Vector2i:
 	return _terrain.get_cell_atlas_coords(cell)
 
 
+## Coordenadas de atlas del tile de suelo de una celda ((-1, -1) si no tiene suelo).
+func get_floor_coords(cell: Vector2i) -> Vector2i:
+	return _ground.get_cell_atlas_coords(cell)
+
+
 func _update_ground(cell: Vector2i) -> void:
 	if _grid.get_floor_type(cell, _level) == CellTypes.FloorType.NONE:
 		_ground.erase_cell(cell)
 	else:
-		_ground.set_cell(cell, TilesetFactory.GROUND_SOURCE_ID, TilesetFactory.GROUND_BASIC_COORDS)
+		_ground.set_cell(cell, TilesetFactory.GROUND_SOURCE_ID, TilesetFactory.floor_coords(_finish_index(cell)))
+
+
+## Índice del acabado de suelo de una celda: el del tipo de su habitación, o 0.
+func _finish_index(cell: Vector2i) -> int:
+	return int(_room_finish.get(_cell_room.get(cell, -1), 0))
+
+
+## Anota las celdas y el acabado de una habitación y devuelve las celdas que tenía antes.
+func _remember_room(room: Room) -> Array:
+	var old_cells: Array = _forget_room(room.id)
+	_room_cells[room.id] = room.cells.duplicate()
+	_room_finish[room.id] = ArtStyle.current().floor_index_for(room.type_id)
+	for cell: Vector2i in room.cells:
+		_cell_room[cell] = room.id
+	return old_cells
+
+
+## Olvida una habitación y devuelve las celdas que tenía (las que aún eran suyas quedan sin dueña).
+func _forget_room(room_id: int) -> Array:
+	var old_cells: Array = _room_cells.get(room_id, [])
+	for cell: Vector2i in old_cells:
+		if _cell_room.get(cell, -1) == room_id:
+			_cell_room.erase(cell)
+	_room_cells.erase(room_id)
+	_room_finish.erase(room_id)
+	return old_cells
+
+
+func _on_room_changed(room: Room) -> void:
+	if room.level != _level:
+		return
+	for cell: Vector2i in _remember_room(room):
+		_update_ground(cell)
+	for cell: Vector2i in room.cells:
+		_update_ground(cell)
+
+
+func _on_room_removed(room: Room) -> void:
+	if room.level != _level:
+		return
+	for cell: Vector2i in _forget_room(room.id):
+		_update_ground(cell)
 
 
 ## Una celda dibuja las paredes y puertas que posee: su arista norte (X) y su arista oeste (Y),

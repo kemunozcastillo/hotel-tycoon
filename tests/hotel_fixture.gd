@@ -5,10 +5,15 @@ extends RefCounted
 ##
 ##   mapa 30x14, entrada en (1,7), recepción de 4x3 en (8,2) con la puerta al oeste,
 ##   dormitorios de 3x2 en la fila 9 (x = 3, 8, 13, ...) con la puerta al norte.
+##
+## Muebles: el mostrador en (10,3) sin girar (huella (10,3)-(11,3), el huésped en (10,4) y el
+## recepcionista en (10,2)); en cada dormitorio una cama en (5 + 5i, 9) girada 2 (huella en la
+## columna del este, puntos de uso en la del medio: (4,9) y (4,10) en el dormitorio 0).
 
 const MAP_SIZE: Vector2i = Vector2i(30, 14)
 const ENTRANCE: Vector2i = Vector2i(1, 7)
 const RECEPTION_RECT: Rect2i = Rect2i(Vector2i(8, 2), Vector2i(4, 3))
+const DESK_ORIGIN: Vector2i = Vector2i(10, 3)
 
 
 static func bedroom_rect(index: int) -> Rect2i:
@@ -29,6 +34,9 @@ static func build(bedroom_count: int = 2, seed_value: int = 1, auto_arrivals: bo
 		var rect: Rect2i = bedroom_rect(i)
 		state.build.build_room(rect, 0)
 		state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
+	state.build.place_furniture(GuestRegistry.DESK_FURNITURE, DESK_ORIGIN, 0, 0)
+	for i in range(bedroom_count):
+		state.build.place_furniture(GuestRegistry.BED_FURNITURE, Vector2i(5 + 5 * i, 9), 2, 0)
 	state.entrances.add(ENTRANCE, 0)
 	state.rooms.set_room_type(reception(state).id, GuestRegistry.RECEPTION_TYPE)
 	for i in range(bedroom_count):
@@ -38,6 +46,67 @@ static func build(bedroom_count: int = 2, seed_value: int = 1, auto_arrivals: bo
 	state.spawner.set_seed(seed_value)
 	state.spawner.enabled = auto_arrivals
 	return state
+
+
+## Coloca los muebles que exige el tipo de la habitación (`required_furniture`), por id en orden
+## alfabético: para cada uno prueba las celdas de la habitación (por y, luego x) y los giros 0..3 y
+## se queda con el primer sitio que cumple las reglas de colocación y en el que todos los muebles de
+## la habitación siguen siendo utilizables (si uno posterior no cabe, prueba el siguiente sitio del
+## anterior). Los sitios se prueban con el mapa a pelo (sin dinero) y los elegidos se colocan con
+## `build`. Devuelve false si alguno no cabe (o la habitación no tiene tipo).
+static func furnish(state: GameState, room: Room) -> bool:
+	var room_type: RoomType = state.rooms.get_type_of(room)
+	if room_type == null:
+		return false
+	var ids: Array = room_type.required_furniture.keys()
+	ids.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
+	var pending: Array[FurnitureType] = []
+	for furniture_id: StringName in ids:
+		var type: FurnitureType = state.grid.furniture.get_type(furniture_id)
+		if type == null:
+			return false
+		for _n in range(int(room_type.required_furniture[furniture_id])):
+			pending.append(type)
+	var cells: Array[Vector2i] = room.cells.duplicate()
+	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool: return a.y < b.y or (a.y == b.y and a.x < b.x))
+	var chosen: Array = [] # [tipo, celda, giro]
+	if not _probe_sites(state, room, pending, 0, cells, chosen):
+		return false
+	for site: Array in chosen:
+		if not state.build.place_furniture((site[0] as FurnitureType).id, site[1], site[2], room.level):
+			return false
+	return true
+
+
+## Busca sitio para `pending[index]` y los siguientes, colocándolos a pelo en el mapa para probar y
+## quitándolos antes de volver. Deja en `chosen` los sitios elegidos.
+static func _probe_sites(state: GameState, room: Room, pending: Array[FurnitureType], index: int,
+		cells: Array[Vector2i], chosen: Array) -> bool:
+	if index >= pending.size():
+		return true
+	var type: FurnitureType = pending[index]
+	for cell: Vector2i in cells:
+		for rotation in range(4):
+			if state.build.placement_problem(type, cell, rotation, room.level) != FurniturePlacement.Problem.NONE:
+				continue
+			var probe: PlacedFurniture = state.grid.add_furniture(type, cell, rotation, room.level)
+			if probe == null:
+				continue
+			var found: bool = _all_usable(state, room) \
+					and _probe_sites(state, room, pending, index + 1, cells, chosen)
+			state.grid.remove_furniture(probe.id)
+			if found:
+				chosen.push_front([type, cell, rotation])
+				return true
+	return false
+
+
+static func _all_usable(state: GameState, room: Room) -> bool:
+	var reachable: Dictionary = RoomFurniture.reachable_cells(room, state.grid)
+	for item: PlacedFurniture in RoomFurniture.furniture_in(room, state.grid):
+		if not RoomFurniture.is_usable(item, reachable, state.grid):
+			return false
+	return true
 
 
 ## Las reglas de personal del juego real (data/staff_types.json: se exige personal).

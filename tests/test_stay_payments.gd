@@ -76,6 +76,7 @@ func test_bigger_bedrooms_cost_more() -> void:
 	state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
 	var room: Room = state.rooms.get_room_at(rect.position, 0)
 	state.rooms.set_room_type(room.id, GuestRegistry.BEDROOM_TYPE)
+	assert_true(HotelFixture.furnish(state, room), "con su cama")
 	assert_eq(state.economy.stay_price_of(room), 40 + 3 * 5)
 	var guest: Guest = state.guests.arrive(0)
 	_stage(state, guest, Guest.State.LEAVING)

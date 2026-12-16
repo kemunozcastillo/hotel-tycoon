@@ -27,14 +27,23 @@ static func evaluate(room: Room, type: RoomType, grid: GridMap2D = null) -> Room
 	var ids: Array = type.required_furniture.keys()
 	# Alfabético por texto: ordenar StringName directamente no sigue el abecedario.
 	ids.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
+	# Se llama cada fotograma y por huésped en cada tick: los muebles de la habitación y sus celdas
+	# alcanzables se calculan una sola vez para todos los requisitos.
+	var items: Array[PlacedFurniture] = []
+	var reachable: Dictionary = {}
+	if grid != null and not ids.is_empty():
+		items = RoomFurniture.furniture_in(room, grid)
+		if not items.is_empty():
+			reachable = RoomFurniture.reachable_cells(room, grid)
 	for furniture_id: StringName in ids:
 		var needed: int = type.required_furniture[furniture_id]
 		var present: int = 0
 		var usable: int = 0
 		var label: String = str(furniture_id)
 		if grid != null:
-			present = RoomFurniture.count_of_type(room, grid, furniture_id)
-			usable = RoomFurniture.usable_of_type(room, grid, furniture_id).size()
+			var counts: Vector2i = RoomFurniture.count_in(items, reachable, grid, furniture_id)
+			present = counts.x
+			usable = counts.y
 			var furniture_type: FurnitureType = grid.furniture.get_type(furniture_id)
 			if furniture_type != null:
 				label = furniture_type.display_name

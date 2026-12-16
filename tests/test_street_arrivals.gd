@@ -24,6 +24,12 @@ func _hotel(with_doors: bool = true, seed_value: int = 3) -> GameState:
 	if with_doors:
 		state.build.place_door(Edge.from_side(Vector2i(9, RECEPTION.end.y - 1), Edge.Side.SOUTH), 0)
 		state.build.place_door(Edge.from_side(Vector2i(15, BEDROOM.end.y - 1), Edge.Side.SOUTH), 0)
+	# Muebles puestos a mano (y no con `HotelFixture.furnish`, que pide poder usarlos) para que sirvan
+	# también al edificio cerrado: el mostrador en el lado oeste, con el huésped en (8,24) y el
+	# recepcionista en (8,22), deja libres la puerta sur (9,24) y la del este de `_walled_in_reception`
+	# (11,23); la cama en la columna del este con sus puntos de uso en la del medio.
+	state.build.place_furniture(GuestRegistry.DESK_FURNITURE, Vector2i(8, 23), 0, 0)
+	state.build.place_furniture(GuestRegistry.BED_FURNITURE, Vector2i(16, 22), 2, 0)
 	state.rooms.set_room_type(state.rooms.get_room_at(RECEPTION.position, 0).id, GuestRegistry.RECEPTION_TYPE)
 	state.rooms.set_room_type(state.rooms.get_room_at(BEDROOM.position, 0).id, GuestRegistry.BEDROOM_TYPE)
 	return state

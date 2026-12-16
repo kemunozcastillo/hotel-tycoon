@@ -4,6 +4,8 @@ extends TestCase
 const MAP_SIZE := Vector2i(14, 10)
 
 
+## Habitación con tipo en (2,2); con puerta se le ponen los muebles que exige el tipo (sin puerta no
+## se llegaría a ellos).
 func _typed_room(size: Vector2i, type_id: StringName, with_door: bool = true) -> Array:
 	var state := GameState.new(MAP_SIZE)
 	var rect := Rect2i(Vector2i(2, 2), size)
@@ -12,6 +14,8 @@ func _typed_room(size: Vector2i, type_id: StringName, with_door: bool = true) ->
 		state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
 	var room: Room = state.rooms.get_room_at(rect.position, 0)
 	state.rooms.set_room_type(room.id, type_id)
+	if with_door:
+		HotelFixture.furnish(state, room)
 	return [state, room]
 
 
@@ -75,7 +79,8 @@ func test_panel_lists_every_requirement_with_its_result() -> void:
 	assert_true(text.contains("Suelo completo"))
 	assert_true(text.contains("No operativa"))
 	assert_eq(text.count("[color=%s]OK[/color]" % RoomTexts.OK_COLOR), 4)
-	assert_eq(text.count("[color=%s]NO[/color]" % RoomTexts.FAIL_COLOR), 1, "solo falla la puerta")
+	assert_eq(text.count("[color=%s]NO[/color]" % RoomTexts.FAIL_COLOR), 3,
+			"falla la puerta y, sin ella, no se usan el inodoro ni el lavabo")
 
 
 func test_panel_for_operational_room() -> void:

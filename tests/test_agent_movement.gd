@@ -145,6 +145,28 @@ func test_stop_cancels_the_walk() -> void:
 	assert_eq(agent.position, stopped_at)
 
 
+func test_place_stops_and_puts_the_agent_on_any_cell() -> void:
+	var state := _open_state()
+	var agent: Agent = state.agents.spawn(Vector2i(0, 0), 0)
+	state.agents.set_destination(agent.id, Vector2i(8, 0))
+	state.agents.tick(0.5)
+	var changed: Array[Agent] = []
+	state.agents.agent_state_changed.connect(func(a: Agent) -> void: changed.append(a))
+	assert_true(state.build.place_furniture(&"bed", Vector2i(5, 5), 0, 0))
+	state.agents.place(agent.id, Vector2i(5, 5)) # sobre la cama: no se puede pisar
+	assert_eq(agent.position, _center(Vector2i(5, 5)))
+	assert_eq(agent.state, Agent.State.IDLE)
+	assert_false(agent.has_destination)
+	assert_true(agent.path.is_empty())
+	assert_eq(changed.size(), 1, "avisa del cambio")
+	state.agents.tick(5.0)
+	assert_eq(agent.get_cell(), Vector2i(5, 5), "se queda ahí")
+	assert_true(state.agents.set_destination(agent.id, Vector2i(2, 2)), "y puede volver a salir")
+	state.agents.tick(10.0)
+	assert_eq(agent.get_cell(), Vector2i(2, 2))
+	state.agents.place(999, Vector2i(1, 1)) # un agente que no existe: no pasa nada
+
+
 func test_zero_or_negative_time_changes_nothing() -> void:
 	var state := _open_state()
 	var agent: Agent = state.agents.spawn(Vector2i(0, 0), 0)

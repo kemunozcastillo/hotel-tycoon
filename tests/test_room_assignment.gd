@@ -134,6 +134,7 @@ func test_unreachable_bedrooms_are_skipped() -> void:
 	state.build.place_door(Edge.from_side(inner.position, Edge.Side.NORTH), 0)
 	var bedroom: Room = state.rooms.get_room_at(inner.position, 0)
 	state.rooms.set_room_type(bedroom.id, GuestRegistry.BEDROOM_TYPE)
+	assert_true(HotelFixture.furnish(state, bedroom), "con su cama")
 	assert_true(state.rooms.get_status(bedroom).is_operational(), "el dormitorio sellado cumple los requisitos")
 	var guest: Guest = state.guests.arrive(0)
 	_stage(state, guest, Guest.State.WAITING_ROOM)

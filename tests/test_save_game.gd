@@ -52,11 +52,13 @@ func _staffed_hotel(seed_value: int = 7) -> GameState:
 	state.build.place_door(Edge.from_side(Vector2i(8, 11), Edge.Side.WEST), 0)
 	state.rooms.set_room_type(state.rooms.get_room_at(MIRROR_RECEPTION_RECT.position, 0).id,
 			GuestRegistry.RECEPTION_TYPE)
+	assert_true(HotelFixture.furnish(state, state.rooms.get_room_at(MIRROR_RECEPTION_RECT.position, 0)))
 	for i in range(3):
 		var rect := Rect2i(Vector2i(16 + i * 5, 2), Vector2i(3, 2))
 		state.build.build_room(rect, 0)
 		state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
 		state.rooms.set_room_type(state.rooms.get_room_at(rect.position, 0).id, GuestRegistry.BEDROOM_TYPE)
+		assert_true(HotelFixture.furnish(state, state.rooms.get_room_at(rect.position, 0)))
 	var early: StaffMember = state.staff.hire(RECEPTIONIST)
 	state.staff.hire(RECEPTIONIST)
 	assert_true(state.staff.set_hours(early.id, 0, 11, 16, false), "la primera trabaja de 08 a 11")
@@ -120,6 +122,38 @@ func test_save_and_load_gives_an_identical_game() -> void:
 	assert_true(loaded != null)
 	var again: String = _text(loaded)
 	assert_true(again == first, "guardar lo cargado da exactamente el mismo archivo: " + _diff(first, again))
+
+
+func test_furniture_is_saved_with_the_map() -> void:
+	var state := HotelFixture.build(2, 1, false, _rules())
+	assert_true(state.build.place_furniture(&"plant", Vector2i(20, 6), 1, 0))
+	var loaded: GameState = _reload(state)
+	var rows: Array = []
+	for item: PlacedFurniture in state.grid.get_furniture_list(0):
+		rows.append([item.id, item.type.id, item.origin, item.rotation, item.cells()])
+	var loaded_rows: Array = []
+	for item: PlacedFurniture in loaded.grid.get_furniture_list(0):
+		loaded_rows.append([item.id, item.type.id, item.origin, item.rotation, item.cells()])
+	assert_eq(rows.size(), 4, "mostrador, dos camas y la planta")
+	assert_eq(loaded_rows, rows, "mismos ids, tipos, sitios y giros")
+	assert_eq(loaded.grid.next_furniture_id, state.grid.next_furniture_id)
+	assert_eq(loaded.grid.get_furniture_at(Vector2i(5, 10), 0).id, state.grid.get_furniture_at(Vector2i(5, 10), 0).id)
+	assert_false(loaded.grid.is_walkable(Vector2i(5, 10), 0), "la cama sigue sin dejar pisar")
+	assert_true(loaded.rooms.get_status(HotelFixture.reception(loaded)).is_operational(), "la recepción conserva su mostrador")
+
+
+func test_a_map_saved_without_furniture_loads_empty() -> void:
+	var state := HotelFixture.build(1, 1, false, _rules())
+	var data: Dictionary = SaveGame.serialize(state)
+	(data["grid"] as Dictionary).erase("next_furniture_id")
+	for level_data: Variant in ((data["grid"] as Dictionary)["levels"] as Dictionary).values():
+		(level_data as Dictionary).erase("furniture")
+	var result: SaveGame.LoadResult = SaveGame.restore(SaveGame.parse_text(SaveGame.to_text(data), [] as Array[String]),
+			_rules(), null, state.staff_rules)
+	assert_eq(result.errors, [] as Array[String], "se carga")
+	if result.state != null:
+		assert_true(result.state.grid.get_furniture_list(0).is_empty(), "sin muebles")
+		assert_eq(result.state.grid.next_furniture_id, 1)
 
 
 func test_decimals_survive_the_text_exactly() -> void:
@@ -223,6 +257,7 @@ func test_a_game_saved_before_the_board_is_updated_continues_identically() -> vo
 	state.build.place_door(Edge.from_side(Vector2i(20, 3), Edge.Side.WEST), 0)
 	var far: Room = state.rooms.get_room_at(FAR_RECEPTION_RECT.position, 0)
 	state.rooms.set_room_type(far.id, GuestRegistry.RECEPTION_TYPE)
+	assert_true(HotelFixture.furnish(state, far))
 	state.rooms.set_room_type(near.id, &"")
 	var member: StaffMember = state.staff.hire(RECEPTIONIST)
 	assert_true(HotelFixture.run_until(state, func() -> bool: return member.state == StaffMember.State.WORKING, 30.0) >= 0.0)
@@ -770,6 +805,8 @@ func _street_hotel() -> GameState:
 	state.build.place_door(Edge.from_side(Vector2i(15, 23), Edge.Side.SOUTH), 0)
 	state.rooms.set_room_type(state.rooms.get_room_at(reception.position, 0).id, GuestRegistry.RECEPTION_TYPE)
 	state.rooms.set_room_type(state.rooms.get_room_at(bedroom.position, 0).id, GuestRegistry.BEDROOM_TYPE)
+	assert_true(HotelFixture.furnish(state, state.rooms.get_room_at(reception.position, 0)))
+	assert_true(HotelFixture.furnish(state, state.rooms.get_room_at(bedroom.position, 0)))
 	state.staff.hire(RECEPTIONIST)
 	HotelFixture.run(state, 200.0)
 	return state

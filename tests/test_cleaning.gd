@@ -1,6 +1,6 @@
 extends TestCase
-## Pruebas de la limpieza: cada dormitorio sucio pone una tarea `CLEAN` en el tablón, en su cama
-## (`GuestRegistry.far_cell`); la limpiadora va, trabaja `StaffRegistry.CLEAN_MINUTES` y lo deja
+## Pruebas de la limpieza: cada dormitorio sucio pone una tarea `CLEAN` en el tablón, junto a su cama
+## (`GuestRegistry.bed_use_cell`); la limpiadora va, trabaja `StaffRegistry.CLEAN_MINUTES` y lo deja
 ## limpio. Sin limpiadora sigue sucio, la tarea desaparece si deja de ser un dormitorio operativo y
 ## una limpieza empezada se termina aunque acabe el turno.
 ## El tablero es el hotel de prueba con personal y el reloj a las 09:00 del lunes (en turno).
@@ -53,12 +53,12 @@ func test_cleaner_walks_to_the_bed_and_cleans_in_20_minutes() -> void:
 	assert_true(job != null, "el dormitorio sucio pone una tarea de limpieza")
 	if job == null:
 		return
-	assert_eq(job.cell, GuestRegistry.far_cell(room), "en la cama")
+	assert_eq(job.cell, GuestRegistry.bed_use_cell(room, state.grid), "en la cama")
 	assert_eq(StaffRegistry.CLEAN_MINUTES, 20.0)
 	var member: StaffMember = _cleaner_at_work(state)
 	assert_eq(member.job_kind, Job.Kind.CLEAN)
 	assert_eq(member.job_ref, room_id)
-	assert_eq(_agent_cell(state, member.agent_id), GuestRegistry.far_cell(room), "está en la cama")
+	assert_eq(_agent_cell(state, member.agent_id), GuestRegistry.bed_use_cell(room, state.grid), "está en la cama")
 	HotelFixture.run(state, 19.0)
 	assert_true(state.guests.cleanliness.is_dirty(room_id), "a los 19 min sigue sucia")
 	assert_eq(member.state, StaffMember.State.WORKING, "sigue limpiando")

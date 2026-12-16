@@ -1,11 +1,13 @@
 class_name JobSources
 extends RefCounted
 ## Crea y quita las tareas del tablón a partir del estado del hotel:
-## - Mostradores: una tarea `DESK` por cada recepción operativa, en su `GuestRegistry.far_cell`, con
-##   prioridad 1 si tiene huéspedes esperando a ser atendidos y 0 si no (van por demanda).
-## - Limpieza: una tarea `CLEAN` por cada dormitorio operativo sucio, en su cama (la misma
-##   `far_cell` a la que va el huésped). Un dormitorio sucio que pierde el tipo o deja de estar
-##   operativo sigue sucio, pero su tarea desaparece hasta que vuelve a ser un dormitorio operativo.
+## - Mostradores: una tarea `DESK` por cada recepción operativa, detrás de su mostrador
+##   (`GuestRegistry.desk_staff_cell`), con prioridad 1 si tiene huéspedes esperando a ser atendidos
+##   y 0 si no (van por demanda).
+## - Limpieza: una tarea `CLEAN` por cada dormitorio operativo sucio, junto a su cama (el mismo
+##   `GuestRegistry.bed_use_cell` al que va el huésped). Un dormitorio sucio que pierde el tipo o deja
+##   de estar operativo sigue sucio, pero su tarea desaparece hasta que vuelve a ser un dormitorio
+##   operativo.
 ## - Montones: una tarea `HAUL` por cada montón (que nunca está vacío: `PiecePiles` quita los que se
 ##   vacían), en su celda, con la clave del montón (`PiecePiles.key`) como referencia y prioridad 0
 ##   (solo cuenta la distancia).
@@ -92,8 +94,9 @@ func _sync_piles(level: int) -> void:
 		_jobs.add(Job.Kind.HAUL, level, PiecePiles.key(cell, level), cell)
 
 
-## Deja en el tablón una tarea de esa clase por cada habitación de `wanted` (id -> Room), en su
-## `far_cell`, y quita las del nivel que no están. Devuelve las tareas, por id de habitación.
+## Deja en el tablón una tarea de esa clase por cada habitación de `wanted` (id -> Room), en la celda
+## de su mueble (detrás del mostrador o junto a la cama), y quita las del nivel que no están.
+## Devuelve las tareas, por id de habitación.
 func _sync_kind(kind: Job.Kind, level: int, wanted: Dictionary) -> Array[Job]:
 	for job: Job in _jobs.get_jobs(kind): # ordenadas por ref_id
 		if job.level == level and not wanted.has(job.ref_id):
@@ -102,7 +105,10 @@ func _sync_kind(kind: Job.Kind, level: int, wanted: Dictionary) -> Array[Job]:
 	var ids: Array = wanted.keys()
 	ids.sort()
 	for id: int in ids:
-		result.append(_jobs.add(kind, level, id, GuestRegistry.far_cell(wanted[id] as Room)))
+		var room: Room = wanted[id] as Room
+		var cell: Vector2i = GuestRegistry.desk_staff_cell(room, _grid) if kind == Job.Kind.DESK \
+				else GuestRegistry.bed_use_cell(room, _grid)
+		result.append(_jobs.add(kind, level, id, cell))
 	return result
 
 

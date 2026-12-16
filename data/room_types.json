@@ -12,6 +12,7 @@
 			"stay_price": 40,
 			"stay_price_per_extra_cell": 5,
 			"daily_upkeep": 20,
+			"required_furniture": {"bed": 1},
 			"comfort_levels": [
 				{"name": "Cómoda", "min_comfort": 4, "stay_bonus": 10},
 				{"name": "Lujosa", "min_comfort": 9, "stay_bonus": 25}
@@ -26,7 +27,8 @@
 			"min_short_side": 2,
 			"min_doors": 1,
 			"requires_complete_floor": true,
-			"daily_upkeep": 10
+			"daily_upkeep": 10,
+			"required_furniture": {"toilet": 1, "sink": 1}
 		},
 		{
 			"id": "reception",
@@ -37,7 +39,8 @@
 			"min_short_side": 2,
 			"min_doors": 1,
 			"requires_complete_floor": true,
-			"daily_upkeep": 30
+			"daily_upkeep": 30,
+			"required_furniture": {"desk": 1}
 		},
 		{
 			"id": "storage",

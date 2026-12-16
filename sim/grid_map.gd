@@ -268,13 +268,21 @@ func _layer(level: int) -> LevelLayer:
 func serialize() -> Dictionary:
 	var levels: Dictionary = {}
 	for level: int in get_levels():
-		levels[str(level)] = _layer(level).serialize()
+		var layer_data: Dictionary = _layer(level).serialize()
+		var furniture_rows: Array = []
+		for item: PlacedFurniture in get_furniture_list(level):
+			furniture_rows.append([item.id, str(item.type.id), item.origin.x, item.origin.y, item.rotation])
+		layer_data["furniture"] = furniture_rows
+		levels[str(level)] = layer_data
 	# La paleta explica los índices de terreno guardados: así el archivo sigue valiendo si cambia el
 	# orden de data/terrain_types.json.
 	var palette: Array = [str(TerrainCatalog.NONE_ID)]
 	for type: TerrainType in terrain.get_types():
 		palette.append(str(type.id))
-	return {"size": SaveReader.vec2i_data(size), "revision": revision, "levels": levels, "terrain_palette": palette}
+	return {
+		"size": SaveReader.vec2i_data(size), "revision": revision, "levels": levels, "terrain_palette": palette,
+		"next_furniture_id": next_furniture_id,
+	}
 
 
 ## Rellena el mapa (que debe tener el mismo tamaño) con lo guardado. No emite señales de celdas o
@@ -308,7 +316,51 @@ func restore(data: Dictionary, reader: SaveReader, has_terrain: bool = true) -> 
 			continue
 		add_level(level)
 		_layer(level).restore(layer_data, reader, "mapa.levels[%d]" % level, remap)
+		_restore_furniture(layer_data, level, reader)
+	# Sin la clave (partidas guardadas antes de los muebles) se empieza por el 1.
+	var saved_next: int = reader.read_int(data, "next_furniture_id", "mapa", 1) if data.has("next_furniture_id") else 1
+	for id: int in _furniture_items.keys():
+		if id >= saved_next:
+			reader.fail("mapa: el mueble %d no es menor que next_furniture_id (%d)" % [id, saved_next])
+	next_furniture_id = saved_next
 	revision = saved_revision
+
+
+## Coloca los muebles guardados de un nivel con su id, sin emitir señales. Un tipo que ya no existe
+## se omite con un aviso; un mueble fuera del mapa, solapado, con id repetido o giro inválido es un
+## error. Sin la clave `furniture` (partidas guardadas antes de los muebles) el nivel queda sin muebles.
+func _restore_furniture(layer_data: Dictionary, level: int, reader: SaveReader) -> void:
+	if not layer_data.has("furniture"):
+		return
+	var layer: LevelLayer = _layer(level)
+	var rows: Array = reader.read_array(layer_data, "furniture", "mapa.levels[%d]" % level)
+	for i in range(rows.size()):
+		var where: String = "mapa.levels[%d].furniture[%d]" % [level, i]
+		if typeof(rows[i]) != TYPE_ARRAY or (rows[i] as Array).size() != 5 or typeof(rows[i][1]) != TYPE_STRING:
+			reader.fail("%s: debe ser [id, tipo, x, y, giro]" % where)
+			continue
+		var row: Array = rows[i]
+		var id: int = reader.as_int(row[0], where + ".id", 1)
+		var rotation: int = reader.as_int(row[4], where + ".giro", 0, 3)
+		var origin := Vector2i(reader.as_int(row[2], where + ".x"), reader.as_int(row[3], where + ".y"))
+		var type: FurnitureType = furniture.get_type(StringName(row[1] as String))
+		if type == null:
+			reader.warn("el mueble '%s' ya no existe: se quita del mapa" % (row[1] as String))
+			continue
+		if _furniture_items.has(id):
+			reader.fail("%s: el id %d está repetido" % [where, id])
+			continue
+		var item := PlacedFurniture.new(id, type, level, origin, rotation)
+		var free: bool = true
+		for cell: Vector2i in item.cells():
+			if not in_bounds(cell) or layer.get_furniture_id(cell) != 0:
+				free = false
+		if not free:
+			reader.fail("%s: fuera del mapa o encima de otro mueble" % where)
+			continue
+		for cell: Vector2i in item.cells():
+			layer.set_furniture_id(cell, id)
+		_furniture_items[id] = item
 
 
 ## Para cada índice de la paleta guardada, el índice del mismo terreno en el catálogo actual.

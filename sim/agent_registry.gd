@@ -91,6 +91,19 @@ func stop(id: int) -> void:
 	agent_state_changed.emit(agent)
 
 
+## Cancela el destino y pone al agente quieto en el centro de la celda, aunque no se pueda pisar
+## (un huésped tumbado en la cama). Desde ahí puede volver a salir: el pathfinder admite un origen
+## no pisable.
+func place(id: int, cell: Vector2i) -> void:
+	var agent: Agent = _agents.get(id) as Agent
+	if agent == null:
+		return
+	_clear_route(agent)
+	agent.position = Vector2(cell) + Vector2(0.5, 0.5)
+	_set_state(agent, Agent.State.IDLE)
+	agent_state_changed.emit(agent)
+
+
 ## Avanza a todos los agentes con los minutos de juego transcurridos.
 func tick(game_minutes: float) -> void:
 	if game_minutes <= 0.0:

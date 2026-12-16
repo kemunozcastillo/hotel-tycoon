@@ -48,7 +48,9 @@ func test_status_follows_the_room() -> void:
 	assert_false(state.rooms.get_status(room).is_operational(), "sin puerta no es operativa")
 	state.build.place_door(Edge.from_side(Vector2i(2, 2), Edge.Side.NORTH), 0)
 	var updated: Room = state.rooms.get_room_at(Vector2i(2, 2), 0)
-	assert_true(state.rooms.get_status(updated).is_operational(), "con puerta pasa a operativa")
+	assert_false(state.rooms.get_status(updated).is_operational(), "con puerta pero sin muebles, aún no")
+	assert_true(HotelFixture.furnish(state, updated), "se le ponen el inodoro y el lavabo")
+	assert_true(state.rooms.get_status(updated).is_operational(), "con puerta y muebles pasa a operativa")
 	assert_eq(updated.type_id, &"bathroom", "y conserva el tipo")
 
 

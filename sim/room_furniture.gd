@@ -58,6 +58,32 @@ static func is_usable(item: PlacedFurniture, reachable: Dictionary, grid: GridMa
 	return true
 
 
+## Puntos de uso del mueble que se pueden usar ahora (alcanzables y sin pared ni puerta entre ellos y
+## el mueble), ordenados por y y luego x.
+static func open_use_cells(item: PlacedFurniture, reachable: Dictionary, grid: GridMap2D) -> Array[Vector2i]:
+	var result: Array[Vector2i] = []
+	var footprint: Array[Vector2i] = item.cells()
+	for cell: Vector2i in item.use_cells():
+		if _spot_is_open(cell, footprint, reachable, grid, item.level):
+			result.append(cell)
+	return result
+
+
+## Cuántos muebles de ese tipo hay en `items` (x) y cuántos se pueden usar (y). Para quien ya tiene
+## los muebles de la habitación y sus celdas alcanzables y no quiere recorrer el mapa otra vez.
+static func count_in(items: Array[PlacedFurniture], reachable: Dictionary, grid: GridMap2D,
+		type_id: StringName) -> Vector2i:
+	var present: int = 0
+	var usable: int = 0
+	for item: PlacedFurniture in items:
+		if item.type.id != type_id:
+			continue
+		present += 1
+		if is_usable(item, reachable, grid):
+			usable += 1
+	return Vector2i(present, usable)
+
+
 static func _spot_is_open(cell: Vector2i, footprint: Array[Vector2i], reachable: Dictionary,
 		grid: GridMap2D, level: int) -> bool:
 	if not reachable.has(cell):

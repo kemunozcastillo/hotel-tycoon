@@ -17,6 +17,12 @@ extends RefCounted
 ## Ids de los tipos de habitación (data/room_types.json) que el hotel necesita.
 const BEDROOM_TYPE: StringName = &"bedroom"
 const RECEPTION_TYPE: StringName = &"reception"
+## Ids de los muebles (data/furniture_types.json) en los que se hace el check-in y se duerme.
+const DESK_FURNITURE: StringName = &"desk"
+const BED_FURNITURE: StringName = &"bed"
+## Celda que devuelven las consultas de mostrador y cama cuando la habitación no tiene ninguno
+## utilizable.
+const NO_CELL: Vector2i = Vector2i(-1, -1)
 
 ## Duración del check-in (de uno en uno).
 const CHECK_IN_MINUTES: float = 3.0
@@ -193,11 +199,56 @@ func get_waiting_count(level: int) -> int:
 	return count
 
 
-## La celda de la habitación más lejana a sus puertas (la primera de `_slot_cells`). En una
-## recepción es el mostrador, donde se pone el recepcionista y nunca un huésped.
-static func far_cell(room: Room) -> Vector2i:
-	var cells: Array[Vector2i] = _slot_cells(room)
-	return cells[0] if not cells.is_empty() else Vector2i.ZERO
+## Celda del recepcionista: la del empleado del primer mostrador utilizable de la recepción
+## (`NO_CELL` si no hay ninguno). Ningún huésped hace cola en ella.
+static func desk_staff_cell(room: Room, grid: GridMap2D) -> Vector2i:
+	var desk: PlacedFurniture = RoomFurniture.first_usable(room, grid, DESK_FURNITURE)
+	return desk.staff_cell() if desk != null and desk.has_staff_cell() else NO_CELL
+
+
+## Celda del check-in: el primer punto de uso alcanzable del primer mostrador utilizable (`NO_CELL`
+## si no hay ninguno). Es el primer puesto de la cola.
+static func desk_guest_cell(room: Room, grid: GridMap2D) -> Vector2i:
+	return _first_open_spot(room, grid, DESK_FURNITURE)[1]
+
+
+## Adónde va el huésped en su dormitorio (y la limpiadora): el primer punto de uso alcanzable de la
+## primera cama utilizable (`NO_CELL` si no hay ninguna).
+static func bed_use_cell(room: Room, grid: GridMap2D) -> Vector2i:
+	return _first_open_spot(room, grid, BED_FURNITURE)[1]
+
+
+## Dónde se tumba el huésped: la celda de la cama de `bed_use_cell` que linda con ese punto de uso
+## (`NO_CELL` si no hay cama utilizable).
+static func bed_rest_cell(room: Room, grid: GridMap2D) -> Vector2i:
+	var spot: Array = _first_open_spot(room, grid, BED_FURNITURE)
+	var bed: PlacedFurniture = spot[0] as PlacedFurniture
+	if bed == null:
+		return NO_CELL
+	var use: Vector2i = spot[1]
+	var footprint: Array[Vector2i] = bed.cells()
+	for step: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		if footprint.has(use + step):
+			return use + step
+	return footprint[0]
+
+
+## [mueble, celda]: el primer mueble utilizable de ese tipo (menor id) y su primer punto de uso
+## alcanzable, o [null, NO_CELL].
+static func _first_open_spot(room: Room, grid: GridMap2D, type_id: StringName) -> Array:
+	var reachable: Dictionary = {}
+	var computed: bool = false
+	for item: PlacedFurniture in RoomFurniture.furniture_in(room, grid):
+		if item.type.id != type_id:
+			continue
+		if not computed:
+			reachable = RoomFurniture.reachable_cells(room, grid)
+			computed = true
+		if RoomFurniture.is_usable(item, reachable, grid):
+			var cells: Array[Vector2i] = RoomFurniture.open_use_cells(item, reachable, grid)
+			if not cells.is_empty():
+				return [item, cells[0]]
+	return [null, NO_CELL]
 
 
 ## Huéspedes que esperan ser atendidos en esa recepción: llegando, en cola o en check-in (no
@@ -298,12 +349,20 @@ func tick(game_minutes: float) -> void:
 				if not _room_is_valid(guest) or guest.blocked_minutes >= BLOCKED_PATIENCE_MINUTES:
 					_revoke_room(guest)
 				elif _is_at_target(guest, agent):
-					guest.timer_minutes = rng.randf_range(STAY_MIN_MINUTES, STAY_MAX_MINUTES)
-					_set_state(guest, Guest.State.STAYING)
+					var room: Room = _rooms.get_room(guest.room_id)
+					var use: Vector2i = bed_use_cell(room, _grid)
+					if agent.get_cell() == use:
+						# Junto a la cama: se tumba en ella.
+						_agents.place(agent.id, bed_rest_cell(room, _grid))
+						guest.timer_minutes = rng.randf_range(STAY_MIN_MINUTES, STAY_MAX_MINUTES)
+						_set_state(guest, Guest.State.STAYING)
+					elif not _send(guest, use): # la cama cambió mientras llegaba
+						_revoke_room(guest)
 			Guest.State.STAYING:
 				if not _room_is_valid(guest):
 					_revoke_room(guest)
 				else:
+					_keep_in_bed(guest, agent)
 					guest.timer_minutes -= game_minutes
 					if guest.timer_minutes <= 0.0:
 						_start_leaving(guest, false)
@@ -313,6 +372,22 @@ func tick(game_minutes: float) -> void:
 	_start_next_check_ins()
 	_assign_waiting_guests()
 	_flush_lines()
+
+
+## Un huésped alojado está tumbado en la primera cama utilizable de su dormitorio. Si esa cama ya no
+## es en la que está (la quitaron o dejó de poder usarse y queda otra), se levanta y va a su punto de
+## uso; al llegar se tumba. La estancia sigue contando mientras tanto.
+func _keep_in_bed(guest: Guest, agent: Agent) -> void:
+	var room: Room = _rooms.get_room(guest.room_id)
+	var rest: Vector2i = bed_rest_cell(room, _grid)
+	var cell: Vector2i = agent.get_cell()
+	if cell == rest:
+		return
+	var use: Vector2i = bed_use_cell(room, _grid)
+	if agent.state == Agent.State.IDLE and cell == use:
+		_agents.place(agent.id, rest)
+	elif not (guest.has_target and guest.target_cell == use and agent.has_destination and agent.destination == use):
+		_send(guest, use)
 
 
 ## Suma tiempo de espera y, si se acaba la paciencia, el huésped se marcha enfadado.
@@ -334,9 +409,11 @@ func _finish_check_in(guest: Guest) -> void:
 
 # --- Asignación de dormitorio ----------------------------------------------------------------
 
-func _on_rooms_changed(_room: Room) -> void:
+func _on_rooms_changed(room: Room) -> void:
 	_assign_dirty = true
 	_reachable_dirty = true
+	if room.type_id == RECEPTION_TYPE:
+		_dirty_lines[room.id] = true # su mostrador pudo cambiar: se recoloca la cola
 
 
 func _on_room_removed_for_cleanliness(room: Room) -> void:
@@ -389,23 +466,23 @@ func _try_assign_room(guest: Guest) -> bool:
 	var costs: Dictionary = Pathfinder.reachable_costs(_grid, guest.level, agent.get_cell())
 	var best: Room = null
 	var best_cost: float = INF
+	var spot: Vector2i = NO_CELL
 	for room: Room in _rooms.get_rooms(guest.level):
 		if not _is_usable_bedroom(room) or not occupancy.is_free(room.id) or cleanliness.is_dirty(room.id):
+			continue
+		# Tiene que poder llegar a la cama (a su punto de uso).
+		var use: Vector2i = bed_use_cell(room, _grid)
+		if not costs.has(use):
 			continue
 		for cell: Vector2i in room.cells:
 			if costs.has(cell) and float(costs[cell]) < best_cost:
 				best_cost = costs[cell]
 				best = room
+				spot = use
 	if best == null:
 		return false
 
-	# Dentro del dormitorio va a la celda más alejada de su puerta (la "cama").
-	var spot: Vector2i = best.cells[0]
-	var spot_cost: float = -1.0
-	for cell: Vector2i in best.cells:
-		if costs.has(cell) and float(costs[cell]) > spot_cost:
-			spot_cost = costs[cell]
-			spot = cell
+	# Dentro del dormitorio va al punto de uso de la cama.
 	if not occupancy.reserve(best.id, guest.id):
 		return false
 	guest.room_id = best.id
@@ -452,9 +529,16 @@ func _start_next_check_ins() -> void:
 		var head: Guest = line[0]
 		var agent: Agent = _agents.get_agent(head.agent_id)
 		if head.state == Guest.State.QUEUED and agent != null and _is_at_target(head, agent) \
-				and _is_desk_staffed(reception_id):
+				and _is_desk_staffed(reception_id) and _is_at_desk(head, reception_id):
 			head.timer_minutes = CHECK_IN_MINUTES
 			_set_state(head, Guest.State.CHECKING_IN)
+
+
+## true si el huésped espera delante del mostrador de la recepción (sin mostrador utilizable no se
+## empieza ningún check-in: la cola se queda donde está).
+func _is_at_desk(guest: Guest, reception_id: int) -> bool:
+	var room: Room = _rooms.get_room(reception_id)
+	return room != null and guest.target_cell == desk_guest_cell(room, _grid)
 
 
 # --- Salida --------------------------------------------------------------------------------
@@ -562,11 +646,10 @@ func _refresh_line(reception_id: int) -> void:
 	var room: Room = _rooms.get_room(reception_id)
 	if room == null:
 		return
-	# El primer puesto (`far_cell`) es el mostrador: la cola empieza en el segundo. Una recepción
-	# de una sola celda lo comparte.
-	var slots: Array[Vector2i] = _slot_cells(room)
-	if slots.size() > 1:
-		slots.remove_at(0)
+	# Sin mostrador utilizable nadie se mueve: la cola se recoloca cuando vuelva a haberlo.
+	var slots: Array[Vector2i] = _line_cells(room)
+	if slots.is_empty():
+		return
 	var line: Array[Guest] = _line_of(reception_id)
 	for i in range(line.size()):
 		var cell: Vector2i = slots[mini(i, slots.size() - 1)] # si no caben, comparten el último
@@ -574,34 +657,29 @@ func _refresh_line(reception_id: int) -> void:
 			_send(line[i], cell)
 
 
-## Celdas de la habitación de la más lejana a la puerta a la más cercana (empate: menor y, luego
-## menor x). En una recepción la primera es el mostrador y las demás son los puestos de la cola,
-## que se forma desde el fondo hacia la puerta.
-static func _slot_cells(room: Room) -> Array[Vector2i]:
-	var reference: Vector2 = _door_reference(room)
-	var cells: Array[Vector2i] = room.cells.duplicate()
-	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
+## Puestos de la cola de una recepción: primero el punto de uso del mostrador (donde se hace el
+## check-in) y luego las demás celdas pisables de la habitación a las que se llega desde la puerta,
+## salvo la del recepcionista, de la más cercana al mostrador a la más lejana (empate: menor y, luego
+## menor x). Vacío si no hay mostrador utilizable.
+func _line_cells(room: Room) -> Array[Vector2i]:
+	var front: Vector2i = desk_guest_cell(room, _grid)
+	if front == NO_CELL:
+		return [] as Array[Vector2i]
+	var staff: Vector2i = desk_staff_cell(room, _grid)
+	var others: Array[Vector2i] = []
+	for cell: Vector2i in RoomFurniture.reachable_cells(room, _grid).keys():
+		if cell != front and cell != staff:
+			others.append(cell)
+	var reference := Vector2(front)
+	others.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
 		var distance_a: float = Vector2(a).distance_squared_to(reference)
 		var distance_b: float = Vector2(b).distance_squared_to(reference)
 		if distance_a != distance_b:
-			return distance_a > distance_b
+			return distance_a < distance_b
 		return a.y < b.y or (a.y == b.y and a.x < b.x))
+	var cells: Array[Vector2i] = [front]
+	cells.append_array(others)
 	return cells
-
-
-## Punto de referencia de la entrada a la habitación: la media de las celdas interiores junto a
-## sus puertas (o su centro, si no tiene).
-static func _door_reference(room: Room) -> Vector2:
-	var sum := Vector2.ZERO
-	var count: int = 0
-	for door: Edge in room.doors:
-		for cell: Vector2i in door.cells():
-			if room.contains(cell):
-				sum += Vector2(cell)
-				count += 1
-	if count == 0:
-		return Vector2(room.get_bounds().get_center())
-	return sum / float(count)
 
 
 # --- Utilidades ----------------------------------------------------------------------------

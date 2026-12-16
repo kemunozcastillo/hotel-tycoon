@@ -73,6 +73,7 @@ func test_arrival_picks_the_nearest_operational_reception() -> void:
 	state.build.build_room(far_rect, 0)
 	state.build.place_door(Edge.from_side(Vector2i(20, 3), Edge.Side.WEST), 0)
 	state.rooms.set_room_type(state.rooms.get_room_at(far_rect.position, 0).id, GuestRegistry.RECEPTION_TYPE)
+	assert_true(HotelFixture.furnish(state, state.rooms.get_room_at(far_rect.position, 0)), "con su mostrador")
 	var guest: Guest = state.guests.arrive(0)
 	assert_eq(guest.reception_room_id, HotelFixture.reception(state).id, "la más cercana a la entrada")
 	# Si la cercana deja de ser operativa, se usa la otra.
@@ -226,3 +227,135 @@ func test_everything_scales_with_the_clock_and_stops_when_paused() -> void:
 	assert_eq(frozen.state, Guest.State.ARRIVING)
 	assert_eq(paused.agents.get_agent(frozen.agent_id).position, start)
 	assert_near(frozen.waited_minutes, 0.0)
+
+
+# --- Muebles: mostrador y cama -----------------------------------------------------------------
+
+## Mostrador del hotel de prueba en (10,3) girado 0: huella (10,3)-(11,3), el huésped en (10,4) y el
+## recepcionista en (10,2). Cama del dormitorio 0 en (5,9) girada 2: huella (5,9)-(5,10), puntos de
+## uso (4,9) y (4,10).
+const DESK_GUEST_CELL: Vector2i = Vector2i(10, 4)
+const DESK_STAFF_CELL: Vector2i = Vector2i(10, 2)
+const BED_USE_CELL: Vector2i = Vector2i(4, 9)
+const BED_REST_CELL: Vector2i = Vector2i(5, 9)
+
+
+func _agent_cell(state: GameState, guest: Guest) -> Vector2i:
+	var agent: Agent = state.agents.get_agent(guest.agent_id)
+	return agent.get_cell() if agent != null else Vector2i(-1, -1)
+
+
+func test_guest_queues_in_front_of_desk() -> void:
+	var state := HotelFixture.build(0)
+	var reception: Room = HotelFixture.reception(state)
+	assert_eq(GuestRegistry.desk_guest_cell(reception, state.grid), DESK_GUEST_CELL, "delante del mostrador")
+	assert_eq(GuestRegistry.desk_staff_cell(reception, state.grid), DESK_STAFF_CELL, "detrás del mostrador")
+	var first: Guest = state.guests.arrive(0)
+	var second: Guest = state.guests.arrive(0)
+	assert_eq(first.target_cell, DESK_GUEST_CELL, "el primero de la cola va al punto de uso del mostrador")
+	assert_true(second.target_cell != DESK_GUEST_CELL and second.target_cell != DESK_STAFF_CELL,
+			"el segundo espera en otra celda, nunca en la del empleado")
+	assert_true(HotelFixture.run_until(state, func() -> bool: return first.state == Guest.State.CHECKING_IN) > 0.0)
+	assert_eq(_agent_cell(state, first), DESK_GUEST_CELL, "hace el check-in delante del mostrador")
+
+	var staffed := HotelFixture.build(0, 1, false, null, HotelFixture.staffed_rules())
+	staffed.clock.total_minutes = 9.0 * 60.0 # lunes a las 09:00, en turno
+	staffed.staff.sync_clock()
+	var member: StaffMember = staffed.staff.hire(&"receptionist")
+	assert_true(HotelFixture.run_until(staffed,
+			func() -> bool: return member.state == StaffMember.State.WORKING, 30.0) >= 0.0)
+	var agent: Agent = staffed.agents.get_agent(member.agent_id)
+	assert_eq(agent.get_cell(), DESK_STAFF_CELL, "el recepcionista trabaja detrás del mostrador")
+
+
+func test_guest_sleeps_on_bed() -> void:
+	var state := HotelFixture.build(1)
+	var room: Room = HotelFixture.bedroom(state, 0)
+	assert_eq(GuestRegistry.bed_use_cell(room, state.grid), BED_USE_CELL)
+	assert_eq(GuestRegistry.bed_rest_cell(room, state.grid), BED_REST_CELL)
+	var guest: Guest = state.guests.arrive(0)
+	assert_true(HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.GOING_TO_ROOM) > 0.0)
+	assert_eq(guest.target_cell, BED_USE_CELL, "va al punto de uso de la cama")
+	assert_true(HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.STAYING) > 0.0)
+	var agent: Agent = state.agents.get_agent(guest.agent_id)
+	assert_eq(agent.get_cell(), BED_REST_CELL, "se tumba en la cama")
+	assert_eq(agent.state, Agent.State.IDLE)
+	HotelFixture.run(state, 5.0)
+	assert_eq(agent.get_cell(), BED_REST_CELL, "y se queda en ella")
+	guest.timer_minutes = 0.1 # acaba ya la estancia
+	assert_true(HotelFixture.run_until(state, func() -> bool: return state.guests.get_guest_count() == 0) > 0.0,
+			"se levanta de la cama y se va por la entrada")
+	assert_eq(state.guests.total_left_happy, 1)
+
+
+func test_guest_moves_to_other_bed_when_his_bed_is_removed() -> void:
+	var state := HotelFixture.build(0)
+	# Dormitorio de 3x3 en (3,9), puerta al norte de (3,9). Cama A en (5,9) girada 2 (huella x = 5,
+	# uso (4,9)/(4,10)); cama B en (3,11) girada 3 (huella (3,11)-(4,11), uso (3,10)/(4,10)).
+	var rect := Rect2i(Vector2i(3, 9), Vector2i(3, 3))
+	state.build.build_room(rect, 0)
+	state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
+	assert_true(state.build.place_furniture(GuestRegistry.BED_FURNITURE, Vector2i(5, 9), 2, 0), "cama A")
+	assert_true(state.build.place_furniture(GuestRegistry.BED_FURNITURE, Vector2i(3, 11), 3, 0), "cama B")
+	var bed_a: PlacedFurniture = state.grid.get_furniture_at(Vector2i(5, 9), 0)
+	var room: Room = state.rooms.get_room_at(rect.position, 0)
+	state.rooms.set_room_type(room.id, GuestRegistry.BEDROOM_TYPE)
+	var guest: Guest = state.guests.arrive(0)
+	assert_true(HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.STAYING) > 0.0)
+	assert_eq(_agent_cell(state, guest), Vector2i(5, 9), "en la cama A (la de menor id)")
+
+	var timer: float = guest.timer_minutes
+	assert_true(state.build.remove_furniture(bed_a.id), "se quita la cama A")
+	assert_eq(GuestRegistry.bed_use_cell(room, state.grid), Vector2i(3, 10))
+	assert_eq(GuestRegistry.bed_rest_cell(room, state.grid), Vector2i(3, 11))
+	var elapsed: float = HotelFixture.run_until(state, func() -> bool:
+		var agent: Agent = state.agents.get_agent(guest.agent_id)
+		return agent.get_cell() == Vector2i(3, 11) and agent.state == Agent.State.IDLE, 20.0)
+	assert_true(elapsed > 0.0, "se levanta, va a la cama B y se tumba en ella")
+	assert_eq(guest.state, Guest.State.STAYING, "sigue alojado")
+	assert_eq(guest.room_id, room.id, "en la misma habitación")
+	assert_near(guest.timer_minutes, timer - elapsed, "la estancia sigue contando", 0.15)
+
+
+func test_room_without_bed_is_lost_and_deposit_refunded() -> void:
+	var rules := EconomyRules.new()
+	rules.start_money = 1000000
+	var state := HotelFixture.build(1, 1, false, rules)
+	var guest: Guest = state.guests.arrive(0)
+	assert_true(HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.STAYING, 600.0) > 0.0)
+	assert_true(guest.deposit_paid > 0, "pagó el anticipo")
+	var paid: int = guest.deposit_paid
+	var room: Room = HotelFixture.bedroom(state, 0)
+	var bed: PlacedFurniture = state.grid.get_furniture_at(BED_REST_CELL, 0)
+	assert_true(state.build.remove_furniture(bed.id), "se quita la única cama")
+	HotelFixture.run(state, 0.3)
+	assert_false(state.rooms.get_status(room).is_operational(), "sin cama no es operativo")
+	assert_eq(guest.state, Guest.State.WAITING_ROOM, "pierde la habitación")
+	assert_eq(guest.room_id, 0)
+	assert_eq(guest.deposit_paid, 0)
+	var refunded: int = 0
+	for day: int in state.ledger.get_days():
+		refunded += state.ledger.get_day_total(day, Ledger.Category.DEPOSIT_REFUND)
+	assert_eq(refunded, -paid, "se le devuelve el anticipo")
+
+
+func test_queue_stays_put_when_desk_disappears() -> void:
+	var state := HotelFixture.build(0)
+	var first: Guest = state.guests.arrive(0)
+	var second: Guest = state.guests.arrive(0)
+	assert_true(HotelFixture.run_until(state, func() -> bool: return first.state == Guest.State.CHECKING_IN) > 0.0)
+	var desk: PlacedFurniture = state.grid.get_furniture_at(Vector2i(10, 3), 0)
+	assert_true(state.build.remove_furniture(desk.id), "se quita el mostrador")
+	var first_target: Vector2i = first.target_cell
+	var second_target: Vector2i = second.target_cell
+	for i in range(50): # 5 minutos
+		state.tick(0.1)
+		assert_eq(first.target_cell, first_target, "el primero no se mueve (%d)" % i)
+		assert_eq(second.target_cell, second_target, "el segundo no se mueve (%d)" % i)
+	assert_eq(second.state, Guest.State.QUEUED, "sin mostrador no empieza otro check-in")
+	assert_true(state.build.place_furniture(GuestRegistry.DESK_FURNITURE, Vector2i(10, 3), 0, 0), "se repone")
+	state.tick(0.1)
+	state.tick(0.1)
+	assert_eq(second.target_cell, DESK_GUEST_CELL, "la cola se recoloca: el siguiente va al mostrador")
+	assert_true(HotelFixture.run_until(state, func() -> bool: return second.state == Guest.State.CHECKING_IN, 20.0) > 0.0,
+			"y hace su check-in")

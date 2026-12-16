@@ -81,7 +81,7 @@ func test_bed_unreachable_from_door_is_not_usable() -> void:
 
 func test_wall_between_bed_and_its_spot_makes_it_unusable() -> void:
 	var state: GameState = HotelFixture.build(1)
-	assert_true(state.build.place_furniture(&"bed", Vector2i(5, 9), 2, 0))
+	assert_true(state.grid.get_furniture_at(Vector2i(5, 9), 0) != null, "el hotel de prueba trae la cama en (5,9)")
 	var bedroom: Room = HotelFixture.bedroom(state, 0)
 	assert_eq(RoomFurniture.usable_of_type(bedroom, state.grid, &"bed").size(), 1, "antes de las paredes se usa")
 	for cell: Vector2i in [Vector2i(5, 9), Vector2i(5, 10)]:
@@ -129,3 +129,19 @@ func test_required_furniture_checks_are_alphabetical() -> void:
 		if check.kind == RoomCheck.Kind.REQUIRED_FURNITURE:
 			ids.append(check.furniture_id)
 	assert_eq(ids, [&"bed", &"sink", &"toilet", &"wardrobe"] as Array[StringName])
+
+
+func test_open_use_cells_and_counts_from_a_precomputed_list() -> void:
+	var state := _state()
+	var room: Room = _room(state, Rect2i(3, 9, 3, 2), Vector2i(3, 9), Edge.Side.NORTH, &"bedroom")
+	assert_true(state.build.place_furniture(&"bed", Vector2i(5, 9), 2, 0))
+	var items: Array[PlacedFurniture] = RoomFurniture.furniture_in(room, state.grid)
+	var reachable: Dictionary = RoomFurniture.reachable_cells(room, state.grid)
+	assert_eq(RoomFurniture.open_use_cells(items[0], reachable, state.grid), [Vector2i(4, 9), Vector2i(4, 10)] as Array[Vector2i])
+	assert_eq(RoomFurniture.count_in(items, reachable, state.grid, &"bed"), Vector2i(1, 1))
+	assert_eq(RoomFurniture.count_in(items, reachable, state.grid, &"desk"), Vector2i(0, 0))
+	# Una pared entre la cama y uno de sus puntos de uso deja solo el otro.
+	state.build.place_wall(Edge.between(Vector2i(4, 10), Vector2i(5, 10)), 0)
+	reachable = RoomFurniture.reachable_cells(room, state.grid)
+	assert_eq(RoomFurniture.open_use_cells(items[0], reachable, state.grid), [Vector2i(4, 9)] as Array[Vector2i])
+	assert_eq(RoomFurniture.count_in(items, {}, state.grid, &"bed"), Vector2i(1, 0), "sin nada alcanzable no se usa")

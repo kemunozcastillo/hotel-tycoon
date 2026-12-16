@@ -16,6 +16,22 @@ func _room(size: Vector2i, with_door: bool = true) -> Room:
 	return RoomDetector.detect(state.grid, 0)[0]
 
 
+## Estado de una habitación del tamaño dado en (2,2) con ese tipo, con una puerta si `with_door`. Con
+## puerta se le ponen los muebles que exige el tipo (si caben y se pueden usar); sin puerta no se
+## llegaría a ellos, así que no se ponen.
+func _status(size: Vector2i, type_id: StringName, with_door: bool = true) -> RoomStatus:
+	var state := GameState.new(MAP_SIZE)
+	var rect := Rect2i(Vector2i(2, 2), size)
+	state.build.build_room(rect, 0)
+	if with_door:
+		state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
+	var room: Room = state.rooms.get_room_at(rect.position, 0)
+	state.rooms.set_room_type(room.id, type_id)
+	if with_door:
+		HotelFixture.furnish(state, room)
+	return state.rooms.get_status(room)
+
+
 func _kinds_failed(status: RoomStatus) -> Array[int]:
 	var kinds: Array[int] = []
 	for check: RoomCheck in status.get_failed():
@@ -24,21 +40,24 @@ func _kinds_failed(status: RoomStatus) -> Array[int]:
 
 
 func test_2x2_bathroom_with_door_is_operational() -> void:
-	var status: RoomStatus = RoomValidator.evaluate(_room(Vector2i(2, 2)), _catalog.get_type(&"bathroom"))
+	var status: RoomStatus = _status(Vector2i(2, 2), &"bathroom")
 	assert_true(status.is_operational())
 	assert_eq(status.get_failed().size(), 0)
 	assert_eq(status.get_first_failed(), null)
 
 
 func test_checks_are_listed_in_fixed_order_with_values() -> void:
-	var status: RoomStatus = RoomValidator.evaluate(_room(Vector2i(2, 2)), _catalog.get_type(&"bathroom"))
+	var status: RoomStatus = _status(Vector2i(2, 2), &"bathroom")
 	var kinds: Array[int] = []
 	for check: RoomCheck in status.checks:
 		kinds.append(check.kind)
 	assert_eq(kinds, [
 		RoomCheck.Kind.MIN_AREA, RoomCheck.Kind.MAX_AREA, RoomCheck.Kind.MIN_SHORT_SIDE,
 		RoomCheck.Kind.MIN_DOORS, RoomCheck.Kind.COMPLETE_FLOOR,
+		RoomCheck.Kind.REQUIRED_FURNITURE, RoomCheck.Kind.REQUIRED_FURNITURE,
 	] as Array[int])
+	assert_eq([status.checks[5].furniture_id, status.checks[6].furniture_id], [&"sink", &"toilet"],
+			"los muebles exigidos, por orden alfabético")
 	assert_eq(status.checks[0].actual, 4)
 	assert_eq(status.checks[0].required, 4)
 	assert_eq(status.checks[3].actual, 1)
@@ -46,28 +65,30 @@ func test_checks_are_listed_in_fixed_order_with_values() -> void:
 
 
 func test_bathroom_without_door_fails_doors() -> void:
-	var status: RoomStatus = RoomValidator.evaluate(_room(Vector2i(2, 2), false), _catalog.get_type(&"bathroom"))
+	var status: RoomStatus = _status(Vector2i(2, 2), &"bathroom", false)
 	assert_false(status.is_operational())
-	assert_eq(_kinds_failed(status), [RoomCheck.Kind.MIN_DOORS] as Array[int])
+	# Sin puerta tampoco tiene muebles que se puedan usar.
+	assert_eq(_kinds_failed(status), [
+		RoomCheck.Kind.MIN_DOORS, RoomCheck.Kind.REQUIRED_FURNITURE, RoomCheck.Kind.REQUIRED_FURNITURE,
+	] as Array[int])
 	assert_eq(status.get_first_failed().actual, 0)
 
 
 func test_too_small_and_too_large_boundaries() -> void:
-	var bathroom: RoomType = _catalog.get_type(&"bathroom")
-	assert_true(RoomValidator.evaluate(_room(Vector2i(3, 3)), bathroom).is_operational(), "9 celdas = máximo exacto")
-	var large: RoomStatus = RoomValidator.evaluate(_room(Vector2i(2, 5)), bathroom)
+	assert_true(_status(Vector2i(3, 3), &"bathroom").is_operational(), "9 celdas = máximo exacto")
+	var large: RoomStatus = _status(Vector2i(2, 5), &"bathroom")
 	assert_eq(_kinds_failed(large), [RoomCheck.Kind.MAX_AREA] as Array[int], "10 celdas supera el máximo")
-	var bedroom: RoomType = _catalog.get_type(&"bedroom")
-	assert_true(RoomValidator.evaluate(_room(Vector2i(2, 3)), bedroom).is_operational(), "6 celdas = mínimo exacto")
-	var small: RoomStatus = RoomValidator.evaluate(_room(Vector2i(2, 2)), bedroom)
+	assert_true(_status(Vector2i(2, 3), &"bedroom").is_operational(), "6 celdas = mínimo exacto")
+	var small: RoomStatus = _status(Vector2i(2, 2), &"bedroom")
 	assert_eq(_kinds_failed(small), [RoomCheck.Kind.MIN_AREA] as Array[int])
 	assert_eq(small.get_first_failed().actual, 4)
 	assert_eq(small.get_first_failed().required, 6)
 
 
 func test_narrow_room_fails_short_side_even_with_enough_area() -> void:
-	var status: RoomStatus = RoomValidator.evaluate(_room(Vector2i(1, 6)), _catalog.get_type(&"bedroom"))
-	assert_eq(_kinds_failed(status), [RoomCheck.Kind.MIN_SHORT_SIDE] as Array[int])
+	var status: RoomStatus = _status(Vector2i(1, 6), &"bedroom")
+	# En una celda de ancho la cama no deja sitio para usarla.
+	assert_eq(_kinds_failed(status), [RoomCheck.Kind.MIN_SHORT_SIDE, RoomCheck.Kind.REQUIRED_FURNITURE] as Array[int])
 	assert_eq(status.get_first_failed().actual, 1)
 
 
@@ -80,16 +101,18 @@ func test_missing_floor_reports_how_many_cells() -> void:
 	state.build.remove_floor(Vector2i(4, 3), 0)
 	var room: Room = RoomDetector.detect(state.grid, 0)[0]
 	var status: RoomStatus = RoomValidator.evaluate(room, _catalog.get_type(&"bedroom"))
-	assert_eq(_kinds_failed(status), [RoomCheck.Kind.COMPLETE_FLOOR] as Array[int])
+	# Sin `grid` el validador no ve muebles: la cama exigida también falta.
+	assert_eq(_kinds_failed(status), [RoomCheck.Kind.COMPLETE_FLOOR, RoomCheck.Kind.REQUIRED_FURNITURE] as Array[int])
 	assert_eq(status.get_first_failed().actual, 2)
 	assert_eq(room.missing_floor_cells, 2)
 	assert_false(room.has_complete_floor)
 
 
 func test_several_failures_are_all_reported_first_failed_follows_order() -> void:
-	var status: RoomStatus = RoomValidator.evaluate(_room(Vector2i(1, 2), false), _catalog.get_type(&"bedroom"))
+	var status: RoomStatus = _status(Vector2i(1, 2), &"bedroom", false)
 	assert_eq(_kinds_failed(status), [
 		RoomCheck.Kind.MIN_AREA, RoomCheck.Kind.MIN_SHORT_SIDE, RoomCheck.Kind.MIN_DOORS,
+		RoomCheck.Kind.REQUIRED_FURNITURE,
 	] as Array[int])
 	assert_eq(status.get_first_failed().kind, RoomCheck.Kind.MIN_AREA)
 

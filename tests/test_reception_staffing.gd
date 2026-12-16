@@ -1,6 +1,6 @@
 extends TestCase
 ## Pruebas de la recepción con personal: sin recepcionista en el mostrador no hay check-in, el
-## recepcionista va al mostrador (la celda más lejana a la puerta, que ningún huésped ocupa), el
+## recepcionista va al mostrador (la celda del empleado del mueble, que ningún huésped ocupa), el
 ## check-in se para si se va, termina el check-in antes de salir de turno, se cambia a la
 ## recepción con cola y queda libre si derriban la suya.
 ## El tablero es el hotel de prueba con personal y el reloj a las 09:00 del lunes (en turno).
@@ -43,16 +43,38 @@ func _build_far_reception(state: GameState) -> Room:
 	state.build.place_door(Edge.from_side(Vector2i(20, 3), Edge.Side.WEST), 0)
 	var room: Room = state.rooms.get_room_at(FAR_RECEPTION_RECT.position, 0)
 	state.rooms.set_room_type(room.id, GuestRegistry.RECEPTION_TYPE)
+	assert_true(HotelFixture.furnish(state, room), "la recepción lejana tiene su mostrador")
 	return room
 
 
 # --- Mostrador -------------------------------------------------------------------------------
 
-func test_far_cell_is_the_cell_farthest_from_the_door() -> void:
+func test_desk_cells_come_from_the_desk() -> void:
 	var state := _hotel()
 	var reception: Room = HotelFixture.reception(state)
-	# La puerta está al oeste de (8,3): (11,2) y (11,4) empatan y gana la de menor y.
-	assert_eq(GuestRegistry.far_cell(reception), Vector2i(11, 2))
+	# Mostrador en (10,3) sin girar: el recepcionista detrás, en (10,2), y el huésped delante, en (10,4).
+	assert_eq(GuestRegistry.desk_staff_cell(reception, state.grid), Vector2i(10, 2))
+	assert_eq(GuestRegistry.desk_guest_cell(reception, state.grid), Vector2i(10, 4))
+	state.build.remove_furniture(state.grid.get_furniture_at(HotelFixture.DESK_ORIGIN, 0).id)
+	assert_eq(GuestRegistry.desk_staff_cell(reception, state.grid), GuestRegistry.NO_CELL, "sin mostrador")
+	assert_eq(GuestRegistry.desk_guest_cell(reception, state.grid), GuestRegistry.NO_CELL)
+
+
+func test_desk_job_is_behind_desk() -> void:
+	var state := _hotel()
+	var reception: Room = HotelFixture.reception(state)
+	var bedroom: Room = HotelFixture.bedroom(state, 0)
+	state.guests.cleanliness.mark_dirty(bedroom.id)
+	state.tick(0.1)
+	var desk_job: Job = state.jobs.find(Job.Kind.DESK, reception.id)
+	assert_true(desk_job != null, "la recepción pone su tarea de mostrador")
+	if desk_job != null:
+		assert_eq(desk_job.cell, Vector2i(10, 2), "detrás del mostrador (su celda del empleado)")
+	var clean_job: Job = state.jobs.find(Job.Kind.CLEAN, bedroom.id)
+	assert_true(clean_job != null, "el dormitorio sucio pone su tarea de limpieza")
+	if clean_job != null:
+		assert_eq(clean_job.cell, GuestRegistry.bed_use_cell(bedroom, state.grid), "junto a la cama")
+		assert_eq(clean_job.cell, Vector2i(4, 9))
 
 
 func test_without_receptionist_check_in_never_starts() -> void:
@@ -73,7 +95,7 @@ func test_receptionist_goes_to_the_counter_and_check_in_happens() -> void:
 	var state := _hotel()
 	var reception: Room = HotelFixture.reception(state)
 	var member: StaffMember = _receptionist_at_work(state)
-	var counter: Vector2i = GuestRegistry.far_cell(reception)
+	var counter: Vector2i = GuestRegistry.desk_staff_cell(reception, state.grid)
 	assert_eq(member.job_kind, Job.Kind.DESK)
 	assert_eq(member.job_ref, reception.id)
 	assert_eq(_agent_cell(state, member.agent_id), counter, "está en el mostrador")
@@ -93,7 +115,7 @@ func test_guests_never_queue_on_the_counter() -> void:
 	var state := _hotel()
 	var reception: Room = HotelFixture.reception(state)
 	var member: StaffMember = _receptionist_at_work(state)
-	var counter: Vector2i = GuestRegistry.far_cell(reception)
+	var counter: Vector2i = GuestRegistry.desk_staff_cell(reception, state.grid)
 	for i in range(3):
 		assert_true(state.guests.arrive(0) != null, "llegada %d" % i)
 	var on_counter: int = 0
@@ -206,7 +228,7 @@ func test_receptionist_moves_to_the_reception_with_a_queue() -> void:
 	state.rooms.set_room_type(near.id, &"") # al principio solo hay un mostrador: el lejano
 	var member: StaffMember = _receptionist_at_work(state)
 	assert_eq(member.job_ref, far.id)
-	assert_eq(_agent_cell(state, member.agent_id), GuestRegistry.far_cell(far))
+	assert_eq(_agent_cell(state, member.agent_id), GuestRegistry.desk_staff_cell(far, state.grid))
 	state.rooms.set_room_type(near.id, GuestRegistry.RECEPTION_TYPE)
 	HotelFixture.run(state, 2.0)
 	assert_eq(member.job_ref, far.id, "sin cola en ninguna, no se mueve")
@@ -221,7 +243,7 @@ func test_receptionist_moves_to_the_reception_with_a_queue() -> void:
 	assert_eq(state.jobs.find(Job.Kind.DESK, far.id).reserved_by, 0, "suelta la otra")
 	var elapsed: float = HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.GOING_TO_ROOM, 40.0)
 	assert_true(elapsed > 0.0, "y atiende al huésped")
-	assert_eq(_agent_cell(state, member.agent_id), GuestRegistry.far_cell(near))
+	assert_eq(_agent_cell(state, member.agent_id), GuestRegistry.desk_staff_cell(near, state.grid))
 
 
 func test_demolishing_the_reception_frees_the_receptionist() -> void:

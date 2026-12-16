@@ -48,13 +48,17 @@ func _init(rules: EconomyRules, ledger: Ledger, inventory: Inventory, rooms: Roo
 
 
 ## Precio de una estancia en esa habitación: el del tipo más un extra por cada celda por encima del
-## mínimo. 0 si la habitación no tiene tipo o no se alquila.
+## mínimo y el de su categoría de confort. 0 si la habitación no tiene tipo o no se alquila.
 func stay_price_of(room: Room) -> int:
 	var type: RoomType = _catalog.get_type(room.type_id)
 	if type == null:
 		return 0
 	var extra_cells: int = maxi(room.get_area() - type.min_area, 0)
-	return type.stay_price + extra_cells * type.stay_price_per_extra_cell
+	var price: int = type.stay_price + extra_cells * type.stay_price_per_extra_cell
+	var level: RoomType.ComfortLevel = type.comfort_level_for(RoomFurniture.comfort(room, _grid))
+	if level != null:
+		price += level.stay_bonus
+	return price
 
 
 ## Lo que cuesta ahora mismo un día de mantenimiento de todas las habitaciones.

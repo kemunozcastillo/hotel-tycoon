@@ -26,6 +26,40 @@ var daily_upkeep: int = 0
 ## Piezas que guarda por celda una habitación de este tipo cuando es operativa (solo el almacén lo
 ## usa; 0 = no guarda nada). Las de todos los almacenes se suman en un fondo compartido.
 var storage_capacity_per_cell: int = 0
+## Muebles que exige la habitación: id del tipo de mueble -> cuántos (>= 1) tienen que ser utilizables.
+var required_furniture: Dictionary = {}
+## Categorías de confort (solo los dormitorios las usan), ordenadas por `min_comfort` creciente. Por
+## debajo de la primera la habitación es «básica» y no cobra extra.
+var comfort_levels: Array = []
+
+
+## Una categoría de confort: a partir de `min_comfort` la estancia suma `stay_bonus` al precio.
+class ComfortLevel extends RefCounted:
+	var name: String = ""
+	var min_comfort: int = 0
+	var stay_bonus: int = 0
+
+	func _init(p_name: String = "", p_min_comfort: int = 0, p_stay_bonus: int = 0) -> void:
+		name = p_name
+		min_comfort = p_min_comfort
+		stay_bonus = p_stay_bonus
+
+
+## La categoría más alta que alcanza ese confort, o null si es básica.
+func comfort_level_for(comfort: int) -> RoomType.ComfortLevel:
+	var best: RoomType.ComfortLevel = null
+	for level: RoomType.ComfortLevel in comfort_levels:
+		if comfort >= level.min_comfort:
+			best = level
+	return best
+
+
+## La siguiente categoría por encima de ese confort, o null si ya está en la más alta.
+func next_comfort_level(comfort: int) -> RoomType.ComfortLevel:
+	for level: RoomType.ComfortLevel in comfort_levels:
+		if comfort < level.min_comfort:
+			return level
+	return null
 
 
 ## Crea un tipo a partir de un diccionario del JSON. Si es inválido devuelve null y añade los
@@ -68,6 +102,9 @@ static func from_dict(data: Dictionary, errors: Array[String]) -> RoomType:
 	else:
 		type.requires_complete_floor = raw_floor as bool
 
+	_read_required_furniture(data, type, label, errors)
+	_read_comfort_levels(data, type, label, errors)
+
 	if type.max_area != 0 and type.max_area < type.min_area:
 		errors.append("'%s': 'max_area' (%d) es menor que 'min_area' (%d)" % [label, type.max_area, type.min_area])
 
@@ -85,3 +122,49 @@ static func _read_int(data: Dictionary, key: String, default_value: int, minimum
 		errors.append("'%s': '%s' debe ser un entero >= %d" % [label, key, minimum])
 		return default_value
 	return int(raw)
+
+
+static func _read_required_furniture(data: Dictionary, type: RoomType, label: String, errors: Array[String]) -> void:
+	if not data.has("required_furniture"):
+		return
+	var raw: Variant = data["required_furniture"]
+	if typeof(raw) != TYPE_DICTIONARY:
+		errors.append("'%s': 'required_furniture' debe ser un objeto {tipo de mueble: cantidad}" % label)
+		return
+	for key: Variant in (raw as Dictionary).keys():
+		var amount: Variant = (raw as Dictionary)[key]
+		var is_number: bool = typeof(amount) == TYPE_INT or typeof(amount) == TYPE_FLOAT
+		if typeof(key) != TYPE_STRING or (key as String).strip_edges().is_empty() \
+				or not is_number or float(amount) != floorf(float(amount)) or int(amount) < 1:
+			errors.append("'%s': 'required_furniture' debe asociar ids de mueble a enteros >= 1" % label)
+			return
+		type.required_furniture[StringName((key as String).strip_edges())] = int(amount)
+
+
+static func _read_comfort_levels(data: Dictionary, type: RoomType, label: String, errors: Array[String]) -> void:
+	if not data.has("comfort_levels"):
+		return
+	var raw: Variant = data["comfort_levels"]
+	if typeof(raw) != TYPE_ARRAY:
+		errors.append("'%s': 'comfort_levels' debe ser una lista" % label)
+		return
+	var last_min: int = -1
+	for entry: Variant in (raw as Array):
+		if typeof(entry) != TYPE_DICTIONARY:
+			errors.append("'%s': cada categoría de 'comfort_levels' debe ser un objeto" % label)
+			return
+		var row: Dictionary = entry as Dictionary
+		var level_name: Variant = row.get("name")
+		if typeof(level_name) != TYPE_STRING or (level_name as String).strip_edges().is_empty():
+			errors.append("'%s': cada categoría de confort necesita un 'name'" % label)
+			return
+		var before: int = errors.size()
+		var min_comfort: int = _read_int(row, "min_comfort", 0, 1, label, errors)
+		var bonus: int = _read_int(row, "stay_bonus", 0, 0, label, errors)
+		if errors.size() != before:
+			return
+		if min_comfort <= last_min:
+			errors.append("'%s': 'min_comfort' de 'comfort_levels' debe ser creciente" % label)
+			return
+		last_min = min_comfort
+		type.comfort_levels.append(RoomType.ComfortLevel.new((level_name as String).strip_edges(), min_comfort, bonus))

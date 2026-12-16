@@ -2,7 +2,7 @@ class_name RoomCheck
 extends RefCounted
 ## Resultado de comprobar UN requisito de un tipo de habitación contra una habitación concreta.
 
-enum Kind { MIN_AREA, MAX_AREA, MIN_SHORT_SIDE, MIN_DOORS, COMPLETE_FLOOR }
+enum Kind { MIN_AREA, MAX_AREA, MIN_SHORT_SIDE, MIN_DOORS, COMPLETE_FLOOR, REQUIRED_FURNITURE }
 
 var kind: Kind
 var passed: bool
@@ -10,6 +10,11 @@ var passed: bool
 var actual: int
 ## Valor exigido: el mínimo, el máximo, o 0 celdas sin suelo.
 var required: int
+## Solo en REQUIRED_FURNITURE: el tipo de mueble, su nombre y cuántos hay en la habitación (`actual`
+## son los utilizables).
+var furniture_id: StringName = &""
+var furniture_name: String = ""
+var present: int = 0
 
 
 func _init(p_kind: Kind, p_passed: bool, p_actual: int, p_required: int) -> void:

@@ -52,6 +52,7 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	build = BuildCommands.new(grid, rules, ledger, inventory, pieces)
 	build.piles = piles # la regla del montón de la colocación de muebles
 	room_types = catalog if catalog != null else RoomTypeCatalog.load_default()
+	room_types.check_furniture(furniture)
 	rooms = RoomRegistry.new(grid, room_types)
 	agents = AgentRegistry.new(grid)
 	wander = WanderBehavior.new(grid, agents)

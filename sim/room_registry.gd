@@ -27,6 +27,7 @@ var _catalog: RoomTypeCatalog
 var _rooms: Dictionary = {} # id -> Room
 var _dirty_levels: Dictionary = {} # level -> true
 var _next_id: int = 1
+var _furniture_cells: Dictionary = {} # level -> {celda: true} tocadas por muebles desde el último refresh
 
 
 func _init(grid: GridMap2D, catalog: RoomTypeCatalog) -> void:
@@ -35,6 +36,7 @@ func _init(grid: GridMap2D, catalog: RoomTypeCatalog) -> void:
 	grid.cell_changed.connect(_on_cell_changed)
 	grid.edge_changed.connect(_on_edge_changed)
 	grid.level_added.connect(_mark_dirty)
+	grid.furniture_changed.connect(_on_furniture_changed)
 	for level: int in grid.get_levels():
 		_dirty_levels[level] = true
 
@@ -90,13 +92,15 @@ func get_status(room: Room) -> RoomStatus:
 	var type: RoomType = get_type_of(room)
 	if type == null:
 		return null
-	return RoomValidator.evaluate(room, type)
+	return RoomValidator.evaluate(room, type, _grid)
 
 
 ## Recalcula los niveles modificados y emite las señales (primero removed, luego changed y
-## por último created). No hace nada si no cambió el mapa.
+## por último created). Un cambio de muebles no recalcula las habitaciones, pero sí avisa con
+## room_changed (una vez) de las que lo contienen, porque cambian sus requisitos y su confort.
 func refresh() -> void:
 	if _dirty_levels.is_empty():
+		_emit_furniture_changes()
 		return
 	var levels: Array = _dirty_levels.keys()
 	_dirty_levels.clear()
@@ -111,6 +115,24 @@ func refresh() -> void:
 		room_changed.emit(room)
 	for room: Room in created:
 		room_created.emit(room)
+	_emit_furniture_changes()
+
+
+func _emit_furniture_changes() -> void:
+	if _furniture_cells.is_empty():
+		return
+	var touched: Dictionary = _furniture_cells
+	_furniture_cells = {}
+	var affected: Array[Room] = []
+	for room: Room in _rooms.values():
+		var cells: Dictionary = touched.get(room.level, {}) as Dictionary
+		for cell: Vector2i in cells.keys():
+			if room.contains(cell):
+				affected.append(room)
+				break
+	affected.sort_custom(func(a: Room, b: Room) -> bool: return a.id < b.id)
+	for room: Room in affected:
+		room_changed.emit(room)
 
 
 func _on_cell_changed(_cell: Vector2i, level: int) -> void:
@@ -119,6 +141,13 @@ func _on_cell_changed(_cell: Vector2i, level: int) -> void:
 
 func _on_edge_changed(_edge: Edge, level: int) -> void:
 	_mark_dirty(level)
+
+
+func _on_furniture_changed(item: PlacedFurniture, level: int) -> void:
+	var cells: Dictionary = _furniture_cells.get(level, {}) as Dictionary
+	for cell: Vector2i in item.cells():
+		cells[cell] = true
+	_furniture_cells[level] = cells
 
 
 func _mark_dirty(level: int) -> void:

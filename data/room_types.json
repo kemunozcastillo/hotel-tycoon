@@ -11,7 +11,11 @@
 			"requires_complete_floor": true,
 			"stay_price": 40,
 			"stay_price_per_extra_cell": 5,
-			"daily_upkeep": 20
+			"daily_upkeep": 20,
+			"comfort_levels": [
+				{"name": "Cómoda", "min_comfort": 4, "stay_bonus": 10},
+				{"name": "Lujosa", "min_comfort": 9, "stay_bonus": 25}
+			]
 		},
 		{
 			"id": "bathroom",

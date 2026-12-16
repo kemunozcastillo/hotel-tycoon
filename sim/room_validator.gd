@@ -7,7 +7,8 @@ extends RefCounted
 ## corto, puertas y suelo.
 
 
-static func evaluate(room: Room, type: RoomType) -> RoomStatus:
+## Sin `grid` no se ve ningún mueble (cuentan 0).
+static func evaluate(room: Room, type: RoomType, grid: GridMap2D = null) -> RoomStatus:
 	var status := RoomStatus.new()
 	var area: int = room.get_area()
 
@@ -22,4 +23,23 @@ static func evaluate(room: Room, type: RoomType) -> RoomStatus:
 		status.checks.append(RoomCheck.new(RoomCheck.Kind.MIN_DOORS, doors >= type.min_doors, doors, type.min_doors))
 	if type.requires_complete_floor:
 		status.checks.append(RoomCheck.new(RoomCheck.Kind.COMPLETE_FLOOR, room.missing_floor_cells == 0, room.missing_floor_cells, 0))
+
+	var ids: Array = type.required_furniture.keys()
+	ids.sort()
+	for furniture_id: StringName in ids:
+		var needed: int = type.required_furniture[furniture_id]
+		var present: int = 0
+		var usable: int = 0
+		var label: String = str(furniture_id)
+		if grid != null:
+			present = RoomFurniture.count_of_type(room, grid, furniture_id)
+			usable = RoomFurniture.usable_of_type(room, grid, furniture_id).size()
+			var furniture_type: FurnitureType = grid.furniture.get_type(furniture_id)
+			if furniture_type != null:
+				label = furniture_type.display_name
+		var check := RoomCheck.new(RoomCheck.Kind.REQUIRED_FURNITURE, usable >= needed, usable, needed)
+		check.furniture_id = furniture_id
+		check.furniture_name = label
+		check.present = present
+		status.checks.append(check)
 	return status

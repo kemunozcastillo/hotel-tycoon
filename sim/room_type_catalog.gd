@@ -76,3 +76,12 @@ func get_type(id: StringName) -> RoomType:
 ## Todos los tipos, en el orden del archivo.
 func get_types() -> Array[RoomType]:
 	return _types.duplicate()
+
+
+## Quita de `required_furniture` los ids que no existen en el catálogo de muebles, con un aviso.
+func check_furniture(catalog: FurnitureCatalog) -> void:
+	for type: RoomType in _types:
+		for furniture_id: StringName in type.required_furniture.keys():
+			if not catalog.has_type(furniture_id):
+				warnings.append("'%s': el mueble exigido '%s' no existe y se ignora" % [type.id, furniture_id])
+				type.required_furniture.erase(furniture_id)

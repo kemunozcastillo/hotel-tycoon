@@ -73,8 +73,8 @@ func _look() -> int:
 							and member.job_kind == Job.Kind.CLEAN
 					return 6 if scrubbing else 4
 				Job.Kind.HAUL:
-					# `carrying` solo deja de estar vacío mientras lleva algo.
-					return 5 if member.carrying.is_empty() else 7
+					# Con piezas en la mano lleva la caja.
+					return 7 if member.carried_items() > 0 else 5
 		return 0
 	var guest: Guest = _guests.get_guest_by_agent(agent.id)
 	if guest == null:

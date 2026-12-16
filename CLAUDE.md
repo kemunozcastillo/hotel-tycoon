@@ -81,11 +81,15 @@ Referencias de género: Project Hospital y Prison Architect.
   **punto de llegada** (`EntrancePoints`: hoy los dos extremos de la acera, que pone
   `new_hotel_game`; el jugador no los edita) → camina a la **recepción** (tipo `reception`, la
   operativa más cercana por coste de ruta) **entrando por una puerta del edificio** → espera en un
-  puesto propio de la recepción (el mostrador es la celda más lejana a la puerta) → **check-in** de
-  uno en uno, por orden de llegada, 3 min → se le asigna el dormitorio
-  (`bedroom`) **libre, operativo y alcanzable más cercano** (`Pathfinder.reachable_costs` desde donde
+  puesto propio de la recepción (el mostrador es la celda más lejana a la puerta y es del
+  recepcionista: la cola empieza en el **segundo** puesto más lejano) → **check-in** de
+  uno en uno, por orden de llegada, 3 min (con personal exigido, solo empieza y avanza mientras la
+  recepción esté atendida: `GuestRegistry.desk_staffed`) → se le asigna el dormitorio
+  (`bedroom`) **libre, limpio, operativo y alcanzable más cercano** (`Pathfinder.reachable_costs` desde donde
   está) y se **reserva** en `RoomOccupancy` en ese instante (nunca dos huéspedes en una
-  habitación) → se aloja 2-6 h de juego → se va por donde llegó, liberando la habitación. Sin
+  habitación) → se aloja 2-6 h de juego → se va por donde llegó, liberando la habitación, que queda **sucia** si llegó a alojarse
+  (`GuestRegistry._dirty_if_stayed` llama a `RoomCleanliness.mark_dirty` cuando un huésped en estado
+  STAYING se va o pierde la habitación, y solo si `dirties_rooms` está activo; ver Personal). Sin
   una recepción alcanzable desde la calle no llegan huéspedes (`GuestRegistry.is_reception_reachable`,
   con caché que se invalida al cambiar el mapa, las habitaciones o las entradas; la etiqueta de
   estado avisa de que falta una puerta al exterior). Sin
@@ -96,7 +100,72 @@ Referencias de género: Project Hospital y Prison Architect.
   `GuestRegistry` y deben existir en `data/room_types.json`. `GuestSpawner` hace llegar un huésped
   cada 15-45 min de juego mientras haya entrada válida y recepción operativa y haya menos de 4
   esperando. Todos estos tiempos son constantes provisionales con comentario. Sin valoraciones
-  todavía. `GameState.tick` ordena: spawner, huéspedes, paseo, agentes, habitaciones, economía.
+  todavía. `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, habitaciones,
+  economía. Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
+  `JobSources.sync` llama a `rooms.refresh()` dentro de `staff.tick`, así que si el mapa cambió las
+  habitaciones se refrescan antes de `guests.tick` aunque no haya personal (inofensivo y determinista).
+- **Personal** (`StaffRules`, `StaffType`, `StaffSchedule`, `StaffMember`, `StaffRegistry`, `Job`,
+  `JobBoard`, `JobSources`, `RoomCleanliness`, `PiecePiles`, todo en `sim/`): empleados que el
+  jugador contrata y programa, y sin los que el hotel se bloquea. Tres puestos definidos en
+  `data/staff_types.json` (id, nombre, color, `job` = `desk`/`clean`/`haul`, `hire_cost`,
+  `hourly_wage`, horario por defecto): **recepcionista** (mostrador), **limpieza** (dormitorios
+  sucios) y **operario** (lleva montones al almacén). `StaffRules` lo carga como los demás
+  catálogos (descarta lo mal formado con un aviso) y trae `staff_required`, `max_hours_per_day`
+  (10) y `max_hours_per_week` (48). **Es opcional**: `GameState.new(...)` usa
+  `StaffRules.not_required()` (el check-in no necesita a nadie, nada se ensucia y «Guardar» mete en
+  el inventario al instante, como antes, así que los tests de otras fases no cambian) y
+  `new_hotel_game()` usa `StaffRules.load_default()` (`staff_required = true`; el valor por defecto
+  en código es false). La partida real empieza sin empleados. `GameClock.get_weekday()` da 0..6
+  (día 1 = lunes).
+- **Horario y sueldos**: `StaffSchedule` es una cuadrícula 7 x 24 de horas marcadas (la hora h cubre
+  h:00-h+1:00; se guarda como 7 enteros). Se edita solo con `StaffRegistry.set_hours` y
+  `copy_day_to_all`; un cambio que pasaría de las horas máximas por día o por semana se rechaza
+  entero (`schedule_rejected`). Los turnos cruzan la medianoche y cada hora cuenta para su día.
+  Contratar (`hire`) cobra `hire_cost` (categoría `HIRING`; sin saldo falla con `hire_failed`;
+  despedir es gratis y cobra el sueldo acumulado) y deja el horario por defecto (08-16, lunes a
+  viernes). **Sueldo por hora programada**: cada hora del reloj se devenga `hourly_wage` a quien la
+  tenía marcada, esté o no en el hotel (el horario es el contrato); `StaffRegistry` suma el día y
+  él mismo lo cobra al cambiar de día (`_pay_day`, no `Economy.update`) en un movimiento `WAGES` («Sueldos»). Con
+  `without_costs()` no se cobra nada. `Ledger` tiene ya 8 categorías; los sueldos y el
+  mantenimiento pueden dejar el saldo en negativo, contratar no.
+- **Empleados** (`StaffMember.State`): `OFF_DUTY` (sin agente), `ARRIVING`, `IDLE` (se queda
+  quieto, no pasea), `GOING_TO_JOB`, `WORKING`, `CARRYING` (el operario lleva piezas al almacén) y
+  `LEAVING`. Al empezar su hora aparecen en un punto
+  de llegada válido (si no hay, siguen fuera y el estado lo dice); al acabar el turno terminan lo
+  que «se termina» (un check-in en curso, una limpieza empezada, piezas en la mano) y se van por la
+  entrada; si no llegan en `BLOCKED_PATIENCE_MINUTES` (30) desaparecen en el sitio. Su agente
+  (`wanders = false`) no lo mueven las herramientas de desarrollo (`StaffRegistry.is_staff_agent`).
+  Despedir suelta la tarea, cobra el acumulado y el agente sale como un visitante que se va.
+- **Tablón** (`JobBoard`, `JobSources`): guarda solo `Job`s (clase `DESK`/`CLEAN`/`HAUL`, nivel,
+  referencia, celda, quién la tiene reservada y una prioridad) y sus reservas. `JobSources` las
+  crea y quita escuchando señales (perezoso: `StaffRegistry.tick` llama a `sync` si algo cambió):
+  una `DESK` por recepción operativa, en el mostrador (`GuestRegistry.far_cell`); una `CLEAN` por
+  dormitorio operativo sucio, en su cama; una `HAUL` por montón. Cada empleado `IDLE` o `ARRIVING`
+  reserva la tarea libre **de su clase** con menor coste de ruta (`Pathfinder.reachable_costs`;
+  lo inalcanzable se ignora). **Los mostradores van por demanda**: prioridad 1 si hay cola, así que
+  el recepcionista va donde hay huéspedes esperando y, si está en un mostrador sin cola ni check-in
+  y otro tiene cola, se cambia. Fuera de turno, un mostrador cuenta como atendido
+  (`StaffRegistry.is_desk_staffed`) solo mientras dura un check-in ya empezado; la limpiadora y el
+  operario fuera de turno no cogen tareas nuevas.
+- **Limpieza**: `RoomCleanliness` (colgado de `GuestRegistry.cleanliness`) guarda los dormitorios
+  sucios. Con personal exigido, un dormitorio se ensucia al dejarlo un huésped que llegó a alojarse
+  (termine o pierda la habitación) y no se asigna a nadie hasta limpiarse. La limpiadora va a la
+  cama y trabaja `CLEAN_MINUTES` = 20 (`StaffMember.work_minutes` cuenta los minutos trabajados,
+  desde 0). Derribar una habitación la limpia; si se divide, la parte que conserva el id sigue
+  sucia; sin tipo sigue sucio pero sin tarea. Solo se limpian dormitorios.
+- **Montones y operario** (`PiecePiles`): con personal exigido, quitar en modo «Guardar» deja la
+  pieza en un **montón** (pieza de suelo en su celda; de pared o puerta, en la celda pisable de su
+  arista) y no en el inventario, y no se puede reutilizar para construir hasta llegar al almacén.
+  **Los montones ya ocupan sitio**: la capacidad libre es la de los almacenes menos inventario,
+  montones y piezas en manos de operarios (`Inventory.in_transit_provider`, lo conecta `GameState`),
+  así que `BuildQuote` y `execute` siguen igual por dentro. El operario reserva un montón alcanzable,
+  recoge hasta `CARRY_CAPACITY` = 10 piezas (las usadas primero) en `PICKUP_MINUTES` = 1, las lleva
+  a la celda más cercana de un almacén operativo y las entrega (lo que no cabe queda en un montón
+  allí). Solo carga si el almacén tiene sitio real (las `HAUL` no se reservan sin almacén operativo
+  alcanzable ni sin hueco); si pierde el almacén por el camino deja las piezas en un montón. Los
+  montones en celdas no pisables se ignoran. `PiecePiles.key(celda, nivel)` usa 8 bits por eje (mapas
+  <= 256). **Vender montones** (`Economy.sell_piles`, botón del inventario) los vende al valor de su
+  estado; es la salida si no hay operario.
 - **Economía** (`sim/`, todo enteros en €): reglas en `data/economy.json` (`EconomyRules`: dinero
   inicial 2000, precio de construir suelo 10 / pared 8 / puerta 25, venta 100% si la pieza es
   **nueva** y 85% si es **usada**, ventana de "nueva" 60 min, anticipo 50%; `load_default` cae a
@@ -130,15 +199,22 @@ Referencias de género: Project Hospital y Prison Architect.
   no cabe nada y «Guardar» equivale a vender. Con más piezas que capacidad (almacén derribado) no se
   pierde nada: solo no se guarda más. `BuildQuote` y `BuildCommands.execute` toman la capacidad **una
   vez al empezar** la orden (derribar un almacén guarda lo previsto aunque desaparezca durante la
-  orden); `BuildQuote.no_room` cuenta lo que se vende por falta de sitio. Todavía no hace falta
-  llegar al almacén caminando ni hay personal que transporte nada.
+  orden); `BuildQuote.no_room` cuenta lo que se vende por falta de sitio. Con personal exigido,
+  «Guardar» deja las piezas en montones y un operario las lleva andando al almacén (ver Personal);
+  sin personal exigido entran al inventario al instante.
 - **Pagos**: el huésped paga el 50% (`deposit_of`) al asignarle dormitorio y el resto al terminar la
   estancia; si no la completa, se devuelve el anticipo (y al reasignarle otra habitación paga uno
   nuevo). Quien se va enfadado antes de tener habitación no paga. El mantenimiento diario de cada
   habitación con tipo se cobra al cambiar de día (`Economy.update` cobra cada día pendiente).
 - **Guardar y cargar** (`SaveGame`, `SaveReader`, `sim/`): un JSON legible en `user://saves/` con
-  `version` (hoy 2; la 1 no tenía terreno y se carga sin él; subirla y añadir el paso en
-  `SaveGame.migrate` si cambia el formato). El terreno se guarda como índices del catálogo más una
+  `version` (hoy 3; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
+  `SaveGame.migrate` las deja sin empleados, dormitorios sucios ni montones y con ceros en las
+  categorías nuevas del libro; subirla y añadir el paso en `migrate` si cambia el formato). La 3
+  añade las secciones `staff` (empleados, horarios, estados, agentes, tareas reservadas, piezas en
+  la mano, sueldos acumulados y última hora devengada), `cleanliness` y `piles`; el tablón **no** se
+  guarda, se reconstruye de ellas. **Orden de restauración**: `cleanliness` y `piles` antes que
+  `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un
+  error. `SaveGame.restore` recibe también las `StaffRules`. El terreno se guarda como índices del catálogo más una
   **paleta de ids** (`terrain_palette`), así que cambiar el orden de `terrain_types.json` no rompe
   los archivos y un terreno que ya no existe deja esas celdas sin terreno con un aviso. Cada pieza
   con estado tiene `serialize()` y `restore(data, reader)`: mapa (`GridMap2D`/`LevelLayer`, con su
@@ -179,6 +255,9 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          RoomType / RoomTypeCatalog / RoomValidator (RoomStatus, RoomCheck),
          MinHeap, Pathfinder, Agent / AgentRegistry / WanderBehavior,
          EntrancePoints, Guest / GuestRegistry / RoomOccupancy / GuestSpawner,
+         StaffRules / StaffType / StaffSchedule / StaffMember / StaffRegistry (personal),
+         Job / JobBoard / JobSources (tablón de tareas), RoomCleanliness (dormitorios sucios),
+         PiecePiles (montones de piezas),
          EconomyRules / Ledger / BuildItem / PlacedPieces / Inventory / BuildOp / BuildQuote /
          Economy (dinero, costes, inventario y pagos), StorageCapacity (capacidad del almacén),
          SaveGame / SaveReader (guardar y cargar la partida),
@@ -186,16 +265,20 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          GameClock, GameState (raíz de la simulación)
 view/    main.tscn/main.gd (escena principal), IsoProjection (única que conoce el rombo 64x32),
          TilesetFactory (arte provisional por código), LevelView (TileMapLayer), GridLines,
-         IsoCamera, CellCursor, ShapePreview, RoomOverlay, EntranceLayer, AgentsLayer / AgentView,
+         IsoCamera, CellCursor, ShapePreview, RoomOverlay, EntranceLayer, PilesLayer (montones),
+         AgentsLayer / AgentView (uniformes del personal),
          BuildController, WallStyle / WallViewMode / WallVisibility (alturas y modo corte de
          paredes)
 ui/      BuildToolbar (herramientas, paleta de tipos y Agente), WallModeBar, RoomInfoPanel,
          AgentInfoPanel, HotelStatusLabel, RoomTexts y GuestTexts (textos en español), ClockLabel
          (día, hora y velocidad), MoneyTexts (importes y textos de dinero), MoneyButton (saldo),
-         FinancePanel, NoticeLabel (avisos), RemovalModeBar (Vender/Guardar), InventoryPanel
+         FinancePanel, NoticeLabel (avisos), RemovalModeBar (Vender/Guardar), InventoryPanel,
+         StaffPanel (contratar, despedir, avisos de cobertura), ScheduleEditor (horario 7 x 24),
+         StaffTexts (textos del personal)
 data/    room_types.json (tipos de habitación, requisitos, precios de estancia, mantenimiento y
          capacidad de almacén),
-         economy.json (reglas de economía), terrain_types.json (terrenos exteriores)
+         economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
+         staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres)
 assets/  arte y audio (vacío; el arte provisional se genera por código)
 tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana
 ```
@@ -217,10 +300,11 @@ GODOT="C:/Proyectos/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_cons
 # Pruebas headless (sin ventana). Si se añaden clases con class_name, primero
 # hay que regenerar la caché de clases globales:
 "$GODOT" --headless --path . --import
-timeout 60 "$GODOT" --headless --path . --script res://tests/run_tests.gd
+timeout 600 "$GODOT" --headless --path . --script res://tests/run_tests.gd
 ```
 
-Usar siempre `timeout`: si un script tiene un error de parseo, Godot no termina solo.
+Usar siempre `timeout`: si un script tiene un error de parseo, Godot no termina solo. La suite
+completa tarda unos 3 min, de ahí `timeout 600`.
 Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/test_xxx.gd`
 (`extends TestCase`, métodos `test_*`) y registrarla en `SUITES` de `tests/run_tests.gd`.
 
@@ -237,17 +321,22 @@ Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/t
   visibilidad de un agente por píxeles en los cuatro modos), el dinero (saldo, vista previa con
   coste, fondos insuficientes, demoler), el inventario (V, I, almacén y su capacidad, guardar,
   reutilizar gratis, vender, derribar el almacén), guardar y cargar (F5, F9, Mayús+F9, archivo roto,
-  autoguardado; usa `user://test_saves` vía `main.save_directory`) y
-  reloj. Admite hasta veintinueve rutas de PNG tras `--` (en el orden en que las guarda cada
+  autoguardado; usa `user://test_saves` vía `main.save_directory`), el personal (contratar desde el
+  panel con `P`, editar el horario con clics reales, el aviso al rechazarlo, el recepcionista que
+  desbloquea el check-in y el uniforme por color de píxeles), la limpieza (dormitorio sucio, la
+  limpiadora y el aviso de cobertura), el operario (un montón que llega al almacén, «Vender
+  montones» y las cajas) y reloj. Admite hasta veintinueve rutas de PNG tras `--` (en el orden en que las guarda cada
   comprobación; ver las llamadas `_save_args`). La escena real tiene economía activa, así que
   la comprobación del dinero fija un saldo de prueba y deja fondos de sobra al terminar para las
   demás.
   Las comprobaciones de ordenación con las paredes fijan el modo Arriba (con paredes bajas no
   tapan al agente).
-- `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia)`):
+- `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia, reglas_de_personal)`;
+  `HotelFixture.staffed_rules()` da las reglas reales de personal, con personal exigido):
   hotel de prueba (vestíbulo de suelo, un punto de llegada, recepción y N dormitorios con puerta;
   sin terreno exterior) para los tests de huéspedes. Las llegadas automáticas vienen desactivadas;
-  cada test llama a `guests.arrive`. `tests/test_street_arrivals.gd` prueba las llegadas desde la
+  cada test llama a `guests.arrive`. **Trampa**: los tests (e `interaction_check`) que ponen el reloj a
+  mano deben llamar después a `state.staff.sync_clock()`; si no, se devenga y se paga cada hora saltada. `tests/test_street_arrivals.gd` prueba las llegadas desde la
   acera sobre `GameState.new_hotel_game()`.
 - `tests/capture_view.gd`: captura una escena de demostración con varias habitaciones y agentes
   paseando.
@@ -330,7 +419,21 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   el panel (abajo a la izquierda) muestra sus requisitos con OK / NO.
 - Agentes (herramienta de desarrollo, botón Agente): clic izquierdo sobre suelo libre crea un
   agente y lo selecciona; sobre un agente, lo selecciona. Clic derecho envía al seleccionado a esa
-  celda (se dibuja su ruta), `Supr` lo elimina. Los agentes libres pasean solos.
+  celda (se dibuja su ruta), `Supr` lo elimina. Los agentes libres pasean solos. Al personal solo
+  se le puede **seleccionar** (ver su estado y su próximo cambio de turno): clic derecho y `Supr`
+  no le hacen nada.
+- Personal: el botón «Personal [P]» (junto al saldo) o la tecla `P` abren el panel: una fila por
+  puesto con «Contratar (coste, sueldo/h)», la lista de empleados (estado, horas por semana,
+  «Horario», «Despedir», que pide un segundo clic) y arriba los avisos de cobertura. «Horario»
+  abre el editor: cuadrícula Lun-Dom x 24 h, clic o arrastre marca o desmarca horas, muestra las
+  horas por día y semana frente a los máximos y tiene «Copiar este día a todos»; si se rechaza un
+  cambio sale un aviso. Cerrar el panel cierra el editor. El reloj muestra el día de la semana.
+  Los empleados llevan uniforme del color de su puesto (recepcionista con chaleco, limpieza con
+  cubo al limpiar, operario con casco y una caja al llevar piezas). Las piezas guardadas esperan en
+  montones (cajitas en el suelo). La etiqueta de estado avisa de «Ahora no hay recepcionista en turno»,
+  suma «N sucio(s)» al resumen, avisa aparte de «Sin limpieza en turno» (hay sucios y nadie limpia) y de
+  las piezas que esperan al operario; el panel de un dormitorio dice
+  si está limpio y el de una recepción quién la atiende.
 - Exterior: el mapa trae una calle (borde sur), una acera y césped; solo se construye sobre el
   césped (la acera y la calle no admiten suelo ni paredes, salvo puertas y paredes en la línea
   entre césped y acera). Los huéspedes aparecen en los extremos de la acera.
@@ -345,9 +448,10 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas, igual
   que `F`. Al arrastrar una forma, la vista previa muestra su coste o lo que devuelve (en rojo si no
   hay fondos, y entonces no se construye nada y sale un aviso). Abajo, sobre el selector de paredes,
-  "Al quitar": **Vender** (entra el dinero) o **Guardar** (la pieza va al inventario); tecla `V` los
-  alterna. `I` abre el inventario: capacidad, piezas nuevas y usadas con su valor y un botón para
-  venderlas. Para guardar piezas hace falta una habitación **Almacén** operativa (botón Almacén de
+  "Al quitar": **Vender** (entra el dinero) o **Guardar** (la pieza va al inventario, o a un
+  montón si hay personal exigido); tecla `V` los alterna. `I` abre el inventario: capacidad
+  (con lo que ocupan los montones y lo que llevan los operarios), piezas nuevas y usadas con su
+  valor y un botón para venderlas, más «Vender montones» si hay piezas esperando al operario. Para guardar piezas hace falta una habitación **Almacén** operativa (botón Almacén de
   la barra); la vista previa avisa de las piezas que no caben y se venden.
 - Partida: `F5` guarda, `F9` carga (sustituye la partida actual sin pedir confirmación) y
   `Mayús+F9` carga el autoguardado, que se escribe solo al empezar cada día de juego en otra ranura.

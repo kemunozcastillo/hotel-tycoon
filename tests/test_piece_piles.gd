@@ -48,6 +48,17 @@ func test_key_encodes_cell_and_level_without_collisions() -> void:
 				assert_eq(PiecePiles.level_of(key), level)
 
 
+func test_total_items_on_counts_only_one_level() -> void:
+	var piles := PiecePiles.new()
+	piles.add(Vector2i(3, 4), 0, WALL, USED, 2)
+	piles.add(Vector2i(5, 1), 0, FLOOR, NEW, 3)
+	piles.add(Vector2i(3, 4), 1, FLOOR, NEW, 4)
+	assert_eq(piles.total_items_on(0), 5)
+	assert_eq(piles.total_items_on(1), 4)
+	assert_eq(piles.total_items_on(2), 0)
+	assert_eq(piles.total_items(), 9)
+
+
 func test_add_counts_by_kind_and_condition_and_signals() -> void:
 	var piles := PiecePiles.new()
 	var changes: Array[int] = [0]

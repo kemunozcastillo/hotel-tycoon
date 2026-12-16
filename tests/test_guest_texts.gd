@@ -91,6 +91,12 @@ func test_hotel_summary_matches_a_real_state() -> void:
 	assert_false(state.guests.has_operational_reception(0))
 
 
+func test_room_desk_line() -> void:
+	assert_eq(RoomTexts.desk_line("", false), "Sin recepcionista")
+	assert_eq(RoomTexts.desk_line("Ana", true), "Atendida por Ana")
+	assert_eq(RoomTexts.desk_line("Ana", false), "Ana va al mostrador")
+
+
 func test_room_occupancy_line() -> void:
 	assert_eq(RoomTexts.occupancy_line(0), "Libre")
 	assert_eq(RoomTexts.occupancy_line(4), "Ocupado por el huésped 4")

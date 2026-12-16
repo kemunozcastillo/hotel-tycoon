@@ -36,7 +36,7 @@ func _refresh() -> void:
 	var cleaning: String = StaffTexts.cleaning_warning(_state, _level)
 	if not cleaning.is_empty():
 		new_text += "\n" + cleaning
-	var piles: String = GuestTexts.piles_waiting_text(_state.piles.total_items())
+	var piles: String = GuestTexts.piles_waiting_text(_state.piles.total_items_on(_level))
 	if not piles.is_empty():
 		new_text += "\n" + piles
 	if new_text != text:

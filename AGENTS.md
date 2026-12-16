@@ -1,0 +1,460 @@
+# Hotel Tycoon
+
+Juego de gestión de hotel con vista isométrica, hecho en **Godot 4.7** con **GDScript** (sin C#).
+Referencias de género: Project Hospital y Prison Architect.
+
+## Regla de oro: simulación separada de la vista
+
+- `sim/` contiene la **lógica pura**: cuadrícula, habitaciones, agentes, economía, tiempo.
+  Solo clases `RefCounted` / `Resource`. **Prohibido** usar nodos visuales, la cámara o la
+  proyección isométrica. Debe poder ejecutarse sin ventana (headless).
+- `view/` contiene todo lo **visual**: `TileMapLayer`, sprites, cámara, cursor.
+  Solo **lee** el estado de `sim/` y reacciona a sus **señales**. Nunca guarda estado de juego.
+- `ui/` contiene los controles de interfaz (botones, etiquetas). Habla con `sim/` solo a
+  través de los comandos (`BuildCommands`) y reacciona a señales.
+- Todo cambio del mundo pasa primero por `sim/` (comandos) y la vista lo refleja por señal.
+  La vista nunca modifica sus tiles "por su cuenta".
+
+## Modelo de la cuadrícula
+
+- Una celda es un `Vector2i`; el piso (nivel) es un `int` aparte. Hoy solo existe el nivel 0,
+  pero la API (`GridMap2D`) ya admite varios niveles.
+- **Suelo** por celda. **Paredes y puertas por arista** (no por celda), para que una habitación
+  de 2x2 ocupe 2x2. Cada celda "posee" su arista norte (eje X) y su arista oeste (eje Y); las
+  aristas sur y este son las de la celda vecina. Ver `sim/edge.gd`. Una arista es
+  `CellTypes.EdgeType` `NONE`, `WALL` o `DOOR`.
+- **Dos nociones de bloqueo** en `GridMap2D`: `is_blocked_between` (movimiento: solo lo bloquea
+  una pared, la puerta se cruza) e `is_room_boundary` (separa habitaciones: pared o puerta).
+- **Habitaciones**: derivadas del mapa, nunca se editan a mano. `RoomDetector` (función pura)
+  encuentra las regiones cerradas; `RoomRegistry` las guarda con **ids estables** (una habitación
+  que se amplía o se divide conserva el id en la parte con más celdas en común), recalcula
+  de forma perezosa (el mapa solo marca "sucio"; `GameState.tick` llama a `refresh()`) y emite
+  `room_created/changed/removed`. Una región cerrada sin suelo completo también es habitación
+  (`has_complete_floor = false`).
+- **Tipos de habitación** (dormitorio, baño...): los define `data/room_types.json` (id, nombre,
+  color y requisitos: `min_area`, `max_area` (0 = sin límite), `min_short_side`, `min_doors`,
+  `requires_complete_floor`). `RoomTypeCatalog` lo carga y descarta las entradas mal formadas
+  con un aviso en `warnings` (nunca rompe el arranque). El **jugador asigna** el tipo
+  (`RoomRegistry.set_room_type`); se guarda en `Room.type_id` y sigue al id estable: se conserva
+  al ampliar, la parte nueva de una división queda sin tipo y al derribar se pierde.
+  `RoomValidator.evaluate(room, type)` devuelve un `RoomStatus` con un `RoomCheck` por requisito
+  definido; una habitación que deja de cumplir **conserva el tipo** y se marca no operativa.
+  El lado corto mínimo se mide sobre el rectángulo que contiene a la habitación (una en L
+  de 3 celdas cuenta como lado 2). Para añadir un tipo basta con una entrada nueva en el JSON.
+  Al exportar el juego hay que incluir `data/*.json` en el filtro de exportación del preset.
+- **Terreno exterior**: cada celda tiene, bajo el suelo construido, un terreno (calle, acera,
+  césped...) definido en `data/terrain_types.json` (`id`, `name`, `color`, `walkable`, `cost` >= 1,
+  `buildable`). `TerrainCatalog` lo carga como los demás catálogos (descarta lo mal formado con un
+  aviso); su **índice 0 es siempre "sin terreno"** (no se pisa, se puede construir, no se dibuja):
+  es lo que tiene cualquier celda de un mapa sin trazado. `LevelLayer` guarda el índice de cada
+  celda; `GridMap2D.get_terrain_type / set_terrain_index` (emite `terrain_changed` y sube
+  `revision`). **`GameState.new(...)` no trae terreno** (los tests de otras fases siguen pisando
+  solo lo construido); el juego real usa `GameState.new_hotel_game()`, que aplica
+  `TerrainGenerator.apply_default_layout` (calle de 2 filas en el borde sur, acera de 1 fila y
+  césped en el resto de un mapa 32x32) y registra como puntos de llegada los dos extremos de la
+  acera. El terreno aún no lo edita el jugador.
+- **Caminar**: `GridMap2D.is_walkable(celda, nivel)` es la **única** función que decide si se
+  puede pisar una celda (tiene suelo construido o su terreno es caminable) y `get_walk_cost` su
+  coste (1.0 con suelo construido; si no, el del terreno: acera 1, césped 1,4, calle 4; siempre
+  >= 1.0). Pathfinder, agentes y paseo preguntan solo ahí y nunca miran el suelo ni el terreno. La
+  construcción respeta `buildable`: `is_buildable_cell` para suelos y `is_buildable_edge` para
+  paredes y puertas (basta con que una de las dos celdas que separa se pueda construir, así una
+  puerta puede dar de un edificio sobre césped a la acera); quitar piezas siempre se puede. Los
+  agentes de desarrollo pueden pasear por la calle: limitar por zonas o tareas adónde pasea cada
+  agente queda para cuando haya personal. `GridMap2D.revision` sube con cada cambio del mapa (para
+  invalidar rutas guardadas).
+- **Pathfinder** (`sim/pathfinder.gd`): A* de 8 direcciones sobre `is_walkable` y paredes. Un
+  paso diagonal solo es válido si los dos pasos ortogonales que lo rodean también lo son (no se
+  cortan esquinas). La puerta se cruza, la pared no. `find_path` devuelve la ruta con origen y
+  destino incluidos (vacía si no hay camino o se supera `DEFAULT_MAX_EXPANSIONS`). El origen
+  puede no ser pisable (un agente sobre suelo recién quitado debe poder salir).
+- **Agentes** (`Agent`, `AgentRegistry`): se mueven por una ruta a `Agent.DEFAULT_SPEED` = 2
+  celdas por **minuto de juego** (el reloj manda: pausa = quietos, x3 = el triple). Posición
+  continua en coordenadas de cuadrícula (centro de celda = x+0.5, y+0.5). Si el mapa cambia
+  (`revision`) comprueban su ruta, la recalculan si hace falta y quedan `BLOCKED` (reintentando
+  al cambiar el mapa) si ya no hay camino. Sin colisiones entre agentes. `WanderBehavior` es el
+  comportamiento **provisional**: los agentes libres con `wanders` esperan 1-4 minutos y van a
+  una celda alcanzable a <= 12 celdas; se sustituirá por necesidades y tareas. Tiene semilla
+  (`state.wander.set_seed`) para pruebas reproducibles.
+- **Huéspedes** (`Guest`, `GuestRegistry`, `RoomOccupancy`, `GuestSpawner`, `EntrancePoints`): un
+  `Guest` es la parte "de hotel" de un `Agent` (su cuerpo; `wanders = false`). Ciclo: llega por un
+  **punto de llegada** (`EntrancePoints`: hoy los dos extremos de la acera, que pone
+  `new_hotel_game`; el jugador no los edita) → camina a la **recepción** (tipo `reception`, la
+  operativa más cercana por coste de ruta) **entrando por una puerta del edificio** → espera en un
+  puesto propio de la recepción (el mostrador es la celda más lejana a la puerta y es del
+  recepcionista: la cola empieza en el **segundo** puesto más lejano) → **check-in** de
+  uno en uno, por orden de llegada, 3 min (con personal exigido, solo empieza y avanza mientras la
+  recepción esté atendida: `GuestRegistry.desk_staffed`) → se le asigna el dormitorio
+  (`bedroom`) **libre, limpio, operativo y alcanzable más cercano** (`Pathfinder.reachable_costs` desde donde
+  está) y se **reserva** en `RoomOccupancy` en ese instante (nunca dos huéspedes en una
+  habitación) → se aloja 2-6 h de juego → se va por donde llegó, liberando la habitación, que queda **sucia** si llegó a alojarse
+  (`GuestRegistry._dirty_if_stayed` llama a `RoomCleanliness.mark_dirty` cuando un huésped en estado
+  STAYING se va o pierde la habitación, y solo si `dirties_rooms` está activo; ver Personal). Sin
+  una recepción alcanzable desde la calle no llegan huéspedes (`GuestRegistry.is_reception_reachable`,
+  con caché que se invalida al cambiar el mapa, las habitaciones o las entradas; la etiqueta de
+  estado avisa de que falta una puerta al exterior). Sin
+  dormitorio libre espera en la recepción y se reintenta cuando cambia el mapa, las habitaciones o
+  la ocupación; a los 60 min de espera se marcha enfadado. Si su habitación deja de ser válida
+  (derribada, sin tipo, no operativa) la pierde, recupera la paciencia y busca otra. Sin camino al
+  irse (o sin entrada válida) desaparece en el sitio. Los ids `bedroom` y `reception` están en
+  `GuestRegistry` y deben existir en `data/room_types.json`. `GuestSpawner` hace llegar un huésped
+  cada 15-45 min de juego mientras haya entrada válida y recepción operativa y haya menos de 4
+  esperando. Todos estos tiempos son constantes provisionales con comentario. Sin valoraciones
+  todavía. `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, habitaciones,
+  economía. Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
+  `JobSources.sync` llama a `rooms.refresh()` dentro de `staff.tick`, así que si el mapa cambió las
+  habitaciones se refrescan antes de `guests.tick` aunque no haya personal (inofensivo y determinista).
+- **Personal** (`StaffRules`, `StaffType`, `StaffSchedule`, `StaffMember`, `StaffRegistry`, `Job`,
+  `JobBoard`, `JobSources`, `RoomCleanliness`, `PiecePiles`, todo en `sim/`): empleados que el
+  jugador contrata y programa, y sin los que el hotel se bloquea. Tres puestos definidos en
+  `data/staff_types.json` (id, nombre, color, `job` = `desk`/`clean`/`haul`, `hire_cost`,
+  `hourly_wage`, horario por defecto): **recepcionista** (mostrador), **limpieza** (dormitorios
+  sucios) y **operario** (lleva montones al almacén). `StaffRules` lo carga como los demás
+  catálogos (descarta lo mal formado con un aviso) y trae `staff_required`, `max_hours_per_day`
+  (10) y `max_hours_per_week` (48). **Es opcional**: `GameState.new(...)` usa
+  `StaffRules.not_required()` (el check-in no necesita a nadie, nada se ensucia y «Guardar» mete en
+  el inventario al instante, como antes, así que los tests de otras fases no cambian) y
+  `new_hotel_game()` usa `StaffRules.load_default()` (`staff_required = true`; el valor por defecto
+  en código es false). La partida real empieza sin empleados. `GameClock.get_weekday()` da 0..6
+  (día 1 = lunes).
+- **Horario y sueldos**: `StaffSchedule` es una cuadrícula 7 x 24 de horas marcadas (la hora h cubre
+  h:00-h+1:00; se guarda como 7 enteros). Se edita solo con `StaffRegistry.set_hours` y
+  `copy_day_to_all`; un cambio que pasaría de las horas máximas por día o por semana se rechaza
+  entero (`schedule_rejected`). Los turnos cruzan la medianoche y cada hora cuenta para su día.
+  Contratar (`hire`) cobra `hire_cost` (categoría `HIRING`; sin saldo falla con `hire_failed`;
+  despedir es gratis y cobra el sueldo acumulado) y deja el horario por defecto (08-16, lunes a
+  viernes). **Sueldo por hora programada**: cada hora del reloj se devenga `hourly_wage` a quien la
+  tenía marcada, esté o no en el hotel (el horario es el contrato); `StaffRegistry` suma el día y
+  él mismo lo cobra al cambiar de día (`_pay_day`, no `Economy.update`) en un movimiento `WAGES` («Sueldos»). Con
+  `without_costs()` no se cobra nada. `Ledger` tiene ya 8 categorías; los sueldos y el
+  mantenimiento pueden dejar el saldo en negativo, contratar no.
+- **Empleados** (`StaffMember.State`): `OFF_DUTY` (sin agente), `ARRIVING`, `IDLE` (se queda
+  quieto, no pasea), `GOING_TO_JOB`, `WORKING`, `CARRYING` (el operario lleva piezas al almacén) y
+  `LEAVING`. Al empezar su hora aparecen en un punto
+  de llegada válido (si no hay, siguen fuera y el estado lo dice); al acabar el turno terminan lo
+  que «se termina» (un check-in en curso, una limpieza empezada, piezas en la mano) y se van por la
+  entrada; si no llegan en `BLOCKED_PATIENCE_MINUTES` (30) desaparecen en el sitio. Su agente
+  (`wanders = false`) no lo mueven las herramientas de desarrollo (`StaffRegistry.is_staff_agent`).
+  Despedir suelta la tarea, cobra el acumulado y el agente sale como un visitante que se va.
+- **Tablón** (`JobBoard`, `JobSources`): guarda solo `Job`s (clase `DESK`/`CLEAN`/`HAUL`, nivel,
+  referencia, celda, quién la tiene reservada y una prioridad) y sus reservas. `JobSources` las
+  crea y quita escuchando señales (perezoso: `StaffRegistry.tick` llama a `sync` si algo cambió):
+  una `DESK` por recepción operativa, en el mostrador (`GuestRegistry.far_cell`); una `CLEAN` por
+  dormitorio operativo sucio, en su cama; una `HAUL` por montón. Cada empleado `IDLE` o `ARRIVING`
+  reserva la tarea libre **de su clase** con menor coste de ruta (`Pathfinder.reachable_costs`;
+  lo inalcanzable se ignora). **Los mostradores van por demanda**: prioridad 1 si hay cola, así que
+  el recepcionista va donde hay huéspedes esperando y, si está en un mostrador sin cola ni check-in
+  y otro tiene cola, se cambia. Fuera de turno, un mostrador cuenta como atendido
+  (`StaffRegistry.is_desk_staffed`) solo mientras dura un check-in ya empezado; la limpiadora y el
+  operario fuera de turno no cogen tareas nuevas.
+- **Limpieza**: `RoomCleanliness` (colgado de `GuestRegistry.cleanliness`) guarda los dormitorios
+  sucios. Con personal exigido, un dormitorio se ensucia al dejarlo un huésped que llegó a alojarse
+  (termine o pierda la habitación) y no se asigna a nadie hasta limpiarse. La limpiadora va a la
+  cama y trabaja `CLEAN_MINUTES` = 20 (`StaffMember.work_minutes` cuenta los minutos trabajados,
+  desde 0). Derribar una habitación la limpia; si se divide, la parte que conserva el id sigue
+  sucia; sin tipo sigue sucio pero sin tarea. Solo se limpian dormitorios.
+- **Montones y operario** (`PiecePiles`): con personal exigido, quitar en modo «Guardar» deja la
+  pieza en un **montón** (pieza de suelo en su celda; de pared o puerta, en la celda pisable de su
+  arista) y no en el inventario, y no se puede reutilizar para construir hasta llegar al almacén.
+  **Los montones ya ocupan sitio**: la capacidad libre es la de los almacenes menos inventario,
+  montones y piezas en manos de operarios (`Inventory.in_transit_provider`, lo conecta `GameState`),
+  así que `BuildQuote` y `execute` siguen igual por dentro. El operario reserva un montón alcanzable,
+  recoge hasta `CARRY_CAPACITY` = 10 piezas (las usadas primero) en `PICKUP_MINUTES` = 1, las lleva
+  a la celda más cercana de un almacén operativo y las entrega (lo que no cabe queda en un montón
+  allí). Solo carga si el almacén tiene sitio real (las `HAUL` no se reservan sin almacén operativo
+  alcanzable ni sin hueco); si pierde el almacén por el camino deja las piezas en un montón. Los
+  montones en celdas no pisables se ignoran. `PiecePiles.key(celda, nivel)` usa 8 bits por eje (mapas
+  <= 256). **Vender montones** (`Economy.sell_piles`, botón del inventario) los vende al valor de su
+  estado; es la salida si no hay operario.
+- **Economía** (`sim/`, todo enteros en €): reglas en `data/economy.json` (`EconomyRules`: dinero
+  inicial 2000, precio de construir suelo 10 / pared 8 / puerta 25, venta 100% si la pieza es
+  **nueva** y 85% si es **usada**, ventana de "nueva" 60 min, anticipo 50%; `load_default` cae a
+  valores por defecto con avisos en `warnings` si el JSON está mal). Los precios de estancia y el
+  mantenimiento diario viven en `data/room_types.json` (`stay_price`, `stay_price_per_extra_cell`
+  sobre el área mínima, `daily_upkeep`). **`GameState` usa por defecto `EconomyRules.without_costs()`**
+  (construir gratis, sin cobros) para que los tests de otras fases no necesiten dinero; el juego real
+  pasa `EconomyRules.load_default()` (`view/main.gd`) y los tests de economía pasan sus reglas
+  (`HotelFixture.build(..., reglas)`). `Ledger` guarda el saldo y los movimientos por categoría
+  (construcción, venta, anticipo, liquidación, anticipo devuelto, mantenimiento) con totales por
+  día; el saldo solo baja de 0 por mantenimiento o devoluciones, nunca por construir.
+- **Construir cuesta**: `BuildCommands` funciona en tres pasos, **plan → presupuesto → ejecución**:
+  cada orden se convierte en una lista de `BuildOp`, `BuildQuote.evaluate` la simula en orden (coste,
+  ingresos, piezas del inventario, vendidas, guardadas, saldo necesario) y `execute` aplica
+  exactamente esa lista. Las formas son **atómicas**: si no hay saldo no se construye ni una celda y
+  se emite `funds_insufficient`. La vista previa (`ShapePreview`) muestra el presupuesto de la misma
+  lista. Se usan primero las piezas del `Inventory` (gratis, las usadas antes). Nunca se gana dinero
+  construyendo y vendiendo (el valor de venta es <= el precio y la marca de "usada" persiste).
+- **Piezas nuevas y usadas**: `PlacedPieces` anota cuándo se colocó cada pieza (por señales de la
+  cuadrícula). Una pieza es nueva si lleva menos de `new_window_minutes` colocada y no es una pieza
+  usada que salió del inventario; si no, usada (lo desconocido también). Una pieza nueva guardada y
+  recolocada cuenta como recién colocada. Al quitar, `Inventory.removal_mode` decide: **SELL** (entra
+  su valor) o **STORE** (va al inventario con su estado; lo que no cabe se vende). `Economy.sell_stock(
+  tipo, estado, cantidad)` vende existencias.
+- **Almacén**: el inventario es un **fondo compartido** de piezas (todos los tipos juntos).
+  `StorageCapacity` suma, sobre las habitaciones de tipo almacén **operativas**, su área por
+  `RoomType.storage_capacity_per_cell` (almacén: 12 por celda, mínimo 4 celdas y lado 2) y emite
+  `capacity_changed`. `GameState` la conecta a `Inventory.capacity_provider` (un `Callable() -> int`)
+  solo si `EconomyRules.limited_storage` es true (lo es en `data/economy.json`; por defecto en código
+  es false, como `without_costs()`, y entonces el inventario no tiene límite). Sin almacén operativo
+  no cabe nada y «Guardar» equivale a vender. Con más piezas que capacidad (almacén derribado) no se
+  pierde nada: solo no se guarda más. `BuildQuote` y `BuildCommands.execute` toman la capacidad **una
+  vez al empezar** la orden (derribar un almacén guarda lo previsto aunque desaparezca durante la
+  orden); `BuildQuote.no_room` cuenta lo que se vende por falta de sitio. Con personal exigido,
+  «Guardar» deja las piezas en montones y un operario las lleva andando al almacén (ver Personal);
+  sin personal exigido entran al inventario al instante.
+- **Pagos**: el huésped paga el 50% (`deposit_of`) al asignarle dormitorio y el resto al terminar la
+  estancia; si no la completa, se devuelve el anticipo (y al reasignarle otra habitación paga uno
+  nuevo). Quien se va enfadado antes de tener habitación no paga. El mantenimiento diario de cada
+  habitación con tipo se cobra al cambiar de día (`Economy.update` cobra cada día pendiente).
+- **Guardar y cargar** (`SaveGame`, `SaveReader`, `sim/`): un JSON legible en `user://saves/` con
+  `version` (hoy 3; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
+  `SaveGame.migrate` las deja sin empleados, dormitorios sucios ni montones y con ceros en las
+  categorías nuevas del libro; subirla y añadir el paso en `migrate` si cambia el formato). La 3
+  añade las secciones `staff` (empleados, horarios, estados, agentes, tareas reservadas, piezas en
+  la mano, sueldos acumulados y última hora devengada), `cleanliness` y `piles`; el tablón **no** se
+  guarda, se reconstruye de ellas. **Orden de restauración**: `cleanliness` y `piles` antes que
+  `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un
+  error. `SaveGame.restore` recibe también las `StaffRules`. El terreno se guarda como índices del catálogo más una
+  **paleta de ids** (`terrain_palette`), así que cambiar el orden de `terrain_types.json` no rompe
+  los archivos y un terreno que ya no existe deja esas celdas sin terreno con un aviso. Cada pieza
+  con estado tiene `serialize()` y `restore(data, reader)`: mapa (`GridMap2D`/`LevelLayer`, con su
+  `revision`, porque las rutas de los agentes se refieren a ella), habitaciones (solo id estable y
+  tipo, identificadas por una celda: el resto se deduce del mapa), piezas colocadas, libro de
+  cuentas, inventario, reloj, entradas, agentes, huéspedes (con `RoomOccupancy` y contadores),
+  llegadas, paseo y economía. **No se guarda** lo visual (cámara, herramienta, paneles) ni las
+  reglas/catálogo (se leen de `data/*.json`). Dos trampas del formato: los **decimales** se escriben
+  con `SaveReader.float_data` (8 bytes en hexadecimal) porque el lector de JSON de Godot falla en la
+  última cifra en ~2% de los casos, y las **semillas y estados de los generadores** (`rng_data`)
+  como texto porque JSON lee todos los números como decimales y perdería cifras de los enteros de
+  64 bits. Con eso, una partida cargada continúa exactamente igual que la original (hay un test que
+  lo comprueba comparando los archivos de ambas tras seguir jugando). `SaveGame.restore` construye
+  un `GameState` **nuevo** y nunca toca el actual: todo error de lectura (campo que falta, tipo
+  erróneo, rango, ids repetidos, huésped sin agente...) se acumula en `SaveReader.errors` y se
+  descarta la partida entera; un tipo de habitación que ya no existe solo da un aviso. El guardado
+  escribe un `.tmp` y lo renombra. Las funciones que tocan disco aceptan una carpeta (los tests usan
+  `user://test_saves`).
+- Convención de ejes de la cuadrícula: X crece hacia abajo-derecha en pantalla, Y hacia
+  abajo-izquierda (rombo 2:1 de 64x32, `TileSet.TILE_LAYOUT_DIAMOND_DOWN`).
+
+## Convenciones de GDScript
+
+- **Tipado estático en todo**: variables, parámetros, retornos y arrays (`Array[Vector2i]`).
+- Nombres (clases, funciones, variables, señales, archivos) **en inglés**; `snake_case` para
+  funciones/variables/archivos, `PascalCase` para `class_name`, `UPPER_CASE` para constantes.
+- **Comentarios en español.**
+- Variables privadas con prefijo `_`. Señales en pasado (`cell_changed`).
+- Escenas (`.tscn`) y `project.godot`: tocarlos a mano solo cuando sea imprescindible; las
+  escenas se construyen por código siempre que sea simple.
+- Cada pieza de `sim/` tiene su test en `tests/`.
+
+## Estructura de carpetas
+
+```
+sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista), Edge, LevelLayer,
+         GridShapes (rectángulos), BuildCommands, Room / RoomDetector / RoomRegistry,
+         RoomType / RoomTypeCatalog / RoomValidator (RoomStatus, RoomCheck),
+         MinHeap, Pathfinder, Agent / AgentRegistry / WanderBehavior,
+         EntrancePoints, Guest / GuestRegistry / RoomOccupancy / GuestSpawner,
+         StaffRules / StaffType / StaffSchedule / StaffMember / StaffRegistry (personal),
+         Job / JobBoard / JobSources (tablón de tareas), RoomCleanliness (dormitorios sucios),
+         PiecePiles (montones de piezas),
+         EconomyRules / Ledger / BuildItem / PlacedPieces / Inventory / BuildOp / BuildQuote /
+         Economy (dinero, costes, inventario y pagos), StorageCapacity (capacidad del almacén),
+         SaveGame / SaveReader (guardar y cargar la partida),
+         TerrainType / TerrainCatalog / TerrainGenerator (terreno exterior),
+         GameClock, GameState (raíz de la simulación)
+view/    main.tscn/main.gd (escena principal), IsoProjection (única que conoce el rombo 64x32),
+         TilesetFactory (arte provisional por código), LevelView (TileMapLayer), GridLines,
+         IsoCamera, CellCursor, ShapePreview, RoomOverlay, EntranceLayer, PilesLayer (montones),
+         AgentsLayer / AgentView (uniformes del personal),
+         BuildController, WallStyle / WallViewMode / WallVisibility (alturas y modo corte de
+         paredes)
+ui/      BuildToolbar (herramientas, paleta de tipos y Agente), WallModeBar, RoomInfoPanel,
+         AgentInfoPanel, HotelStatusLabel, RoomTexts y GuestTexts (textos en español), ClockLabel
+         (día, hora y velocidad), MoneyTexts (importes y textos de dinero), MoneyButton (saldo),
+         FinancePanel, NoticeLabel (avisos), RemovalModeBar (Vender/Guardar), InventoryPanel,
+         StaffPanel (contratar, despedir, avisos de cobertura), ScheduleEditor (horario 7 x 24),
+         StaffTexts (textos del personal)
+data/    room_types.json (tipos de habitación, requisitos, precios de estancia, mantenimiento y
+         capacidad de almacén),
+         economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
+         staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres)
+assets/  arte y audio (vacío; el arte provisional se genera por código)
+tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana
+```
+
+## Cómo ejecutar
+
+El ejecutable de Godot está en una carpeta llamada `Godot_v4.7.2-stable_win64.exe`; para la
+terminal se usa el `_console.exe` que contiene:
+
+```bash
+GODOT="C:/Proyectos/Godot_v4.7.2-stable_win64.exe/Godot_v4.7.2-stable_win64_console.exe"
+
+# Jugar (abre ventana)
+"$GODOT" --path .
+
+# Comprobar errores de parseo
+"$GODOT" --headless --path . --quit
+
+# Pruebas headless (sin ventana). Si se añaden clases con class_name, primero
+# hay que regenerar la caché de clases globales:
+"$GODOT" --headless --path . --import
+timeout 600 "$GODOT" --headless --path . --script res://tests/run_tests.gd
+```
+
+Usar siempre `timeout`: si un script tiene un error de parseo, Godot no termina solo. La suite
+completa tarda unos 3 min, de ahí `timeout 600`.
+Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/test_xxx.gd`
+(`extends TestCase`, métodos `test_*`) y registrarla en `SUITES` de `tests/run_tests.gd`.
+
+### Verificación con ventana (necesita GPU, no es headless)
+
+- `tests/interaction_check.gd`: inyecta ratón y teclado en la escena real y comprueba hover,
+  cámara, construcción (un baño de 2x2 con 8 clics), formas con Mayús, herramienta Habitación,
+  puertas, detección de habitaciones, asignación de tipos con clics reales sobre la barra, panel
+  de información, herramienta Agente (crear, seleccionar, enviar, bloqueo, Supr), la ordenación
+  de los agentes con las paredes (comprobada por el color real de los píxeles, en los dos ejes), el
+  ciclo completo de un huésped (tipos Recepción y Dormitorio, llegada por la acera y entrada por una
+  puerta, check-in, alojamiento, paneles, salida), el exterior (color de cada terreno, construir
+  solo sobre el césped), el modo corte de paredes (tecla C, botones, y la
+  visibilidad de un agente por píxeles en los cuatro modos), el dinero (saldo, vista previa con
+  coste, fondos insuficientes, demoler), el inventario (V, I, almacén y su capacidad, guardar,
+  reutilizar gratis, vender, derribar el almacén), guardar y cargar (F5, F9, Mayús+F9, archivo roto,
+  autoguardado; usa `user://test_saves` vía `main.save_directory`), el personal (contratar desde el
+  panel con `P`, editar el horario con clics reales, el aviso al rechazarlo, el recepcionista que
+  desbloquea el check-in y el uniforme por color de píxeles), la limpieza (dormitorio sucio, la
+  limpiadora y el aviso de cobertura), el operario (un montón que llega al almacén, «Vender
+  montones» y las cajas) y reloj. Admite hasta veintinueve rutas de PNG tras `--` (en el orden en que las guarda cada
+  comprobación; ver las llamadas `_save_args`). La escena real tiene economía activa, así que
+  la comprobación del dinero fija un saldo de prueba y deja fondos de sobra al terminar para las
+  demás.
+  Las comprobaciones de ordenación con las paredes fijan el modo Arriba (con paredes bajas no
+  tapan al agente).
+- `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia, reglas_de_personal)`;
+  `HotelFixture.staffed_rules()` da las reglas reales de personal, con personal exigido):
+  hotel de prueba (vestíbulo de suelo, un punto de llegada, recepción y N dormitorios con puerta;
+  sin terreno exterior) para los tests de huéspedes. Las llegadas automáticas vienen desactivadas;
+  cada test llama a `guests.arrive`. **Trampa**: los tests (e `interaction_check`) que ponen el reloj a
+  mano deben llamar después a `state.staff.sync_clock()`; si no, se devenga y se paga cada hora saltada. `tests/test_street_arrivals.gd` prueba las llegadas desde la
+  acera sobre `GameState.new_hotel_game()`.
+- `tests/capture_view.gd`: captura una escena de demostración con varias habitaciones y agentes
+  paseando.
+
+```bash
+"$GODOT" --path . --script res://tests/interaction_check.gd -- captura0.png captura1.png
+"$GODOT" --path . --script res://tests/capture_view.gd -- demo.png
+```
+
+Mientras corre `interaction_check.gd` conviene no mover el ratón sobre su ventana: los eventos
+reales se mezclan con los inyectados y pueden dar fallos falsos (si pasa, repetir).
+
+Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCursor` guarda la
+última posición recibida por `_input` en vez de consultar el ratón del viewport.
+
+## Detalles a tener en cuenta
+
+- `IsoProjection` coincide con `TileMapLayer.map_to_local()` (la caja de la celda (0,0) empieza en
+  el origen); `tests/test_iso_projection.gd` lo comprueba contra un `TileMapLayer` real.
+- Las paredes y puertas de la vista viven en una sola `TileMapLayer` con `y_sort_enabled`; cada
+  celda dibuja las aristas que posee (norte = X, oeste = Y) con un tile por combinación de estados.
+  Una arista tiene 7 estados visuales (nada, o pared/puerta en cada altura de `WallStyle.Height`:
+  FULL 48 px, LOW 14 px, FLAT 3 px), así que hay 7 x 7 - 1 = 48 tiles (`TilesetFactory.wall_coords`).
+  Se necesita una sola capa y no una por eje porque solo así se ordena bien por Y con los agentes.
+  Los tiles se dibujan por columnas con `fill_rect` (generar el TileSet tarda unos 2 ms; dibujarlos
+  probando cada píxel contra un polígono sería unas cien veces más lento).
+- **Modo corte de paredes** (solo vista; no está en `sim/` ni se guarda): `WallViewMode` (Arriba,
+  Corte, Bajas, Ocultas; por defecto Corte), `WallVisibility.height_for` (lógica pura) y
+  `LevelView.set_wall_mode`. En Corte, una pared se baja si la celda de **atrás** (norte para una
+  arista X, oeste para una Y) tiene suelo, porque le tapa algo; si no, es una pared del fondo y se
+  deja entera. Así, en un edificio sobre terreno sin suelo, las paredes norte y oeste quedan altas y
+  las sur y este bajas; pero si hay suelo alrededor (un vestíbulo, un pasillo) todas las que dan a
+  él bajan. Solo se mira la celda inmediatamente detrás. Al cambiar el suelo de una celda solo se
+  redibujan las dos celdas cuyas paredes dependen de ella (`WallVisibility.dependent_wall_cells`);
+  los tests comprueban que la actualización incremental coincide con un redibujado completo. Las
+  vistas previas de construcción y las etiquetas usan siempre la altura completa.
+- El terreno se dibuja en su propia `TileMapLayer` (la más baja de `LevelView`, bajo la rejilla y el
+  suelo): `TilesetFactory.build(catalogo)` añade una fuente `TERRAIN_SOURCE_ID` con un rombo por
+  terreno (arte provisional: color del terreno con borde más oscuro y un detalle suave según su
+  id) en `terrain_coords(indice)` = (índice - 1, 0). `EntranceLayer` marca los puntos de llegada.
+- El tinte de habitaciones (`RoomOverlay`) se inserta entre el suelo y las paredes
+  (`LevelView.add_ground_overlay`) para no teñir las paredes; su etiqueta flota por encima.
+- Los comandos de forma (`fill_rect_floor`, `outline_rect_walls`, `build_room`, ...) solo añaden
+  lo que falta, respetan las puertas existentes y devuelven cuántas celdas o aristas cambiaron.
+  `demolish_room` sí quita puertas.
+- Los botones de la barra comparten un `ButtonGroup` con `allow_unpress`. Al pasar de un botón a
+  otro, Godot avisa primero de que el anterior se soltó cuando el nuevo ya está pulsado:
+  `BuildToolbar` no deselecciona la herramienta en ese caso (`_another_button_is_pressed`), o la
+  sincronización de botones desmarcaría el recién pulsado.
+- **Agentes y paredes**: los `AgentView` cuelgan de `LevelView.get_entities_root()`, un nodo con
+  `y_sort_enabled` que también contiene la capa de paredes. La posición del nodo es el punto de
+  los pies. Los tiles de pared llevan `y_sort_origin = -8` (el punto medio de sus aristas está 8 px
+  sobre el centro de la celda), que ordena bien al agente dentro de la celda y al otro lado de la
+  pared. Con las paredes completas (modo Arriba) los agentes dentro de una habitación quedan
+  tapados por sus paredes frontales; el modo Corte lo resuelve.
+- Los paneles de información (`RoomInfoPanel`, `AgentInfoPanel`) ignoran el ratón para no tapar la
+  construcción.
+- En los tests, una función conectada a una señal de `GameState` no debe capturar el propio
+  `state` (crea un ciclo de referencias y Godot avisa de fugas al cerrar): capturar solo lo
+  necesario (por ejemplo `state.clock`).
+- Un huésped alojado queda dentro de su dormitorio; en el modo Corte (por defecto) se ve, y en
+  Arriba lo tapan las paredes frontales.
+- En el modo arista, el punto del ratón se interpreta sobre el plano del suelo, no sobre la
+  altura de la pared.
+- Hay un solo nivel visible (0). `GridMap2D` y `LevelView` ya reciben el nivel como parámetro.
+- Con `class_name` no se pueden calificar los enums con el nombre corto dentro de la propia clase
+  en firmas de funciones (`Edge.Side`, no `Side`).
+
+## Controles
+
+- Cámara: `WASD` / flechas, botón central + arrastrar, rueda para zoom.
+- Construcción: elegir herramienta en la barra (Suelo / Pared / Puerta / Habitación); clic
+  izquierdo coloca, clic derecho quita. Suelo y Pared pintan arrastrando; con `Mayús` pulsado al
+  empezar, el arrastre define un rectángulo (suelo relleno o perímetro de paredes). Habitación
+  siempre usa rectángulo y crea suelo y paredes (clic derecho la derriba). `Esc` cancela el
+  arrastre en curso y, si no hay, deselecciona la herramienta.
+- Tipos de habitación: los botones Dormitorio / Baño de la barra (generados desde
+  `data/room_types.json`) activan la herramienta Tipo; clic izquierdo dentro de una habitación le
+  asigna el tipo, clic derecho se lo quita. Al pasar el cursor sobre una habitación se resalta y
+  el panel (abajo a la izquierda) muestra sus requisitos con OK / NO.
+- Agentes (herramienta de desarrollo, botón Agente): clic izquierdo sobre suelo libre crea un
+  agente y lo selecciona; sobre un agente, lo selecciona. Clic derecho envía al seleccionado a esa
+  celda (se dibuja su ruta), `Supr` lo elimina. Los agentes libres pasean solos. Al personal solo
+  se le puede **seleccionar** (ver su estado y su próximo cambio de turno): clic derecho y `Supr`
+  no le hacen nada.
+- Personal: el botón «Personal [P]» (junto al saldo) o la tecla `P` abren el panel: una fila por
+  puesto con «Contratar (coste, sueldo/h)», la lista de empleados (estado, horas por semana,
+  «Horario», «Despedir», que pide un segundo clic) y arriba los avisos de cobertura. «Horario»
+  abre el editor: cuadrícula Lun-Dom x 24 h, clic o arrastre marca o desmarca horas, muestra las
+  horas por día y semana frente a los máximos y tiene «Copiar este día a todos»; si se rechaza un
+  cambio sale un aviso. Cerrar el panel cierra el editor. El reloj muestra el día de la semana.
+  Los empleados llevan uniforme del color de su puesto (recepcionista con chaleco, limpieza con
+  cubo al limpiar, operario con casco y una caja al llevar piezas). Las piezas guardadas esperan en
+  montones (cajitas en el suelo). La etiqueta de estado avisa de «Ahora no hay recepcionista en turno»,
+  suma «N sucio(s)» al resumen, avisa aparte de «Sin limpieza en turno» (hay sucios y nadie limpia) y de
+  las piezas que esperan al operario; el panel de un dormitorio dice
+  si está limpio y el de una recepción quién la atiende.
+- Exterior: el mapa trae una calle (borde sur), una acera y césped; solo se construye sobre el
+  césped (la acera y la calle no admiten suelo ni paredes, salvo puertas y paredes en la línea
+  entre césped y acera). Los huéspedes aparecen en los extremos de la acera.
+- Hotel: para que lleguen huéspedes hacen falta una habitación de tipo **Recepción** operativa a la
+  que se llegue desde la acera **por una puerta al exterior** y dormitorios (tipo **Dormitorio**).
+  Arriba a la derecha, debajo del reloj, un resumen indica qué
+  falta o cuántos huéspedes, cuántos esperan y cuántos dormitorios hay libres. Con la herramienta
+  Agente se puede seleccionar a un huésped y ver su estado; el panel de un dormitorio indica quién
+  lo ocupa. Los huéspedes llevan sombrero (y maleta al llegar o irse).
+- Paredes: el selector de abajo en el centro (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
+  rota entre los cuatro modos. Corte es el modo por defecto.
+- Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas, igual
+  que `F`. Al arrastrar una forma, la vista previa muestra su coste o lo que devuelve (en rojo si no
+  hay fondos, y entonces no se construye nada y sale un aviso). Abajo, sobre el selector de paredes,
+  "Al quitar": **Vender** (entra el dinero) o **Guardar** (la pieza va al inventario, o a un
+  montón si hay personal exigido); tecla `V` los alterna. `I` abre el inventario: capacidad
+  (con lo que ocupan los montones y lo que llevan los operarios), piezas nuevas y usadas con su
+  valor y un botón para venderlas, más «Vender montones» si hay piezas esperando al operario. Para guardar piezas hace falta una habitación **Almacén** operativa (botón Almacén de
+  la barra); la vista previa avisa de las piezas que no caben y se venden.
+- Partida: `F5` guarda, `F9` carga (sustituye la partida actual sin pedir confirmación) y
+  `Mayús+F9` carga el autoguardado, que se escribe solo al empezar cada día de juego en otra ranura.
+  Al cargar se rehace toda la vista (`main.gd`: `_build()`) y se conservan la cámara y el modo de
+  paredes. Un archivo roto o inexistente avisa y no cambia nada.
+- Reloj: `Espacio` pausa, `1` / `2` / `3` velocidades.

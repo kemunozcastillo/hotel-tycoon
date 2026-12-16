@@ -37,6 +37,11 @@ var _last_cell: Vector2i = NO_CELL
 var _since_refresh: float = 0.0
 
 
+## Alinea el borde superior con el del panel de personal (que se coloca bajo la etiqueta de estado).
+func set_top(top: float) -> void:
+	offset_top = top
+
+
 func setup(staff: StaffRegistry, rules: StaffRules) -> void:
 	_staff = staff
 	_rules = rules

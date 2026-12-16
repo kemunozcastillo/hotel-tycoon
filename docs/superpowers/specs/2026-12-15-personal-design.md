@@ -1,6 +1,6 @@
 # Fase de personal — diseño
 
-Fecha: 2026-12-15. Estado: pendiente de aprobación.
+Fecha: 2026-12-15. Estado: aprobado e implementado.
 
 ## Intención
 
@@ -245,7 +245,8 @@ y sus reservas; las crean y las quitan tres fuentes que escuchan señales:
   `CATEGORY_COUNT` pasa a 8. `FinancePanel` y `MoneyTexts` las muestran.
 - **Devengo por hora programada:** al cumplirse cada hora del reloj, cada empleado que tenía esa
   hora en su horario suma `hourly_wage` a su sueldo acumulado del día, haya estado o no en el
-  hotel (el horario es el contrato). Al cambiar de día, `Economy.update` cobra los sueldos
+  hotel (el horario es el contrato). Al cambiar de día se cobran los sueldos
+  (decisión tomada al implementar: los cobra `StaffRegistry` en `_pay_day`, no `Economy.update`)
   acumulados en un solo movimiento («Sueldos del día N», archivado en el día que acaba) y los pone
   a 0. Al despedir se cobra el acumulado en ese momento. Si el reloj salta varias horas, se devenga
   cada una.
@@ -296,7 +297,7 @@ y sus reservas; las crean y las quitan tres fuentes que escuchan señales:
 
 `GameState.new(map_size, catalog, economy_rules, terrain_catalog, staff_rules)`. Lo nuevo:
 `staff_rules`, `staff`, `jobs`, `cleanliness`, `piles`. Orden del tick: spawner, **personal**
-(turnos, tareas y trabajo), huéspedes, paseo, agentes, habitaciones, economía (con los sueldos).
+(turnos, tareas y trabajo), huéspedes, paseo, agentes, habitaciones, economía (los sueldos los cobra `StaffRegistry`, dentro de su `tick`).
 
 ### Tests
 

@@ -10,11 +10,21 @@ extends PanelContainer
 signal schedule_requested(staff_id: int)
 ## Se pulsó el botón de cerrar.
 signal close_requested
+## La posición vertical del panel cambió (el editor de horario se alinea con ella).
+signal top_changed(top: float)
 
 const PANEL_WIDTH: float = 470.0
 const MARGIN: float = 8.0
-## Debajo del reloj, el saldo y el resumen del hotel (que puede ocupar dos líneas).
+## Posición vertical por defecto (debajo del reloj, el saldo y el resumen) cuando no hay etiqueta de
+## estado a la que anclarse; con ella, el panel se coloca justo bajo su borde inferior.
 const TOP_OFFSET: float = 124.0
+## Hueco entre la etiqueta de estado y el panel.
+const TOP_GAP: float = 4.0
+## Margen mínimo entre el panel y el borde inferior de la pantalla.
+const BOTTOM_MARGIN: float = 8.0
+## Márgenes internos del fondo (arriba + abajo) y alto mínimo de la lista antes de desplazarse.
+const BACKGROUND_MARGIN: float = 12.0
+const MIN_LIST_HEIGHT: float = 60.0
 ## Tiempo real que el botón de despedir espera el segundo clic.
 const CONFIRM_SECONDS: float = 3.0
 const CONFIRM_TEXT: String = "¿Seguro?"
@@ -33,6 +43,10 @@ var _schedule_buttons: Dictionary = {} # id del empleado -> Button
 var _state_labels: Dictionary = {} # id del empleado -> Label
 var _hours_labels: Dictionary = {} # id del empleado -> Label
 var _members_box: VBoxContainer
+var _scroll: ScrollContainer
+## Control (la etiqueta de estado del hotel) bajo el que se coloca el panel; null = TOP_OFFSET fijo.
+var _top_anchor: Control = null
+var _top: float = TOP_OFFSET
 ## Empleado cuyo botón de despedir espera el segundo clic (0 = ninguno) y tiempo que le queda.
 var _confirming_id: int = 0
 var _confirm_left: float = 0.0
@@ -47,11 +61,11 @@ func setup(staff: StaffRegistry, rules: StaffRules, clock: GameClock) -> void:
 	anchor_right = 1.0
 	offset_left = -PANEL_WIDTH - MARGIN
 	offset_right = -MARGIN
-	offset_top = TOP_OFFSET
+	offset_top = _top
 	grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	var background := StyleBoxFlat.new()
 	background.bg_color = Color(0.07, 0.08, 0.10, 0.95)
-	background.set_content_margin_all(12.0)
+	background.set_content_margin_all(BACKGROUND_MARGIN)
 	background.set_corner_radius_all(6)
 	add_theme_stylebox_override("panel", background)
 
@@ -89,14 +103,48 @@ func setup(staff: StaffRegistry, rules: StaffRules, clock: GameClock) -> void:
 		_content.add_child(row)
 
 	_content.add_child(HSeparator.new())
+	# La lista de empleados se desplaza: con muchos empleados el panel no debe salirse de la pantalla.
+	_scroll = ScrollContainer.new()
+	_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_content.add_child(_scroll)
 	_members_box = VBoxContainer.new()
 	_members_box.add_theme_constant_override("separation", 4)
-	_content.add_child(_members_box)
+	_members_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_scroll.add_child(_members_box)
 
 	staff.staff_hired.connect(_on_staff_changed)
 	staff.staff_fired.connect(_on_staff_changed)
 	staff.staff_state_changed.connect(_on_member_state_changed)
 	visible = false
+
+
+## Coloca el panel justo bajo `control` (la etiqueta de estado), siguiéndola cuando cambia de alto.
+func set_top_anchor(control: Control) -> void:
+	_top_anchor = control
+
+
+## Posición vertical actual del panel.
+func get_top() -> float:
+	return _top
+
+
+## Alto máximo que puede tener la lista de empleados para que el panel quepa en una pantalla de alto
+## `viewport_height` con su borde superior en `top` (nunca menos de MIN_LIST_HEIGHT).
+static func max_list_height(viewport_height: float, top: float, other_height: float) -> float:
+	var available: float = viewport_height - top - BOTTOM_MARGIN - 2.0 * BACKGROUND_MARGIN - other_height
+	return maxf(MIN_LIST_HEIGHT, available)
+
+
+## Recalcula la posición y el alto máximo de la lista. Es pública para poder probarla sin ventana.
+func update_layout(viewport_height: float, top: float) -> void:
+	if not is_equal_approx(top, _top):
+		_top = top
+		offset_top = top
+		top_changed.emit(top)
+	# Lo que ocupa todo salvo la lista.
+	var other: float = _content.get_combined_minimum_size().y - _scroll.custom_minimum_size.y
+	var wanted: float = _members_box.get_combined_minimum_size().y
+	_scroll.custom_minimum_size.y = minf(wanted, max_list_height(viewport_height, top, other))
 
 
 func is_open() -> bool:
@@ -128,6 +176,11 @@ func get_schedule_button(staff_id: int) -> Button:
 	return _schedule_buttons.get(staff_id) as Button
 
 
+## La lista desplazable de empleados.
+func get_scroll() -> ScrollContainer:
+	return _scroll
+
+
 ## Todo el texto del panel, botones incluidos, una línea por elemento (para comprobaciones).
 func get_plain_text() -> String:
 	var parts: Array[String] = []
@@ -147,6 +200,11 @@ func _collect_text(node: Node, parts: Array[String]) -> void:
 func _process(delta: float) -> void:
 	if not visible:
 		return
+	if is_inside_tree():
+		var top: float = _top
+		if _top_anchor != null:
+			top = _top_anchor.get_global_rect().end.y + TOP_GAP
+		update_layout(get_viewport_rect().size.y, top)
 	if _confirming_id != 0:
 		_confirm_left -= delta
 		if _confirm_left <= 0.0:

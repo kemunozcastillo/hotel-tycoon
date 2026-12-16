@@ -79,6 +79,15 @@ static func occupancy_line(occupant_id: int) -> String:
 	return "Ocupado por el huésped %d" % occupant_id
 
 
+## Línea de una recepción: quién la atiende (ya en el mostrador), quién va de camino o que no hay nadie.
+static func desk_line(receptionist_name: String, staffed: bool) -> String:
+	if receptionist_name.is_empty():
+		return "Sin recepcionista"
+	if staffed:
+		return "Atendida por %s" % receptionist_name
+	return "%s va al mostrador" % receptionist_name
+
+
 ## Línea de limpieza de un dormitorio.
 static func cleanliness_line(dirty: bool) -> String:
 	return "Sucio (esperando limpieza)" if dirty else "Limpio"

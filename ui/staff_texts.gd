@@ -9,7 +9,7 @@ const CLEANER_TYPE: StringName = &"cleaner"
 const SEARCH_DAYS: int = 7
 
 
-## Qué hace el empleado ahora. Los textos de tareas distintas del mostrador son genéricos.
+## Qué hace el empleado ahora, según su tarea (mostrador, limpieza o transporte de montones).
 static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
 	var is_desk: bool = member.job_kind == Job.Kind.DESK
 	var is_clean: bool = member.job_kind == Job.Kind.CLEAN

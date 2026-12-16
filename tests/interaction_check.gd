@@ -1378,6 +1378,13 @@ func _close(a: Color, b: Color) -> bool:
 
 
 func _click_button(button: Button) -> void:
+	# Si el botón está dentro de una lista desplazable (panel de personal), se trae a la vista.
+	var parent: Node = button.get_parent()
+	while parent != null and not parent is ScrollContainer:
+		parent = parent.get_parent()
+	if parent != null:
+		(parent as ScrollContainer).ensure_control_visible(button)
+		await _frames(2)
 	var position: Vector2 = button.get_global_rect().get_center()
 	await _send_mouse_motion(position)
 	await _send_mouse_button(MOUSE_BUTTON_LEFT, true, position)

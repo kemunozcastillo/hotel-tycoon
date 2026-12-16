@@ -183,6 +183,8 @@ func _build() -> void:
 	schedule_editor = ScheduleEditor.new()
 	hud.add_child(schedule_editor)
 	schedule_editor.setup(state.staff, state.staff_rules)
+	staff_panel.set_top_anchor(hotel_status_label)
+	staff_panel.top_changed.connect(schedule_editor.set_top)
 	staff_button.pressed.connect(toggle_staff_panel)
 	staff_panel.close_requested.connect(toggle_staff_panel)
 	staff_panel.schedule_requested.connect(schedule_editor.open)

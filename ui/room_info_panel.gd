@@ -40,6 +40,7 @@ func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistr
 	visible = false
 	occupancy.occupancy_changed.connect(_on_occupancy_changed)
 	cleanliness.cleanliness_changed.connect(_on_occupancy_changed)
+	staff.staff_state_changed.connect(_on_staff_state_changed)
 
 
 ## Muestra la información de una habitación (null oculta el panel).
@@ -56,7 +57,8 @@ func show_room(room: Room) -> void:
 		text += "\n" + RoomTexts.cleanliness_line(_cleanliness.is_dirty(room.id))
 	if room.type_id == GuestRegistry.RECEPTION_TYPE:
 		var receptionist: StaffMember = _staff.receptionist_at(room.id)
-		text += "\n" + ("Atendida por %s" % receptionist.name if receptionist != null else "Sin recepcionista")
+		text += "\n" + RoomTexts.desk_line(receptionist.name if receptionist != null else "",
+				_staff.is_desk_staffed(room.id))
 	_label.text = text
 	visible = true
 
@@ -64,6 +66,10 @@ func show_room(room: Room) -> void:
 ## Texto actual sin formato (para comprobaciones).
 func get_plain_text() -> String:
 	return _label.get_parsed_text()
+
+
+func _on_staff_state_changed(_member: StaffMember) -> void:
+	_on_occupancy_changed()
 
 
 func _on_occupancy_changed() -> void:

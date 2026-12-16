@@ -155,3 +155,39 @@ func test_copy_day_and_close_on_fire() -> void:
 	state.staff.fire(member.id)
 	assert_false(editor.is_open(), "al despedirlo se cierra su horario")
 	editor.free()
+
+
+func test_member_list_scrolls_within_viewport() -> void:
+	var state := _hotel()
+	var panel := _panel(state)
+	for i in range(8):
+		state.staff.hire(RECEPTIONIST)
+	panel.set_open(true)
+	var scroll: ScrollContainer = panel.get_scroll()
+	var viewport_height: float = 480.0 # más baja que 720 para que 8 empleados también desborden en las fuentes de la prueba
+	var top: float = StaffPanel.TOP_OFFSET
+	panel.update_layout(viewport_height, top)
+	var full_height: float = panel._members_box.get_combined_minimum_size().y
+	assert_true(full_height > viewport_height - top, "con 8 empleados la lista no cabe entera")
+	assert_true(scroll.custom_minimum_size.y < full_height, "la lista se acota y se desplaza")
+	assert_true(top + panel.get_combined_minimum_size().y <= viewport_height, "el panel cabe en la pantalla")
+	var first: StaffMember = state.staff.get_members()[0]
+	assert_true(panel.get_fire_button(first.id) != null and scroll.is_ancestor_of(panel.get_fire_button(first.id)), "los botones siguen accesibles dentro del scroll")
+	panel.free()
+
+
+func test_max_list_height_never_below_minimum() -> void:
+	assert_eq(StaffPanel.max_list_height(100.0, 90.0, 300.0), StaffPanel.MIN_LIST_HEIGHT)
+	assert_true(StaffPanel.max_list_height(720.0, 124.0, 200.0) > StaffPanel.MIN_LIST_HEIGHT)
+
+
+func test_top_follows_update_layout() -> void:
+	var state := _hotel()
+	var panel := _panel(state)
+	var tops: Array[float] = []
+	panel.top_changed.connect(func(top: float) -> void: tops.append(top))
+	panel.update_layout(720.0, 150.0)
+	assert_eq(panel.get_top(), 150.0)
+	assert_eq(panel.offset_top, 150.0)
+	assert_eq(tops, [150.0] as Array[float])
+	panel.free()

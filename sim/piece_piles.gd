@@ -98,6 +98,15 @@ func total_items() -> int:
 	return _total
 
 
+## Piezas en los montones de un nivel.
+func total_items_on(level: int) -> int:
+	var total: int = 0
+	for pile_key: int in _piles.keys():
+		if level_of(pile_key) == level:
+			total += _sum(_piles[pile_key])
+	return total
+
+
 ## Las celdas con montón de un nivel, ordenadas por `key` (fila y luego columna).
 func get_cells(level: int) -> Array[Vector2i]:
 	var keys: Array = _piles.keys()

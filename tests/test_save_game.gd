@@ -634,6 +634,24 @@ func test_wages_accrued_past_the_clock_are_rejected() -> void:
 	_expect_rejected_with(broken, "last_hour_index", "horas devengadas que aún no han llegado")
 
 
+## Un `last_hour_index` muy atrasado cobraría de golpe muchas horas de sueldo al cargar: se rechaza.
+## Un atraso de hasta un día se acepta (la partida no lo genera, pero no hace daño).
+func test_wages_accrued_too_far_behind_the_clock_are_rejected() -> void:
+	var state := _busy_hotel()
+	state.clock.total_minutes += 3.0 * 24.0 * 60.0
+	state.staff.sync_clock()
+	var good: Dictionary = JSON.parse_string(_text(state))
+	var hours: int = int((good["staff"] as Dictionary)["last_hour_index"])
+	assert_true(hours > StaffRegistry.MAX_RESTORED_HOURS_BEHIND, "el reloj va lo bastante adelantado")
+	var broken: Dictionary = good.duplicate(true)
+	(broken["staff"] as Dictionary)["last_hour_index"] = hours - StaffRegistry.MAX_RESTORED_HOURS_BEHIND - 1
+	_expect_rejected_with(broken, "last_hour_index", "horas devengadas muy atrasadas")
+	var late: Dictionary = good.duplicate(true)
+	(late["staff"] as Dictionary)["last_hour_index"] = hours - StaffRegistry.MAX_RESTORED_HOURS_BEHIND
+	var result: SaveGame.LoadResult = SaveGame.restore(late, _rules())
+	assert_eq(result.errors, [] as Array[String], "un día de atraso se acepta")
+
+
 func test_migrate_pads_only_the_old_ledger_days() -> void:
 	var state := _busy_hotel(5, false)
 	var good: Dictionary = JSON.parse_string(_text(state))

@@ -47,6 +47,10 @@ const CLEAN_MINUTES: float = 20.0
 const CARRY_CAPACITY: int = 10
 ## Cuánto tarda el operario en recoger un montón y en dejar las piezas en el almacén. Provisional.
 const PICKUP_MINUTES: float = 1.0
+## Cuántas horas puede ir la última hora devengada por detrás del reloj en una partida guardada. La
+## partida siempre guarda las dos al día (cada tick devenga antes de nada); un atraso mayor cobraría
+## de golpe muchas horas de sueldo al cargar, así que `restore` lo rechaza.
+const MAX_RESTORED_HOURS_BEHIND: int = GameClock.HOURS_PER_DAY
 ## Celda imposible: "no hay salida".
 const NO_CELL: Vector2i = Vector2i(-1, -1)
 ## Cifras de `StaffMember.carrying` cuando lleva algo: una por tipo y estado de pieza, como el
@@ -909,6 +913,9 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 	if _last_hour_index > _clock.total_hours():
 		reader.fail("personal: 'last_hour_index' (%d) va por delante del reloj (%d)"
 				% [_last_hour_index, _clock.total_hours()])
+	elif _clock.total_hours() - _last_hour_index > MAX_RESTORED_HOURS_BEHIND:
+		reader.fail("personal: 'last_hour_index' (%d) va más de %d h por detrás del reloj (%d)"
+				% [_last_hour_index, MAX_RESTORED_HOURS_BEHIND, _clock.total_hours()])
 	var assign_pending: bool = reader.read_bool(data, "assign_pending", "personal")
 	if not reader.is_ok():
 		return

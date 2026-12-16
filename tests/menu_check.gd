@@ -73,6 +73,7 @@ func _check_pause_and_save() -> void:
 		return
 	game.state.build.fill_rect_floor(Rect2i(MARK_CELL, Vector2i.ONE), 0)
 	_check(game.state.grid.get_floor_type(MARK_CELL, 0) == CellTypes.FloorType.BASIC, "se construye un suelo de referencia")
+	_check(game.state.staff.hire(&"receptionist") != null, "se contrata un recepcionista (la partida guardada tendrá personal)")
 	var pause: PauseMenu = game.pause_menu
 
 	# Esc en cascada: primero deselecciona la herramienta, después abre la pausa.
@@ -138,6 +139,8 @@ func _check_continue() -> void:
 		return
 	_check(game.state.grid.get_floor_type(MARK_CELL, 0) == CellTypes.FloorType.BASIC, "con lo construido antes de guardar")
 	_check(game.current_slot == SaveSlots.slot_id(3), "y sigue guardando en su ranura")
+	_check(game.state.staff_rules.staff_required, "la partida cargada desde el menú sigue exigiendo personal")
+	_check(game.state.staff.get_members().size() == 1, "y conserva al recepcionista contratado")
 	await _frames(2)
 	_save_args(3)
 	await _press_key(KEY_ESCAPE)

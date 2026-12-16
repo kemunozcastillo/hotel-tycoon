@@ -97,7 +97,10 @@ func start_new_game(slot: StringName) -> void:
 
 ## Carga `slot` y, si es válida, entra en la partida. Devuelve false (y avisa) si no se pudo.
 func load_and_play(slot: StringName) -> bool:
-	var result: SaveGame.LoadResult = SaveGame.load_slot(slot, EconomyRules.load_default(), null, save_directory)
+	# Las mismas reglas que la partida real (`GameState.new_hotel_game`); sin las de personal, la
+	# partida cargada dejaría de exigir recepcionista, limpieza y operario.
+	var result: SaveGame.LoadResult = SaveGame.load_slot(slot, EconomyRules.load_default(), null, save_directory,
+			StaffRules.load_default())
 	if not result.is_ok():
 		_show_main()
 		MenuStyle.show_message(_message, "No se pudo cargar: %s" % result.errors[0])

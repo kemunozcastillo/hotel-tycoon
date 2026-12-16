@@ -1243,7 +1243,7 @@ func _check_hauling() -> void:
 	_check(_main.piles_layer.get_pile_count() == 2, "la vista tiene un montón por celda")
 	await _send_mouse_motion(away)
 	await _frames(3)
-	_check(status.text.contains("3 piezas esperando al operario"), "la etiqueta de estado lo avisa: '%s'" % status.text)
+	_check(status.text.contains("3 piezas esperando: no hay operario en turno"), "la etiqueta de estado lo avisa: '%s'" % status.text)
 	var image: Image = root.get_texture().get_image()
 	var pile_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(PilesLayer.top_face_point(pile_cell, 2))))
 	_check(_close(pile_pixel, PilesLayer.CRATE_TOP_COLOR), "el montón se ve en su celda (%s)" % str(pile_pixel))
@@ -1283,10 +1283,10 @@ func _check_hauling() -> void:
 	var crate_top: Vector2 = AgentView.CARRIED_CRATE_BASE - Vector2(0.0, PilesLayer.CRATE_HEIGHT * AgentView.CARRIED_CRATE_SCALE)
 	var crate_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(IsoProjection.grid_to_world(crate_point) + crate_top)))
 	_check(_close(crate_pixel, PilesLayer.CRATE_TOP_COLOR), "lleva una caja en las manos (%s)" % str(crate_pixel))
-	_check(_main.piles_layer.get_pile_count() == 1, "el montón recogido desaparece de la vista")
+	_check(handyman.carried_items() == 3 and _main.piles_layer.get_pile_count() == 0, "junta los dos montones vecinos en un viaje y desaparecen de la vista (%d piezas, %d montones)" % [handyman.carried_items(), _main.piles_layer.get_pile_count()])
 	_save_args(28)
 
-	# Lo guarda todo en el inventario, viaje a viaje.
+	# Lo guarda todo en el inventario.
 	var done: bool = await _run_until(func() -> bool: return inventory.total_items() == 3 and state.piles.total_items() == 0 and state.staff.carried_items() == 0, 4000)
 	_check(done, "el operario lo deja todo en el inventario (%d)" % inventory.total_items())
 	_check(inventory.count(BuildItem.Kind.WALL, BuildItem.Condition.NEW) == 3, "tres paredes nuevas")

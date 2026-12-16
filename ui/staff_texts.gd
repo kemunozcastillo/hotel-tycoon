@@ -5,6 +5,7 @@ extends RefCounted
 
 const RECEPTIONIST_TYPE: StringName = &"receptionist"
 const CLEANER_TYPE: StringName = &"cleaner"
+const HANDYMAN_TYPE: StringName = &"handyman"
 ## Días que se miran hacia delante al buscar el próximo cambio de turno.
 const SEARCH_DAYS: int = 7
 
@@ -31,6 +32,9 @@ static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
 			if is_clean:
 				return "Va a limpiar la habitación %d" % member.job_ref
 			if is_haul:
+				var carried_now: int = member.carried_items()
+				if carried_now > 0: # junta otro montón en el mismo viaje
+					return "Va a recoger otro montón (lleva %s)" % MoneyTexts.pieces_text(carried_now)
 				return "Va a recoger un montón"
 			return "Va al mostrador" if is_desk else "Va a su tarea"
 		StaffMember.State.WORKING:
@@ -100,6 +104,24 @@ static func coverage_warning_of(staff: StaffRegistry) -> String:
 	if staff.count_on_duty(RECEPTIONIST_TYPE) == 0:
 		return "Ahora no hay recepcionista en turno"
 	return ""
+
+
+## Qué hacer cuando no llega el dinero para contratar (`missing` es lo que falta, de
+## `StaffRegistry.hire_shortfall`), o "" si no falta nada. Si hay piezas en el inventario o en
+## montones (`has_sellable`) sugiere venderlas; si no, esperar a cobrar.
+static func hire_funds_hint(missing: int, has_sellable: bool) -> String:
+	if missing <= 0:
+		return ""
+	var hint: String = "Vende piezas del inventario o montones (I)" if has_sellable \
+			else "Espera a cobrar las estancias"
+	return "No llega el dinero (faltan %s). %s" % [MoneyTexts.format(missing), hint]
+
+
+## Aviso de las piezas en montones del nivel (`GuestTexts.piles_waiting_text`) con el estado de la
+## partida: capacidad del almacén, piezas guardadas y operarios en turno.
+static func piles_waiting_text_of(state: GameState, level: int) -> String:
+	return GuestTexts.piles_waiting_text(state.piles.total_items_on(level), state.inventory.get_capacity(),
+			state.inventory.total_items(), state.staff.count_on_duty(HANDYMAN_TYPE))
 
 
 ## Aviso de que hay dormitorios sucios y ninguna limpiadora en turno, o "". Solo con personal exigido.

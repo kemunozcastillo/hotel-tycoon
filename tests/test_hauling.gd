@@ -144,6 +144,109 @@ func test_big_piles_take_several_trips() -> void:
 	assert_eq(trips[0], 3, "y no hay más viajes")
 
 
+## Piezas en montones, en manos de operarios y en el inventario: no se crean ni se pierden.
+func _all_pieces(state: GameState) -> int:
+	return state.piles.total_items() + state.staff.carried_items() + state.inventory.total_items()
+
+
+func test_handyman_gathers_nearby_piles_in_one_trip() -> void:
+	var state := _hotel()
+	assert_eq(StaffRegistry.GATHER_RADIUS, 6.0)
+	state.piles.add(PILE_CELL, 0, FLOOR, NEW, 3)
+	state.piles.add(PILE_CELL + Vector2i(1, 0), 0, WALL, USED, 2)
+	state.piles.add(PILE_CELL + Vector2i(2, 1), 0, DOOR, NEW, 4)
+	var member: StaffMember = state.staff.hire(HANDYMAN)
+	var trips: Array[int] = _count_trips(state, member.id)
+	var lost: Array[int] = [0]
+	var elapsed: float = HotelFixture.run_until(state, func() -> bool:
+			if _all_pieces(state) != 9:
+				lost[0] += 1
+			return state.inventory.total_items() == 9, 80.0)
+	assert_true(elapsed >= 0.0, "todo llega al almacén")
+	assert_eq(lost[0], 0, "en ningún momento se crea ni se pierde una pieza")
+	assert_eq(trips[0], 1, "los tres montones cercanos van en un solo viaje")
+	assert_eq(state.inventory.count(FLOOR, NEW), 3)
+	assert_eq(state.inventory.count(WALL, USED), 2, "las usadas siguen siendo usadas")
+	assert_eq(state.inventory.count(DOOR, NEW), 4)
+	assert_eq(state.piles.total_items(), 0)
+	HotelFixture.run(state, 5.0)
+	assert_eq(member.state, StaffMember.State.IDLE)
+	assert_eq(trips[0], 1)
+
+
+func test_gathering_stops_at_the_carry_capacity() -> void:
+	var state := _hotel()
+	state.piles.add(PILE_CELL, 0, FLOOR, NEW, 6)
+	state.piles.add(PILE_CELL + Vector2i(2, 0), 0, FLOOR, USED, 6)
+	var member: StaffMember = state.staff.hire(HANDYMAN)
+	var trips: Array[int] = _count_trips(state, member.id)
+	var elapsed: float = HotelFixture.run_until(state,
+			func() -> bool: return member.state == StaffMember.State.CARRYING, 60.0)
+	assert_true(elapsed >= 0.0, "lleva piezas al almacén")
+	assert_eq(member.carried_items(), StaffRegistry.CARRY_CAPACITY, "junta hasta llenar la mano")
+	assert_eq(state.piles.count_at(PILE_CELL + Vector2i(2, 0), 0), 2, "y deja lo que no cabe")
+	elapsed = HotelFixture.run_until(state, func() -> bool: return state.inventory.total_items() == 12, 80.0)
+	assert_true(elapsed >= 0.0, "todo llega al almacén")
+	assert_eq(trips[0], 2, "12 piezas son 2 viajes")
+	assert_eq(state.inventory.count(FLOOR, USED), 6)
+
+
+func test_far_piles_are_not_gathered() -> void:
+	var state := _hotel()
+	var near := Vector2i(4, 12) # el más cercano a la entrada: lo recoge primero
+	state.piles.add(near, 0, FLOOR, NEW, 2)
+	state.piles.add(PILE_CELL, 0, FLOOR, NEW, 2) # a 10 casillas: fuera del radio
+	var member: StaffMember = state.staff.hire(HANDYMAN)
+	var trips: Array[int] = _count_trips(state, member.id)
+	assert_true(HotelFixture.run_until(state,
+			func() -> bool: return member.state == StaffMember.State.CARRYING, 60.0) >= 0.0)
+	assert_eq(member.carried_items(), 2, "solo el montón cercano")
+	assert_eq(state.piles.count_at(PILE_CELL, 0), 2)
+	var elapsed: float = HotelFixture.run_until(state,
+			func() -> bool: return state.inventory.total_items() == 4, 120.0)
+	assert_true(elapsed >= 0.0, "el lejano va en otro viaje")
+	assert_eq(trips[0], 2)
+
+
+func test_gathering_only_fills_the_free_room_in_the_storage() -> void:
+	var state := _hotel()
+	state.inventory.add(WALL, USED, 43) # quedan 5 huecos
+	state.piles.add(PILE_CELL, 0, FLOOR, NEW, 3)
+	state.piles.add(PILE_CELL + Vector2i(1, 0), 0, FLOOR, NEW, 4)
+	var member: StaffMember = state.staff.hire(HANDYMAN)
+	var trips: Array[int] = _count_trips(state, member.id)
+	assert_true(HotelFixture.run_until(state,
+			func() -> bool: return member.state == StaffMember.State.CARRYING, 60.0) >= 0.0)
+	assert_eq(member.carried_items(), 5, "junta solo lo que cabe en el almacén")
+	assert_eq(state.piles.count_at(PILE_CELL + Vector2i(1, 0), 0), 2)
+	var elapsed: float = HotelFixture.run_until(state,
+			func() -> bool: return state.inventory.total_items() == 48 and state.staff.carried_items() == 0, 60.0)
+	assert_true(elapsed >= 0.0, "llena el almacén")
+	assert_eq(state.piles.total_items(), 2, "sin dejar un montón en el almacén")
+	HotelFixture.run(state, 30.0)
+	assert_eq(trips[0], 1, "con el almacén lleno no hay más viajes")
+	assert_eq(_all_pieces(state), 50)
+
+
+func test_a_carrier_whose_shift_ends_while_gathering_delivers_what_he_has() -> void:
+	var state := _hotel()
+	state.piles.add(PILE_CELL, 0, FLOOR, NEW, 3)
+	state.piles.add(PILE_CELL + Vector2i(2, 0), 0, WALL, NEW, 3)
+	var member: StaffMember = state.staff.hire(HANDYMAN)
+	var elapsed: float = HotelFixture.run_until(state, func() -> bool:
+			return member.state == StaffMember.State.GOING_TO_JOB and member.carried_items() > 0, 60.0)
+	assert_true(elapsed >= 0.0, "va a por el segundo montón con piezas en la mano")
+	assert_eq(member.carried_items(), 3)
+	_set_clock(state, 0, 16, 0)
+	state.tick(0.1)
+	assert_eq(member.state, StaffMember.State.CARRYING, "acabado el turno, va directo al almacén")
+	assert_false(member.has_job(), "y suelta el montón que iba a recoger")
+	elapsed = HotelFixture.run_until(state, func() -> bool: return member.state == StaffMember.State.LEAVING, 30.0)
+	assert_true(elapsed >= 0.0, "entrega y se va")
+	assert_eq(state.inventory.total_items(), 3)
+	assert_eq(state.piles.count_at(PILE_CELL + Vector2i(2, 0), 0), 3, "el otro montón sigue ahí")
+
+
 func test_no_storage_means_no_haul() -> void:
 	var state := _hotel(false)
 	state.piles.add(PILE_CELL, 0, FLOOR, NEW, 4)

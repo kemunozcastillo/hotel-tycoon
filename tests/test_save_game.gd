@@ -449,6 +449,30 @@ func test_piles_and_a_carrying_handyman_continue_identically() -> void:
 	assert_eq(loaded.inventory.count(BuildItem.Kind.DOOR, BuildItem.Condition.USED), 1, "la usada sigue usada")
 
 
+## El operario va a por un segundo montón con piezas del primero en la mano: se guarda así (con
+## tarea y con piezas) y la partida cargada sigue igual.
+func test_a_gathering_handyman_continues_identically() -> void:
+	var state := HotelFixture.build(0, 1, false, _rules(), HotelFixture.staffed_rules())
+	state.build.build_room(STAFFED_STORAGE_RECT, 0)
+	state.build.place_door(Edge.from_side(STAFFED_STORAGE_RECT.position, Edge.Side.NORTH), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(STAFFED_STORAGE_RECT.position, 0).id, &"storage")
+	state.piles.add(STAFFED_PILE_CELL, 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 3)
+	state.piles.add(STAFFED_PILE_CELL + Vector2i(2, 0), 0, BuildItem.Kind.WALL, BuildItem.Condition.USED, 4)
+	var member: StaffMember = state.staff.hire(HANDYMAN)
+	assert_true(HotelFixture.run_until(state, func() -> bool:
+			return member.state == StaffMember.State.GOING_TO_JOB and member.carried_items() > 0, 60.0) >= 0.0,
+			"va a por el segundo montón con piezas en la mano")
+	var loaded: GameState = _reload(state)
+	assert_true(_text(loaded) == _text(state), "recién cargada: " + _diff(_text(state), _text(loaded)))
+	var twin: StaffMember = loaded.staff.get_member(member.id)
+	assert_eq(twin.carrying, member.carrying)
+	assert_true(loaded.jobs.reserved_job_of(member.id) != null, "con el segundo montón reservado")
+	HotelFixture.run(state, 40.0)
+	HotelFixture.run(loaded, 40.0)
+	assert_true(_text(loaded) == _text(state), "tras 40 min: " + _diff(_text(state), _text(loaded)))
+	assert_eq(loaded.inventory.total_items(), 7, "lo lleva todo al almacén")
+
+
 func test_without_staff_required_the_piles_section_is_empty() -> void:
 	var data: Dictionary = SaveGame.serialize(_busy_hotel())
 	assert_eq(data["piles"], {"cells": []})
@@ -501,6 +525,14 @@ func test_carrying_must_match_the_state() -> void:
 	broken = good.duplicate(true)
 	(_first_member(broken)["carrying"] as Array)[0] = -3
 	_expect_rejected_with(broken, "carrying[0]", "una cifra negativa en la mano")
+	broken = good.duplicate(true)
+	(_first_member(broken)["carrying"] as Array)[0] = StaffRegistry.CARRY_CAPACITY + 1
+	_expect_rejected_with(broken, "en la mano caben", "más piezas de las que caben en la mano")
+	broken = good.duplicate(true)
+	member = _first_member(broken)
+	member["job_kind"] = Job.Kind.HAUL
+	member["job_ref"] = PiecePiles.key(STAFFED_PILE_CELL, 0)
+	_expect_rejected_with(broken, "no puede tener tarea", "llevando piezas al almacén con tarea")
 	# Una recepcionista no lleva piezas.
 	var desk: Dictionary = JSON.parse_string(_text(_busy_hotel()))
 	_first_member(desk)["carrying"] = [1, 0, 0, 0, 0, 0]

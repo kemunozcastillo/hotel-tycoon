@@ -3,7 +3,9 @@ extends PanelContainer
 ## Panel de personal (tecla P o el botón «Personal» junto al saldo): arriba el aviso de cobertura,
 ## una fila por tipo para contratar y la lista de empleados con su puesto, estado, horas por semana
 ## y los botones «Horario» y «Despedir». Despedir pide un segundo clic («¿Seguro?») durante unos
-## segundos reales. Solo cambia la simulación con los comandos de StaffRegistry. A diferencia de los
+## segundos reales. Si un contrato falla por falta de dinero, bajo las filas de contratar sale cuánto
+## falta y cómo conseguirlo (`StaffTexts.hire_funds_hint`) hasta que llega el dinero, se contrata a
+## alguien o se cierra el panel. Solo cambia la simulación con los comandos de StaffRegistry. A diferencia de los
 ## paneles de información, atrapa el ratón para no construir por debajo.
 
 ## Se pulsó «Horario» de un empleado (main.gd abre el editor de horario).
@@ -37,6 +39,12 @@ var _rules: StaffRules
 var _clock: GameClock
 var _content: VBoxContainer
 var _coverage_label: Label
+## Para la pista de qué vender si no llega el dinero (sin ellos siempre sugiere esperar a cobrar).
+var _inventory: Inventory
+var _piles: PiecePiles
+var _funds_label: Label
+## Tipo cuyo contrato falló por falta de dinero (&"" = ninguno): la pista sigue su coste.
+var _failed_hire_type: StringName = &""
 var _hire_buttons: Dictionary = {} # StringName (tipo) -> Button
 var _fire_buttons: Dictionary = {} # id del empleado -> Button
 var _schedule_buttons: Dictionary = {} # id del empleado -> Button
@@ -52,10 +60,13 @@ var _confirming_id: int = 0
 var _confirm_left: float = 0.0
 
 
-func setup(staff: StaffRegistry, rules: StaffRules, clock: GameClock) -> void:
+func setup(staff: StaffRegistry, rules: StaffRules, clock: GameClock, inventory: Inventory = null,
+		piles: PiecePiles = null) -> void:
 	_staff = staff
 	_rules = rules
 	_clock = clock
+	_inventory = inventory
+	_piles = piles
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	anchor_left = 1.0
 	anchor_right = 1.0
@@ -102,6 +113,12 @@ func setup(staff: StaffRegistry, rules: StaffRules, clock: GameClock) -> void:
 		_hire_buttons[type.id] = hire_button
 		_content.add_child(row)
 
+	_funds_label = Label.new()
+	_funds_label.add_theme_color_override("font_color", WARNING_COLOR)
+	_funds_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_funds_label.visible = false
+	_content.add_child(_funds_label)
+
 	_content.add_child(HSeparator.new())
 	# La lista de empleados se desplaza: con muchos empleados el panel no debe salirse de la pantalla.
 	_scroll = ScrollContainer.new()
@@ -113,6 +130,7 @@ func setup(staff: StaffRegistry, rules: StaffRules, clock: GameClock) -> void:
 	_scroll.add_child(_members_box)
 
 	staff.staff_hired.connect(_on_staff_changed)
+	staff.staff_hired.connect(_forget_failed_hire)
 	staff.staff_fired.connect(_on_staff_changed)
 	staff.staff_state_changed.connect(_on_member_state_changed)
 	visible = false
@@ -157,6 +175,7 @@ func set_open(open: bool) -> void:
 		_rebuild_members()
 	else:
 		_cancel_confirm()
+		_forget_failed_hire()
 
 
 func toggle() -> void:
@@ -215,7 +234,16 @@ func _process(delta: float) -> void:
 
 
 func _on_hire_pressed(type_id: StringName) -> void:
-	_staff.hire(type_id) # si no hay saldo, main.gd muestra el aviso de `hire_failed`
+	# Si no hay saldo, main.gd muestra el aviso de `hire_failed` y aquí queda la pista de qué hacer.
+	if _staff.hire(type_id) == null and _staff.hire_shortfall(type_id) > 0:
+		_failed_hire_type = type_id
+		_refresh_texts()
+
+
+func _forget_failed_hire(_member: StaffMember = null) -> void:
+	_failed_hire_type = &""
+	if _funds_label != null:
+		_refresh_texts()
 
 
 func _on_fire_pressed(staff_id: int) -> void:
@@ -300,6 +328,16 @@ func _refresh_texts() -> void:
 	if _coverage_label.text != warning:
 		_coverage_label.text = warning
 		_coverage_label.visible = not warning.is_empty()
+	var hint: String = ""
+	if _failed_hire_type != &"":
+		var sellable: bool = (_inventory != null and _inventory.total_items() > 0) \
+				or (_piles != null and _piles.total_items() > 0)
+		hint = StaffTexts.hire_funds_hint(_staff.hire_shortfall(_failed_hire_type), sellable)
+		if hint.is_empty():
+			_failed_hire_type = &"" # ya llega el dinero
+	if _funds_label.text != hint:
+		_funds_label.text = hint
+		_funds_label.visible = not hint.is_empty()
 	for member: StaffMember in _staff.get_members():
 		var state_label: Label = _state_labels.get(member.id) as Label
 		if state_label == null:

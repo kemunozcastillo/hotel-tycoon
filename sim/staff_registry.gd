@@ -27,8 +27,11 @@ extends RefCounted
 ## Operario: solo reserva un montón (`HAUL`) si alcanza un almacén operativo y queda sitio de verdad
 ## en el inventario (capacidad > piezas guardadas; los montones y lo que llevan los operarios ya
 ## cuentan como ocupado, así que `capacity_left` no sirve aquí). Va al montón, trabaja
-## `PICKUP_MINUTES`, recoge hasta `CARRY_CAPACITY` piezas (las usadas primero), suelta la tarea y
-## pasa a CARRYING hacia la celda de almacén más cercana por coste. Al llegar, WORKING sin tarea
+## `PICKUP_MINUTES`, recoge hasta `CARRY_CAPACITY` piezas (las usadas primero) y suelta la tarea.
+## Si aún le queda hueco en la mano y en el almacén (`_gather_limit`) y sigue en turno, junta otro
+## montón libre a menos de `GATHER_RADIUS` de coste de ruta desde donde está (reserva su tarea y va
+## con las piezas en la mano, GOING_TO_JOB) y así hasta llenar la mano o no tener ninguno cerca.
+## Después pasa a CARRYING hacia la celda de almacén más cercana por coste. Al llegar, WORKING sin tarea
 ## (`PICKUP_MINUTES`): mete en el inventario lo que quepa y deja el resto en un montón en esa celda;
 ## como lo que sobra solo se vuelve a recoger cuando hay sitio, no hay viajes en bucle. Si mientras
 ## las lleva no queda ningún almacén alcanzable, o lo despiden, o su agente desaparece, deja lo que
@@ -47,6 +50,9 @@ const CLEAN_MINUTES: float = 20.0
 const CARRY_CAPACITY: int = 10
 ## Cuánto tarda el operario en recoger un montón y en dejar las piezas en el almacén. Provisional.
 const PICKUP_MINUTES: float = 1.0
+## Hasta qué coste de ruta, desde el montón que acaba de recoger, va a por otro para juntarlo en el
+## mismo viaje (los montones de un derribo quedan juntos). Provisional.
+const GATHER_RADIUS: float = 6.0
 ## Cuántas horas puede ir la última hora devengada por detrás del reloj en una partida guardada. La
 ## partida siempre guarda las dos al día (cada tick devenga antes de nada); un atraso mayor cobraría
 ## de golpe muchas horas de sueldo al cargar, así que `restore` lo rechaza.
@@ -224,6 +230,15 @@ func is_desk_staffed(reception_id: int) -> bool:
 	return is_on_shift(member) or _guests.is_checking_in_at(reception_id)
 
 
+## Cuánto dinero falta para contratar a uno de ese tipo (0 si llega, si contratar no cuesta o si el
+## tipo no existe).
+func hire_shortfall(type_id: StringName) -> int:
+	var type: StaffType = _staff_rules.get_type(type_id)
+	if type == null or not _economy_rules.charges_enabled or _ledger.can_afford(type.hire_cost):
+		return 0
+	return type.hire_cost - _ledger.balance
+
+
 # --- Comandos ------------------------------------------------------------------------------
 
 ## Contrata a un empleado del tipo con su horario por defecto y cobra su coste. Devuelve null (y
@@ -339,7 +354,11 @@ func _update_member(member: StaffMember, game_minutes: float) -> void:
 				# Sin tarea todavía: se queda donde llegó. `_assign_jobs` le dará una si la hay.
 				_set_state(member, StaffMember.State.IDLE)
 		StaffMember.State.GOING_TO_JOB:
-			if not on_shift and _task_can_finish(member):
+			if not on_shift and _carried_count(member) > 0:
+				# Iba a juntar otro montón: deja de juntar y entrega lo que lleva antes de irse.
+				_release_job(member)
+				_carry_to_storage(member, agent)
+			elif not on_shift and _task_can_finish(member):
 				_start_leaving(member)
 			else:
 				_follow_job(member, agent)
@@ -348,7 +367,7 @@ func _update_member(member: StaffMember, game_minutes: float) -> void:
 				_start_leaving(member)
 			elif member.state == StaffMember.State.CARRYING:
 				_follow_carry(member, agent)
-			elif _carried_count(member) > 0: # WORKING sin tarea: entrega en el almacén
+			elif _carried_count(member) > 0 and not member.has_job(): # WORKING sin tarea: entrega en el almacén
 				_work_delivering(member, agent, game_minutes)
 			else:
 				_follow_job(member, agent)
@@ -437,8 +456,8 @@ func _try_switch_desk(member: StaffMember) -> void:
 ## `JobBoard.pick` con los costes de ruta desde la celda del agente del empleado, o null.
 func _pick_from_agent(member: StaffMember, kind: int) -> Job:
 	var agent: Agent = _agents.get_agent(member.agent_id)
-	if agent == null or kind < 0:
-		return null
+	if agent == null or kind < 0 or not _jobs.has_free(kind as Job.Kind, member.level):
+		return null # sin tarea libre no hace falta calcular las rutas
 	var costs: Dictionary = Pathfinder.reachable_costs(_grid, member.level, agent.get_cell())
 	if kind == Job.Kind.HAUL:
 		if not _can_haul(member.level, costs):
@@ -459,14 +478,16 @@ func _job_kind_of(member: StaffMember) -> int:
 	return type.job if type != null else -1
 
 
-## Reserva la tarea y manda al empleado a su celda.
-func _take_job(member: StaffMember, job: Job) -> void:
+## Reserva la tarea y manda al empleado a su celda. Devuelve false (sin hacer nada) si no la puede
+## reservar.
+func _take_job(member: StaffMember, job: Job) -> bool:
 	if not _jobs.reserve(job, member.id):
-		return
+		return false
 	member.job_kind = job.kind
 	member.job_ref = job.ref_id
 	member.work_minutes = 0.0
 	_go_to_job(member, job)
+	return true
 
 
 ## Va a la celda de su tarea (GOING_TO_JOB); sin camino la suelta.
@@ -478,9 +499,15 @@ func _go_to_job(member: StaffMember, job: Job) -> void:
 	_set_state(member, StaffMember.State.GOING_TO_JOB)
 
 
-## Suelta la tarea y se queda quieto donde está, libre (IDLE) para la siguiente.
+## Suelta la tarea y se queda quieto donde está, libre (IDLE) para la siguiente. Un operario que
+## iba a juntar otro montón con piezas en la mano no se queda con ellas: las lleva al almacén.
 func _drop_job(member: StaffMember) -> void:
 	_release_job(member)
+	if _carried_count(member) > 0:
+		var agent: Agent = _agents.get_agent(member.agent_id)
+		if agent != null:
+			_carry_to_storage(member, agent)
+			return
 	member.has_target = false
 	member.blocked_minutes = 0.0
 	_agents.stop(member.agent_id)
@@ -580,19 +607,53 @@ func _nearest_storage_cell(level: int, from: Vector2i) -> Vector2i:
 	return best
 
 
-## Recoge el montón: tras `PICKUP_MINUTES` en su celda saca hasta `CARRY_CAPACITY` piezas, suelta
-## la tarea (lo que quede del montón se puede volver a reservar) y las lleva al almacén.
+## Recoge el montón: tras `PICKUP_MINUTES` en su celda saca piezas (las usadas primero) y suelta la
+## tarea (lo que quede del montón se puede volver a reservar). Del primer montón del viaje saca hasta
+## `CARRY_CAPACITY`; de los que junta después, solo hasta `_gather_limit`. Luego junta otro montón
+## cercano (`_try_gather`) o, si no, lleva lo que tiene al almacén.
 func _work_pickup(member: StaffMember, agent: Agent, game_minutes: float) -> void:
 	member.work_minutes += game_minutes
 	if member.work_minutes < PICKUP_MINUTES:
 		return
-	var taken: PackedInt32Array = _piles.take(PiecePiles.cell_of(member.job_ref), member.level, CARRY_CAPACITY)
+	var carried: int = _carried_count(member)
+	var wanted: int = CARRY_CAPACITY if carried == 0 else _gather_limit(member) - carried
+	var taken: PackedInt32Array = _piles.take(PiecePiles.cell_of(member.job_ref), member.level, maxi(wanted, 0))
 	_release_job(member)
-	if _sum(taken) == 0:
+	if carried == 0 and _sum(taken) == 0:
 		_after_task(member)
 		return
-	member.carrying = taken
-	_carry_to_storage(member, agent)
+	if carried == 0:
+		member.carrying = taken
+	else:
+		for slot in range(taken.size()):
+			member.carrying[slot] += taken[slot]
+	if not _try_gather(member, agent):
+		_carry_to_storage(member, agent)
+
+
+## Cuántas piezas puede llevar el operario en la mano para que todas quepan al llegar al almacén:
+## `CARRY_CAPACITY` o menos si no queda tanto sitio (capacidad - guardadas - lo que llevan los demás).
+func _gather_limit(member: StaffMember) -> int:
+	var others: int = carried_items() - _carried_count(member)
+	return mini(CARRY_CAPACITY, _inventory.get_capacity() - _inventory.total_items() - others)
+
+
+## Con hueco en la mano y en el almacén, y en turno, reserva el montón libre más cercano a menos de
+## `GATHER_RADIUS` (sin contar la celda en la que está, cuyo montón acaba de recoger) y va a por él.
+## Devuelve false si no junta ninguno.
+func _try_gather(member: StaffMember, agent: Agent) -> bool:
+	if not is_on_shift(member) or _carried_count(member) >= _gather_limit(member):
+		return false
+	var from: Vector2i = agent.get_cell()
+	var costs: Dictionary = Pathfinder.reachable_costs(_grid, member.level, from)
+	if not _can_haul(member.level, costs):
+		return false
+	var near: Dictionary = {}
+	for cell: Vector2i in costs:
+		if cell != from and float(costs[cell]) <= GATHER_RADIUS:
+			near[cell] = costs[cell]
+	var job: Job = _jobs.pick(Job.Kind.HAUL, member.level, near)
+	return job != null and _take_job(member, job)
 
 
 ## Lleva lo que tiene en la mano a la celda de almacén más cercana (CARRYING). Si no alcanza
@@ -962,16 +1023,23 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 	if carried == 0:
 		member.carrying = PackedInt32Array() # todo a cero es no llevar nada
 	# Solo el operario lleva piezas, y solo mientras las lleva (CARRYING, sin tarea: la soltó al
-	# recogerlas) o las entrega (WORKING sin tarea).
+	# recogerlas), las entrega (WORKING sin tarea) o junta otro montón (GOING_TO_JOB o WORKING con la
+	# tarea de ese montón).
 	if member.state == StaffMember.State.CARRYING and carried == 0:
 		reader.fail("%s: lleva piezas al almacén sin llevar ninguna" % where)
 	if carried > 0:
 		if type.job != Job.Kind.HAUL:
 			reader.fail("%s: solo el operario lleva piezas" % where)
-		if member.state != StaffMember.State.CARRYING and member.state != StaffMember.State.WORKING:
+		var gathering: bool = member.job_kind >= 0
+		var can_carry: bool = member.state == StaffMember.State.WORKING \
+				or (member.state == StaffMember.State.CARRYING and not gathering) \
+				or (member.state == StaffMember.State.GOING_TO_JOB and gathering)
+		if not can_carry:
 			reader.fail("%s: lleva piezas en un estado en que no puede llevarlas (%d)" % [where, member.state])
-		if member.job_kind >= 0:
-			reader.fail("%s: con piezas en la mano no puede tener tarea" % where)
+		if member.state == StaffMember.State.CARRYING and gathering:
+			reader.fail("%s: llevando piezas al almacén no puede tener tarea" % where)
+		if carried > CARRY_CAPACITY:
+			reader.fail("%s: lleva %d piezas y en la mano caben %d" % [where, carried, CARRY_CAPACITY])
 	if member.job_kind >= 0 and member.job_kind != type.job:
 		reader.fail("%s: su tarea no es de las que hace su puesto (%s)" % [where, type.display_name])
 	if member.job_kind >= 0 and (member.state == StaffMember.State.OFF_DUTY \

@@ -74,6 +74,12 @@ func test_hauling_texts_follow_the_trip() -> void:
 	assert_eq(StaffTexts.state_text(member, state.staff), "Va a recoger un montón")
 	member.state = StaffMember.State.WORKING
 	assert_eq(StaffTexts.state_text(member, state.staff), "Recoge piezas", "en el montón, con la tarea")
+	# Junta otro montón cercano con piezas del primero en la mano.
+	member.carrying = _carrying(3)
+	member.state = StaffMember.State.GOING_TO_JOB
+	assert_eq(StaffTexts.state_text(member, state.staff), "Va a recoger otro montón (lleva 3 piezas)")
+	member.state = StaffMember.State.WORKING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Recoge piezas")
 	# Recogido: suelta la tarea y lleva las piezas.
 	member.job_kind = -1
 	member.job_ref = 0
@@ -135,6 +141,25 @@ func test_describe_includes_name_type_state_and_hours() -> void:
 	assert_true(text.contains("Atendiendo el mostrador"), text)
 	assert_true(text.contains("40 h/sem (máx. 48)"), text)
 	assert_true(text.contains("Sale a las 16:00"), text)
+
+
+func test_hire_funds_hint() -> void:
+	assert_eq(StaffTexts.hire_funds_hint(0, true), "", "si no falta dinero no dice nada")
+	assert_eq(StaffTexts.hire_funds_hint(150, true),
+			"No llega el dinero (faltan 150 €). Vende piezas del inventario o montones (I)")
+	assert_eq(StaffTexts.hire_funds_hint(1500, false),
+			"No llega el dinero (faltan 1.500 €). Espera a cobrar las estancias")
+
+
+func test_piles_waiting_text_of_counts_handymen_on_duty() -> void:
+	var state := _hotel()
+	state.piles.add(Vector2i(4, 12), 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 2)
+	assert_eq(StaffTexts.piles_waiting_text_of(state, 0), "2 piezas esperando: no hay operario en turno")
+	_set_clock(state, 0, 9, 0)
+	state.staff.hire(&"handyman")
+	assert_eq(StaffTexts.piles_waiting_text_of(state, 0), "2 piezas esperando al operario")
+	state.piles.clear_all()
+	assert_eq(StaffTexts.piles_waiting_text_of(state, 0), "")
 
 
 func test_coverage_warning() -> void:

@@ -25,9 +25,36 @@ static func state_text(guest: Guest) -> String:
 	return ""
 
 
-## Texto del panel de un agente que es un huésped.
-static func describe(guest: Guest) -> String:
-	return "Huésped %d\n%s" % [guest.id, state_text(guest)]
+## Texto del panel de un agente que es un huésped, con una línea más que explica por qué espera
+## (`GuestRegistry.wait_reason`) si hay algo que explicar.
+static func describe(guest: Guest, reason: GuestRegistry.WaitReason = GuestRegistry.WaitReason.NONE) -> String:
+	var text: String = "Huésped %d\n%s" % [guest.id, state_text(guest)]
+	var why: String = wait_reason_text(guest, reason)
+	if not why.is_empty():
+		text += "\n" + why
+	return text
+
+
+## Por qué está parado o esperando el huésped, o "" si no hay nada que explicar. Sin camino, yendo a
+## su dormitorio o saliendo dice cuánto lleva bloqueado frente a lo que aguanta.
+static func wait_reason_text(guest: Guest, reason: GuestRegistry.WaitReason) -> String:
+	match reason:
+		GuestRegistry.WaitReason.NO_PATH:
+			if guest.state == Guest.State.GOING_TO_ROOM or guest.state == Guest.State.LEAVING:
+				return "Bloqueado: no encuentra camino (%d de %d min)" % [
+					floori(guest.blocked_minutes), roundi(GuestRegistry.BLOCKED_PATIENCE_MINUTES)]
+			return "Bloqueado: no encuentra camino"
+		GuestRegistry.WaitReason.DESK_UNSTAFFED:
+			return "Nadie atiende el mostrador: hace falta un recepcionista en turno"
+		GuestRegistry.WaitReason.NO_BEDROOMS:
+			return "No hay ningún dormitorio operativo"
+		GuestRegistry.WaitReason.ALL_OCCUPIED:
+			return "Todos los dormitorios están ocupados"
+		GuestRegistry.WaitReason.ALL_DIRTY:
+			return "Los dormitorios libres están sucios: hace falta limpieza"
+		GuestRegistry.WaitReason.UNREACHABLE:
+			return "No puede llegar a ningún dormitorio libre"
+	return ""
 
 
 ## "2 h 30 min" / "45 min".
@@ -56,8 +83,19 @@ static func hotel_summary(guest_count: int, waiting: int, free_bedrooms: int, to
 	return summary
 
 
-## Aviso de las piezas que esperan en montones a que el operario las lleve al almacén, o "".
-static func piles_waiting_text(count: int) -> String:
+## Aviso de las piezas que esperan en montones a que el operario las lleve al almacén, o "". Dice
+## por qué esperan si el operario no puede llevarlas: no hay almacén operativo (`capacity` 0), el
+## almacén está lleno (el operario solo recoge si hay sitio: `capacity` <= `stored`, las piezas ya
+## guardadas) o no hay ningún operario en turno (`handymen_on_duty`), por ese orden.
+static func piles_waiting_text(count: int, capacity: int = Inventory.UNLIMITED, stored: int = 0,
+		handymen_on_duty: int = 1) -> String:
 	if count <= 0:
 		return ""
-	return "%s esperando al operario" % MoneyTexts.pieces_text(count)
+	var pieces: String = MoneyTexts.pieces_text(count)
+	if capacity <= 0:
+		return "%s esperando: falta un almacén operativo" % pieces
+	if capacity <= stored:
+		return "%s esperando: el almacén está lleno" % pieces
+	if handymen_on_duty <= 0:
+		return "%s esperando: no hay operario en turno" % pieces
+	return "%s esperando al operario" % pieces

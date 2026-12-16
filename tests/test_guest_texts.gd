@@ -46,6 +46,46 @@ func test_describe_includes_the_guest_id() -> void:
 	assert_eq(GuestTexts.describe(guest), "Huésped 7\nLlega a la recepción")
 
 
+func test_describe_adds_why_the_guest_waits() -> void:
+	var guest: Guest = _guest(Guest.State.QUEUED)
+	assert_eq(GuestTexts.describe(guest, GuestRegistry.WaitReason.NONE),
+			"Huésped 7\nEspera su turno de check-in (lleva 0 min)", "sin motivo, sin línea de más")
+	assert_eq(GuestTexts.describe(guest, GuestRegistry.WaitReason.DESK_UNSTAFFED),
+			"Huésped 7\nEspera su turno de check-in (lleva 0 min)\nNadie atiende el mostrador: hace falta un recepcionista en turno")
+
+
+func test_wait_reason_texts() -> void:
+	var guest: Guest = _guest(Guest.State.WAITING_ROOM)
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.NONE), "")
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.DESK_UNSTAFFED),
+			"Nadie atiende el mostrador: hace falta un recepcionista en turno")
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.NO_BEDROOMS),
+			"No hay ningún dormitorio operativo")
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.ALL_OCCUPIED),
+			"Todos los dormitorios están ocupados")
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.ALL_DIRTY),
+			"Los dormitorios libres están sucios: hace falta limpieza")
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.UNREACHABLE),
+			"No puede llegar a ningún dormitorio libre")
+	# Sin camino: yendo a su dormitorio o saliendo se rinde a los 30 min, y lo dice.
+	guest = _guest(Guest.State.GOING_TO_ROOM)
+	guest.blocked_minutes = 12.3
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.NO_PATH),
+			"Bloqueado: no encuentra camino (12 de 30 min)")
+	guest = _guest(Guest.State.ARRIVING) # llegando cuenta su paciencia de siempre, no esta
+	guest.blocked_minutes = 5.0
+	assert_eq(GuestTexts.wait_reason_text(guest, GuestRegistry.WaitReason.NO_PATH),
+			"Bloqueado: no encuentra camino")
+
+
+func test_agent_panel_text_includes_the_wait_reason() -> void:
+	var agent := Agent.new(70, 0, Vector2(1.5, 1.5))
+	var guest: Guest = _guest(Guest.State.WAITING_ROOM)
+	var text: String = AgentInfoPanel.describe(agent, guest, null, null, null, GuestRegistry.WaitReason.ALL_DIRTY)
+	assert_true(text.contains("Sin dormitorio libre"), text)
+	assert_true(text.contains("\nLos dormitorios libres están sucios: hace falta limpieza\n"), text)
+
+
 func test_agent_panel_text_uses_guest_text_when_the_agent_is_a_guest() -> void:
 	var agent := Agent.new(70, 0, Vector2(1.5, 1.5))
 	var plain: String = AgentInfoPanel.describe(agent)
@@ -108,12 +148,32 @@ func test_piles_waiting_text() -> void:
 	assert_eq(GuestTexts.piles_waiting_text(12), "12 piezas esperando al operario")
 
 
+## Dice por qué esperan: sin almacén, almacén lleno (el operario solo recoge si hay sitio) o sin
+## operario en turno, por ese orden.
+func test_piles_waiting_text_says_why() -> void:
+	assert_eq(GuestTexts.piles_waiting_text(12, 0, 0, 1), "12 piezas esperando: falta un almacén operativo")
+	assert_eq(GuestTexts.piles_waiting_text(12, 0, 5, 0), "12 piezas esperando: falta un almacén operativo",
+			"un almacén derribado con piezas dentro")
+	assert_eq(GuestTexts.piles_waiting_text(12, 48, 48, 1), "12 piezas esperando: el almacén está lleno")
+	assert_eq(GuestTexts.piles_waiting_text(12, 48, 50, 0), "12 piezas esperando: el almacén está lleno")
+	assert_eq(GuestTexts.piles_waiting_text(1, 48, 10, 0), "1 pieza esperando: no hay operario en turno")
+	assert_eq(GuestTexts.piles_waiting_text(12, 48, 47, 1), "12 piezas esperando al operario")
+	assert_eq(GuestTexts.piles_waiting_text(12, Inventory.UNLIMITED, 500, 2), "12 piezas esperando al operario")
+	assert_eq(GuestTexts.piles_waiting_text(0, 0, 0, 0), "")
+
+
 func test_status_label_shows_the_pieces_waiting_for_the_handyman() -> void:
 	var state: GameState = HotelFixture.build(1, 1, false, null, HotelFixture.staffed_rules())
 	var label := HotelStatusLabel.new()
 	label.setup(state, 0)
 	assert_false(label.text.contains("esperando al operario"), label.text)
 	state.piles.add(Vector2i(4, 12), 0, BuildItem.Kind.WALL, BuildItem.Condition.USED, 3)
+	label._refresh()
+	assert_true(label.text.contains("\n3 piezas esperando: no hay operario en turno"), label.text)
+	state.staff.hire(&"handyman")
+	state.clock.total_minutes = 9.0 * 60.0 # lunes 09:00: en turno
+	state.staff.sync_clock()
+	state.tick(0.1)
 	label._refresh()
 	assert_true(label.text.contains("\n3 piezas esperando al operario"), label.text)
 	state.economy.sell_piles()

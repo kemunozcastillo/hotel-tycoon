@@ -75,6 +75,22 @@ func test_pick_ignores_unreachable_and_reserved() -> void:
 	assert_true(b != null)
 
 
+func test_has_free_by_kind_and_level() -> void:
+	var board := JobBoard.new()
+	assert_false(board.has_free(Job.Kind.HAUL, 0), "tablón vacío")
+	var a: Job = board.add(Job.Kind.HAUL, 0, 1, Vector2i(1, 0))
+	board.add(Job.Kind.CLEAN, 1, 2, Vector2i(1, 0))
+	assert_true(board.has_free(Job.Kind.HAUL, 0))
+	assert_false(board.has_free(Job.Kind.HAUL, 1), "otro nivel")
+	assert_false(board.has_free(Job.Kind.DESK, 0), "otra clase")
+	board.reserve(a, 5)
+	assert_false(board.has_free(Job.Kind.HAUL, 0), "reservada no está libre")
+	board.release_staff(5)
+	assert_true(board.has_free(Job.Kind.HAUL, 0))
+	board.remove_ref(Job.Kind.HAUL, 1)
+	assert_false(board.has_free(Job.Kind.HAUL, 0))
+
+
 func test_remove_ref_drops_the_reservation() -> void:
 	var board := JobBoard.new()
 	var a: Job = board.add(Job.Kind.CLEAN, 0, 1, Vector2i(1, 0))

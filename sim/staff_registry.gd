@@ -1010,21 +1010,20 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 	member.blocked_minutes = reader.read_float(row, "blocked_minutes", where, 0.0)
 	member.accrued_wages = reader.read_int(row, "accrued_wages", where, 0)
 	var carrying: Array = reader.read_array(row, "carrying", where)
-	# Cifras de `carrying` cuando lleva algo: una por tipo y estado de pieza, como el inventario.
-	# Tarea 7: paleta de piezas. Hasta entonces se aceptan los archivos de antes (6 cifras).
-	var carrying_slots: int = _inventory.kinds.slot_count()
-	if carrying.size() == PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT:
-		carrying.resize(carrying_slots)
-		for i in range(PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT, carrying_slots):
-			carrying[i] = 0
-	if not carrying.is_empty() and carrying.size() != carrying_slots:
-		reader.fail("%s: 'carrying' debe estar vacío o tener %d cifras" % [where, carrying_slots])
-	else:
-		for i in range(carrying.size()):
-			member.carrying.append(reader.as_int(carrying[i], "%s.carrying[%d]" % [where, i], 0, BuildItem.MAX_STOCK))
+	# `carrying` está vacío o tiene una cifra por tipo de pieza de la paleta del archivo y por estado,
+	# como el inventario (`PieceKinds.remap_counts`).
+	if not carrying.is_empty():
+		member.carrying = _inventory.kinds.remap_counts(carrying, reader, where + ".carrying")
 	var carried: int = _sum(member.carrying)
 	if carried == 0:
 		member.carrying = PackedInt32Array() # todo a cero es no llevar nada
+		if PieceKinds.has_pieces(carrying) and not member.has_job() and (member.state == StaffMember.State.CARRYING
+				or member.state == StaffMember.State.WORKING):
+			# Solo llevaba piezas de tipos que ya no existen (se perdieron con un aviso): ya no tiene
+			# nada que entregar, así que queda libre.
+			member.state = StaffMember.State.IDLE
+			member.has_target = false
+			member.work_minutes = 0.0
 	# Solo el operario lleva piezas, y solo mientras las lleva (CARRYING, sin tarea: la soltó al
 	# recogerlas), las entrega (WORKING sin tarea) o junta otro montón (GOING_TO_JOB o WORKING con la
 	# tarea de ese montón).

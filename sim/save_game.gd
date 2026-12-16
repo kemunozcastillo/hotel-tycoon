@@ -3,17 +3,21 @@ extends RefCounted
 ## Guardar y cargar la partida entera. El archivo es un JSON legible con una `version`; contiene
 ## todo el estado de la simulación (mapa, habitaciones, dinero, inventario, reloj, agentes,
 ## huéspedes, personal (con lo que llevan los operarios en la mano), dormitorios sucios, montones de
-## piezas y el estado de cada generador de azar, para que una partida cargada siga exactamente igual
-## que la original). No contiene las reglas ni los
-## catálogos de tipos (se leen de data/*.json) ni nada de la vista (cámara, herramienta, paneles).
+## piezas, muebles (con el mapa) y el estado de cada generador de azar, para que una partida cargada
+## siga exactamente igual que la original). No contiene las reglas ni los catálogos de tipos (se
+## leen de data/*.json) ni nada de la vista (cámara, herramienta, paneles).
 ## Tampoco el tablón de tareas del personal: se rehace al cargar y cada empleado guarda cuál tenía.
 ##
 ## Cargar no modifica ningún estado: construye un `GameState` nuevo y lo devuelve; si el archivo
 ## está roto, devuelve los errores y no hay nada que sustituir.
 ##
+## Los recuentos por tipo de pieza (inventario, montones, lo que lleva un operario) se guardan en el
+## orden de la paleta `piece_palette` (los ids de `PieceKinds`), así que reordenar el catálogo de
+## muebles no rompe el archivo; las piezas de un tipo que ya no existe se pierden con un aviso.
+##
 ## Para cambiar el formato: sube `VERSION` y añade en `migrate` el paso de la versión anterior.
 
-const VERSION: int = 3
+const VERSION: int = 4
 const GAME_ID: String = "hotel-tycoon"
 const SAVE_DIR: String = "user://saves"
 const MANUAL_SLOT: StringName = &"manual"
@@ -23,6 +27,13 @@ const AUTO_SLOT: StringName = &"auto"
 const MAX_MAP_SIDE: int = 256
 ## Categorías del libro hasta la versión 2 (antes de los sueldos y la contratación).
 const V2_LEDGER_CATEGORY_COUNT: int = 6
+## La paleta de piezas de las partidas de antes de los muebles (versión 3 y anteriores).
+const BASIC_PIECE_PALETTE: Array = ["floor", "wall", "door"]
+## Tipos de pieza que se aceptan en la paleta guardada (cota de cordura).
+const MAX_PIECE_PALETTE: int = 1024
+## El primer aviso al cargar una partida de antes de los muebles con habitaciones de un tipo que
+## ahora los exige (quedan no operativas hasta amueblarlas).
+const FURNITURE_MIGRATION_WARNING: String = "Partida de una versión anterior: los dormitorios, recepciones y baños necesitan muebles"
 
 
 ## Resultado de cargar: o `state`, o los `errors`.
@@ -57,6 +68,7 @@ static func serialize(state: GameState) -> Dictionary:
 		"staff": state.staff.serialize(),
 		"cleanliness": state.guests.cleanliness.serialize(),
 		"piles": state.piles.serialize(),
+		"piece_palette": state.piece_kinds.palette(),
 	}
 
 
@@ -81,6 +93,9 @@ static func parse_text(text: String, errors: Array[String]) -> Dictionary:
 ## tenía terreno exterior: se carga igual, con el mapa sin terreno (`restore` lo sabe por
 ## `version`). Hasta la 2 no había personal: la partida queda sin empleados, sin dormitorios sucios
 ## ni montones, y cada día del libro con ceros en las categorías nuevas (sueldos y contratación).
+## Hasta la 3 no había muebles: cada nivel queda sin muebles y la paleta de piezas tiene solo suelo,
+## pared y puerta (los recuentos de 6 cifras de entonces). No toca el personal (su hora devengada
+## ya la fija el paso de la 2).
 static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 	var migrated: Dictionary = data.duplicate(true)
 	if from_version < 3:
@@ -92,6 +107,16 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 		migrated["cleanliness"] = {"dirty": []}
 		migrated["piles"] = {"cells": []}
 		_pad_ledger_days(migrated)
+	if from_version < 4:
+		var grid: Variant = migrated.get("grid")
+		if typeof(grid) == TYPE_DICTIONARY:
+			(grid as Dictionary)["next_furniture_id"] = 1
+			var levels: Variant = (grid as Dictionary).get("levels")
+			if typeof(levels) == TYPE_DICTIONARY:
+				for level_data: Variant in (levels as Dictionary).values():
+					if typeof(level_data) == TYPE_DICTIONARY:
+						(level_data as Dictionary)["furniture"] = []
+		migrated["piece_palette"] = BASIC_PIECE_PALETTE.duplicate()
 	return migrated
 
 
@@ -124,11 +149,11 @@ static func _pad_ledger_days(data: Dictionary) -> void:
 
 
 ## Construye un `GameState` nuevo con lo guardado. Usa las reglas y el catálogo indicados (por
-## defecto, el de data/room_types.json) y las reglas de personal (por defecto, sin personal exigido,
-## como `GameState.new`; el juego pasa las suyas). Si algo no cuadra devuelve los errores y ningún
-## estado.
+## defecto, el de data/room_types.json), las reglas de personal (por defecto, sin personal exigido,
+## como `GameState.new`; el juego pasa las suyas) y el catálogo de muebles (por defecto, el de
+## data/furniture_types.json). Si algo no cuadra devuelve los errores y ningún estado.
 static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCatalog = null,
-		staff_rules: StaffRules = null) -> LoadResult:
+		staff_rules: StaffRules = null, furniture_catalog: FurnitureCatalog = null) -> LoadResult:
 	var result := LoadResult.new()
 	var reader := SaveReader.new()
 
@@ -147,12 +172,16 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	if not reader.is_ok():
 		return _fail(result, reader)
 
-	var state := GameState.new(map_size, catalog, rules, null, staff_rules)
+	var state := GameState.new(map_size, catalog, rules, null, staff_rules, furniture_catalog)
 	state.clock.restore(reader.read_dict(data, "clock", "partida"), reader)
+	# El mapa (con los muebles) antes que las piezas colocadas, las habitaciones y el inventario.
 	state.grid.restore(reader.read_dict(data, "grid", "partida"), reader, version >= 2)
+	# La paleta, antes de todo lo que cuenta piezas por tipo (inventario, montones y personal).
+	reader.piece_remap = _read_piece_remap(data, reader, state.piece_kinds)
 	if not reader.is_ok():
 		return _fail(result, reader)
 	state.rooms.restore(reader.read_dict(data, "rooms", "partida"), reader)
+	var needs_furniture_warning: bool = version < 4 and _has_rooms_needing_furniture(state)
 	state.pieces.restore(reader.read_dict(data, "pieces", "partida"), reader)
 	state.ledger.restore(reader.read_dict(data, "ledger", "partida"), reader)
 	state.inventory.restore(reader.read_dict(data, "inventory", "partida"), reader)
@@ -175,7 +204,45 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	state.storage.sync()
 	result.state = state
 	result.warnings = reader.warnings
+	if needs_furniture_warning:
+		result.warnings.push_front(FURNITURE_MIGRATION_WARNING)
 	return result
+
+
+## Para cada tipo de pieza de la paleta guardada (`piece_palette`), el tipo actual (-1 si ya no
+## existe, con un aviso). Una paleta que no es una lista de ids de texto distintos es un error.
+static func _read_piece_remap(data: Dictionary, reader: SaveReader, kinds: PieceKinds) -> PackedInt32Array:
+	var remap := PackedInt32Array()
+	var palette: Array = reader.read_array(data, "piece_palette", "partida")
+	if palette.is_empty() or palette.size() > MAX_PIECE_PALETTE:
+		reader.fail("partida: la paleta de piezas debe tener entre 1 y %d ids" % MAX_PIECE_PALETTE)
+		return remap
+	var seen: Dictionary = {}
+	for i in range(palette.size()):
+		if typeof(palette[i]) != TYPE_STRING:
+			reader.fail("partida.piece_palette[%d] debe ser texto" % i)
+			remap.append(-1)
+			continue
+		var id := StringName(palette[i] as String)
+		if seen.has(id):
+			reader.fail("partida.piece_palette[%d]: el id '%s' está repetido" % [i, str(id)])
+		seen[id] = true
+		var kind: int = kinds.kind_of_id(id)
+		if kind < 0:
+			reader.warn("la pieza '%s' ya no existe: se pierden las guardadas" % str(id))
+		remap.append(kind)
+	return remap
+
+
+## true si alguna habitación tiene un tipo que exige muebles (en una partida de antes de los muebles,
+## esas habitaciones se cargan sin ellos y dejan de ser operativas).
+static func _has_rooms_needing_furniture(state: GameState) -> bool:
+	for level: int in state.grid.get_levels():
+		for room: Room in state.rooms.get_rooms(level):
+			var type: RoomType = state.rooms.get_type_of(room)
+			if type != null and not type.required_furniture.is_empty():
+				return true
+	return false
 
 
 static func _fail(result: LoadResult, reader: SaveReader) -> LoadResult:
@@ -218,7 +285,8 @@ static func save_slot(state: GameState, slot: StringName, directory: String = SA
 
 ## Carga una ranura. No cambia ningún estado: el resultado trae el `GameState` nuevo o los errores.
 static func load_slot(slot: StringName, rules: EconomyRules, catalog: RoomTypeCatalog = null,
-		directory: String = SAVE_DIR, staff_rules: StaffRules = null) -> LoadResult:
+		directory: String = SAVE_DIR, staff_rules: StaffRules = null,
+		furniture_catalog: FurnitureCatalog = null) -> LoadResult:
 	var path: String = slot_path(slot, directory)
 	if not FileAccess.file_exists(path):
 		var missing := LoadResult.new()
@@ -228,4 +296,4 @@ static func load_slot(slot: StringName, rules: EconomyRules, catalog: RoomTypeCa
 	var data: Dictionary = parse_text(FileAccess.get_file_as_string(path), result.errors)
 	if not result.errors.is_empty():
 		return result
-	return restore(data, rules, catalog, staff_rules)
+	return restore(data, rules, catalog, staff_rules, furniture_catalog)

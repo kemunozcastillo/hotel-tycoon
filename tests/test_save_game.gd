@@ -368,6 +368,7 @@ func test_a_version_2_game_loads_with_no_staff() -> void:
 	data.erase("cleanliness")
 	data.erase("piles")
 	data["version"] = 2
+	_as_basic_piece_counts(data)
 	var days: Dictionary = (data["ledger"] as Dictionary)["days"]
 	for key: String in days.keys():
 		(days[key] as Array).resize(6) # antes de los sueldos y la contratación
@@ -570,7 +571,11 @@ func test_carrying_must_match_the_state() -> void:
 	_expect_rejected_with(broken, "no puede tener tarea", "llevando piezas al almacén con tarea")
 	# Una recepcionista no lleva piezas.
 	var desk: Dictionary = JSON.parse_string(_text(_busy_hotel()))
-	_first_member(desk)["carrying"] = [1, 0, 0, 0, 0, 0]
+	var desk_carrying: Array = []
+	desk_carrying.resize((desk["piece_palette"] as Array).size() * BuildItem.CONDITION_COUNT)
+	desk_carrying.fill(0)
+	desk_carrying[0] = 1
+	_first_member(desk)["carrying"] = desk_carrying
 	_expect_rejected_with(desk, "solo el operario", "una recepcionista con piezas")
 
 
@@ -732,6 +737,20 @@ func test_migrate_pads_only_the_old_ledger_days() -> void:
 		for key: String in days.keys():
 			(days[key] as Array).resize(size)
 		_expect_rejected_with(broken, "totales", "días del libro con %d totales" % size)
+
+
+## Deja los recuentos de piezas como en las partidas de antes de los muebles (versión 3 y
+## anteriores): 6 cifras (suelo, pared y puerta, nuevas y usadas).
+func _as_basic_piece_counts(data: Dictionary) -> void:
+	var old_slots: int = PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT
+	((data["inventory"] as Dictionary)["stock"] as Array).resize(old_slots)
+	if data.has("piles"):
+		for pile: Variant in (data["piles"] as Dictionary)["cells"]:
+			((pile as Dictionary)["counts"] as Array).resize(old_slots)
+	if data.has("staff"):
+		for member: Variant in (data["staff"] as Dictionary)["members"]:
+			if not ((member as Dictionary)["carrying"] as Array).is_empty():
+				((member as Dictionary)["carrying"] as Array).resize(old_slots)
 
 
 func _first_member(data: Dictionary) -> Dictionary:
@@ -912,6 +931,7 @@ func test_a_version_1_game_loads_without_terrain() -> void:
 	var state := _busy_hotel() # sin terreno: como las partidas de la versión 1
 	var data: Dictionary = JSON.parse_string(_text(state))
 	data["version"] = 1
+	_as_basic_piece_counts(data)
 	var grid_data: Dictionary = data["grid"]
 	grid_data.erase("terrain_palette")
 	((grid_data["levels"] as Dictionary)["0"] as Dictionary).erase("terrain")

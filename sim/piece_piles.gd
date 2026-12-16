@@ -179,24 +179,21 @@ func restore(data: Dictionary, reader: SaveReader, grid: GridMap2D) -> void:
 		if not grid.in_bounds(cell):
 			reader.fail("%s: la celda %s está fuera del mapa" % [where, str(cell)])
 			continue
-		# Tarea 7: paleta de piezas. Hasta entonces se aceptan los archivos de antes (6 cifras).
-		if raw.size() == PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT:
-			raw.resize(kinds.slot_count())
-			for slot in range(PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT, raw.size()):
-				raw[slot] = 0
-		if raw.size() != kinds.slot_count():
-			reader.fail("%s: 'counts' debe tener %d cifras" % [where, kinds.slot_count()])
+		# Una cifra por tipo de pieza de la paleta del archivo y por estado (`PieceKinds.remap_counts`).
+		var errors_before: int = reader.errors.size()
+		var counts: PackedInt32Array = kinds.remap_counts(raw, reader, where + ".counts")
+		if reader.errors.size() != errors_before:
 			continue
-		var counts: PackedInt32Array = _empty_counts()
-		for slot in range(raw.size()):
-			counts[slot] = reader.as_int(raw[slot], "%s.counts[%d]" % [where, slot], 0, BuildItem.MAX_STOCK)
 		var pile_key: int = key(cell, level)
 		if _piles.has(pile_key):
 			reader.fail("%s: ya hay un montón en %s" % [where, str(cell)])
 			continue
 		var amount: int = _sum(counts)
 		if amount <= 0:
-			reader.fail("%s: un montón vacío" % where)
+			# Un montón que solo tenía piezas de tipos que ya no existen desaparece (con el aviso de la
+			# paleta); uno guardado vacío es un error.
+			if not PieceKinds.has_pieces(raw):
+				reader.fail("%s: un montón vacío" % where)
 			continue
 		_piles[pile_key] = counts
 		_total += amount

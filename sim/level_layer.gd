@@ -153,6 +153,10 @@ func restore(data: Dictionary, reader: SaveReader, where: String, terrain_remap:
 
 func _read_bytes(data: Dictionary, key: String, where: String, expected_size: int, value_count: int, reader: SaveReader) -> PackedByteArray:
 	var text: String = reader.read_string(data, key, where)
+	# Lo que no es base64 se rechaza antes de decodificarlo (Godot daría un error en la consola).
+	if text.length() % 4 != 0 or RegEx.create_from_string("^[A-Za-z0-9+/]*={0,2}$").search(text) == null:
+		reader.fail("%s.%s: no es base64 válido" % [where, key])
+		return PackedByteArray()
 	var bytes: PackedByteArray = Marshalls.base64_to_raw(text)
 	if bytes.size() != expected_size:
 		reader.fail("%s.%s: tiene %d bytes y se esperaban %d" % [where, key, bytes.size(), expected_size])

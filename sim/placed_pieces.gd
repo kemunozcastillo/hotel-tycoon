@@ -11,6 +11,10 @@ extends RefCounted
 ## Se mantiene sola escuchando al mapa: cuando aparece una pieza anota la hora actual y cuando
 ## desaparece borra su registro.
 
+## Id máximo de un mueble que se acepta al cargar (cota de cordura).
+const MAX_FURNITURE_ID: int = 1 << 30
+
+
 class Record:
 	var placed_at: float = 0.0
 	var used: bool = false
@@ -126,7 +130,8 @@ func _stamp(key: Vector4i) -> void:
 
 # --- Guardado -----------------------------------------------------------------------------------
 
-## Una fila por pieza: [nivel, x, y, código, momento en que se colocó, usada].
+## Una fila por pieza: [nivel, x, y, código, momento en que se colocó, usada]. Para un mueble
+## (código 3) es [nivel, id, 0, 3, ...].
 func serialize() -> Dictionary:
 	var rows: Array = []
 	var keys: Array = _records.keys()
@@ -138,6 +143,8 @@ func serialize() -> Dictionary:
 	return {"records": rows}
 
 
+## Necesita el mapa ya restaurado: el registro de un mueble que no está en el mapa (su tipo ya no
+## existe) se descarta.
 func restore(data: Dictionary, reader: SaveReader) -> void:
 	_records.clear()
 	var rows: Array = reader.read_array(data, "records", "piezas")
@@ -153,7 +160,22 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 			reader.fail("%s[5] debe ser true o false" % where)
 			continue
 		record.used = row[5] as bool
-		var key := Vector4i(
-			reader.as_int(row[0], where + "[0]", -64, 64), reader.as_int(row[1], where + "[1]", 0, 4096),
-			reader.as_int(row[2], where + "[2]", 0, 4096), reader.as_int(row[3], where + "[3]", 0, 3))
+		var level: int = reader.as_int(row[0], where + "[0]", -64, 64)
+		var code: int = reader.as_int(row[3], where + "[3]", 0, 3)
+		var key: Vector4i
+		if code == 3:
+			# Un mueble: [nivel, id, 0, 3]. Si su tipo ya no existe, el mapa lo quitó (con un aviso) y
+			# su registro sobra.
+			var id: int = reader.as_int(row[1], where + "[1]", 1, MAX_FURNITURE_ID)
+			reader.as_int(row[2], where + "[2]", 0, 0)
+			var item: PlacedFurniture = _grid.get_furniture_by_id(id)
+			if item == null:
+				continue
+			if item.level != level:
+				reader.fail("%s: el mueble %d está en el nivel %d" % [where, id, item.level])
+				continue
+			key = _furniture_key(id, level)
+		else:
+			key = Vector4i(level, reader.as_int(row[1], where + "[1]", 0, 4096),
+					reader.as_int(row[2], where + "[2]", 0, 4096), code)
 		_records[key] = record

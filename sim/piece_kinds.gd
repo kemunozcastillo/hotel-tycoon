@@ -78,6 +78,41 @@ func palette() -> Array:
 	return ids
 
 
+## Traduce un recuento guardado (una cifra por tipo de pieza de la paleta del archivo y por estado)
+## a las casillas actuales (`Inventory.stock_index`) con `reader.piece_remap` (vacío = el orden
+## actual). Debe tener exactamente tamaño de paleta x estados cifras, de 0 a `BuildItem.MAX_STOCK`;
+## si no, anota el error y devuelve todo a cero. Las cifras de tipos que ya no existen se descartan
+## (el aviso lo dio quien leyó la paleta).
+func remap_counts(raw: Array, reader: SaveReader, where: String) -> PackedInt32Array:
+	var counts := PackedInt32Array()
+	counts.resize(slot_count())
+	var remap: PackedInt32Array = reader.piece_remap
+	if remap.is_empty():
+		for kind in range(count()):
+			remap.append(kind)
+	var expected: int = remap.size() * BuildItem.CONDITION_COUNT
+	if raw.size() != expected:
+		reader.fail("%s debe tener %d cifras" % [where, expected])
+		return counts
+	for saved_kind in range(remap.size()):
+		for condition in range(BuildItem.CONDITION_COUNT):
+			var slot: int = Inventory.stock_index(saved_kind, condition as BuildItem.Condition)
+			var amount: int = reader.as_int(raw[slot], "%s[%d]" % [where, slot], 0, BuildItem.MAX_STOCK)
+			var kind: int = remap[saved_kind]
+			if kind >= 0:
+				counts[Inventory.stock_index(kind, condition as BuildItem.Condition)] = amount
+	return counts
+
+
+## true si algún recuento guardado tiene una cifra positiva (antes de traducirlo con la paleta): así
+## se distingue lo que estaba vacío de lo que solo tenía piezas de tipos que ya no existen.
+static func has_pieces(raw: Array) -> bool:
+	for amount: Variant in raw:
+		if (typeof(amount) == TYPE_INT or typeof(amount) == TYPE_FLOAT) and float(amount) > 0.0:
+			return true
+	return false
+
+
 func label(kind: int) -> String:
 	var type: FurnitureType = furniture_type_of(kind)
 	if type != null:

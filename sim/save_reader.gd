@@ -16,6 +16,10 @@ const BIG: int = 1 << 53
 
 var errors: Array[String] = []
 var warnings: Array[String] = []
+## Para cada tipo de pieza guardado (su posición en la paleta `piece_palette` del archivo), el tipo
+## de pieza actual (`PieceKinds`), o -1 si ya no existe. Lo rellena `SaveGame.restore` antes del
+## inventario, los montones y el personal; vacío = los recuentos están en el orden actual.
+var piece_remap: PackedInt32Array = PackedInt32Array()
 
 
 func fail(message: String) -> void:

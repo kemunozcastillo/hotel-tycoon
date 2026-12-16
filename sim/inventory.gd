@@ -135,17 +135,7 @@ func serialize() -> Dictionary:
 
 
 func restore(data: Dictionary, reader: SaveReader) -> void:
-	var stock: Array = reader.read_array(data, "stock", "inventario")
-	# Tarea 7: paleta de piezas. Hasta entonces se aceptan los archivos de antes (solo suelo, pared y
-	# puerta: 6 cifras) completándolos con ceros.
-	if stock.size() == PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT:
-		stock.resize(_stock.size())
-		for i in range(PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT, stock.size()):
-			stock[i] = 0
-	if stock.size() != _stock.size():
-		reader.fail("inventario: 'stock' debe tener %d cifras" % _stock.size())
-	else:
-		for i in range(stock.size()):
-			_stock[i] = reader.as_int(stock[i], "inventario.stock[%d]" % i, 0, BuildItem.MAX_STOCK)
+	# Una cifra por tipo de pieza de la paleta del archivo y por estado (`PieceKinds.remap_counts`).
+	_stock = kinds.remap_counts(reader.read_array(data, "stock", "inventario"), reader, "inventario.stock")
 	removal_mode = reader.read_enum(data, "removal_mode", "inventario", RemovalMode.size()) as RemovalMode
 	stock_changed.emit()

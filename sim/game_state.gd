@@ -22,6 +22,7 @@ var entrances: EntrancePoints
 var guests: GuestRegistry
 var spawner: GuestSpawner
 var economy: Economy
+var piece_kinds: PieceKinds
 var storage: StorageCapacity
 var staff_rules: StaffRules
 var jobs: JobBoard
@@ -44,8 +45,9 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	clock = GameClock.new()
 	rules = economy_rules if economy_rules != null else EconomyRules.without_costs()
 	ledger = Ledger.new(rules.start_money, clock)
-	inventory = Inventory.new()
-	piles = PiecePiles.new()
+	piece_kinds = PieceKinds.new(rules, furniture)
+	inventory = Inventory.new(piece_kinds)
+	piles = PiecePiles.new(piece_kinds)
 	pieces = PlacedPieces.new(grid, clock, rules)
 	build = BuildCommands.new(grid, rules, ledger, inventory, pieces)
 	room_types = catalog if catalog != null else RoomTypeCatalog.load_default()

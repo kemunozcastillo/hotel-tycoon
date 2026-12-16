@@ -80,11 +80,11 @@ func update() -> void:
 
 ## Vende piezas del inventario al valor de su estado. Devuelve el dinero recibido (0 y sin cambios
 ## si no hay tantas piezas).
-func sell_stock(kind: BuildItem.Kind, condition: BuildItem.Condition, amount: int) -> int:
+func sell_stock(kind: int, condition: BuildItem.Condition, amount: int) -> int:
 	if not _inventory.remove_stock(kind, condition, amount):
 		return 0
-	var income: int = _rules.sale_value(kind, condition) * amount
-	_ledger.record(Ledger.Category.SALE, income, "Venta del inventario: %s" % BuildItem.describe_count(kind, amount))
+	var income: int = _inventory.kinds.sale_value(kind, condition) * amount
+	_ledger.record(Ledger.Category.SALE, income, "Venta del inventario: %s" % _inventory.kinds.describe_count(kind, amount))
 	return income
 
 
@@ -97,14 +97,14 @@ func sell_piles() -> int:
 	var all: PackedInt32Array = _piles.clear_all()
 	var income: int = 0
 	var parts := PackedStringArray()
-	for kind in range(BuildItem.KIND_COUNT):
+	for kind in range(_inventory.kinds.count()):
 		var amount_of_kind: int = 0
 		for condition in range(BuildItem.CONDITION_COUNT):
-			var amount: int = all[Inventory.stock_index(kind as BuildItem.Kind, condition as BuildItem.Condition)]
-			income += _rules.sale_value(kind as BuildItem.Kind, condition as BuildItem.Condition) * amount
+			var amount: int = all[Inventory.stock_index(kind, condition as BuildItem.Condition)]
+			income += _inventory.kinds.sale_value(kind, condition as BuildItem.Condition) * amount
 			amount_of_kind += amount
 		if amount_of_kind > 0:
-			parts.append(BuildItem.describe_count(kind as BuildItem.Kind, amount_of_kind))
+			parts.append(_inventory.kinds.describe_count(kind, amount_of_kind))
 	_ledger.record(Ledger.Category.SALE, income, "Venta de montones: %s" % ", ".join(parts))
 	return income
 

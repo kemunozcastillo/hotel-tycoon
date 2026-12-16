@@ -68,15 +68,15 @@ func toggle() -> void:
 
 ## Las filas con existencias: tipo, estado, cuántas y lo que valdrían (ordenadas por tipo y,
 ## dentro de cada tipo, nuevas antes que usadas). Es lo que muestra el panel.
-static func stock_rows(inventory: Inventory, rules: EconomyRules) -> Array[Dictionary]:
+static func stock_rows(inventory: Inventory, _rules: EconomyRules) -> Array[Dictionary]:
 	var rows: Array[Dictionary] = []
-	for kind in range(BuildItem.KIND_COUNT):
+	for kind in range(inventory.kinds.count()):
 		for condition: BuildItem.Condition in [BuildItem.Condition.NEW, BuildItem.Condition.USED]:
-			var count: int = inventory.count(kind as BuildItem.Kind, condition)
+			var count: int = inventory.count(kind, condition)
 			if count > 0:
 				rows.append({
 					"kind": kind, "condition": condition, "count": count,
-					"value": count * rules.sale_value(kind as BuildItem.Kind, condition),
+					"value": count * inventory.kinds.sale_value(kind, condition),
 				})
 	return rows
 
@@ -162,7 +162,7 @@ func _rebuild() -> void:
 		var line := HBoxContainer.new()
 		line.add_theme_constant_override("separation", 12)
 		var text := Label.new()
-		text.text = MoneyTexts.stock_row_text(row["kind"], row["condition"], row["count"], row["value"])
+		text.text = MoneyTexts.stock_row_text(row["kind"], row["condition"], row["count"], row["value"], _inventory.kinds)
 		text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		line.add_child(text)
 		var button := Button.new()

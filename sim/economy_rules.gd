@@ -31,6 +31,8 @@ var charges_enabled: bool = true
 ## se guarda nada). Si es false, el inventario no tiene límite (lo usan los tests de otras fases;
 ## el juego lo activa en data/economy.json).
 var limited_storage: bool = false
+## Si los muebles no cuestan nada (con `without_costs()`, para los tests).
+var furniture_free: bool = false
 
 ## Problemas encontrados al cargar (vacío si todo estaba bien).
 var warnings: Array[String] = []
@@ -44,6 +46,7 @@ static func without_costs() -> EconomyRules:
 	rules.wall_price = 0
 	rules.door_price = 0
 	rules.charges_enabled = false
+	rules.furniture_free = true
 	return rules
 
 
@@ -115,8 +118,13 @@ func price_of(kind: BuildItem.Kind) -> int:
 ## Lo que se obtiene al vender una pieza en ese estado (redondeado al entero más cercano). Nunca
 ## supera el precio, así que comprar y vender no puede dar beneficio.
 func sale_value(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
+	return sale_value_of_price(price_of(kind), condition)
+
+
+## Lo mismo para un precio cualquiera (los muebles tienen el suyo).
+func sale_value_of_price(price: int, condition: BuildItem.Condition) -> int:
 	var rate: float = sell_rate_new if condition == BuildItem.Condition.NEW else sell_rate_used
-	return roundi(float(price_of(kind)) * rate)
+	return roundi(float(price) * rate)
 
 
 ## Parte de una estancia que se cobra al hacer el check-in (redondeada hacia abajo; el resto se

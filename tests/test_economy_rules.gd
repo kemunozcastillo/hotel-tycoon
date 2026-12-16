@@ -106,5 +106,6 @@ func test_build_item_helpers() -> void:
 	assert_eq(BuildItem.kind_of_edge(CellTypes.EdgeType.WALL), BuildItem.Kind.WALL)
 	assert_eq(BuildItem.kind_of_edge(CellTypes.EdgeType.DOOR), BuildItem.Kind.DOOR)
 	assert_eq(BuildItem.kind_of_edge(CellTypes.EdgeType.NONE), -1)
-	assert_eq(BuildItem.label(BuildItem.Kind.FLOOR), "Suelo")
-	assert_eq(BuildItem.label_plural(BuildItem.Kind.DOOR), "Puertas")
+	var kinds := PieceKinds.new(EconomyRules.new())
+	assert_eq(kinds.label(BuildItem.Kind.FLOOR), "Suelo")
+	assert_eq(kinds.label_plural(BuildItem.Kind.DOOR), "Puertas")

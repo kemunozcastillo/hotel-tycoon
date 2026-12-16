@@ -188,7 +188,7 @@ func plan_demolish_room(rect: Rect2i, level: int) -> Array[BuildOp]:
 ## El presupuesto de una lista de operaciones con el estado actual del dinero y del inventario. Es
 ## la única llamada a `BuildQuote.evaluate`: la vista previa y `execute` usan este mismo cálculo.
 func quote(ops: Array[BuildOp]) -> BuildQuote:
-	return BuildQuote.evaluate(ops, _inventory, _rules, _ledger.balance, pile_sink == null)
+	return BuildQuote.evaluate(ops, _inventory, _inventory.kinds, _ledger.balance, pile_sink == null)
 
 
 ## Ejecuta una lista entera o nada. Devuelve cuántas operaciones se hicieron (0 si no había nada que
@@ -215,7 +215,7 @@ func execute(ops: Array[BuildOp]) -> int:
 		# 1. Se retira la pieza antigua: se guarda (en el inventario o, con personal, en un montón)
 		# o se vende.
 		if op.freed_kind >= 0:
-			var freed: BuildItem.Kind = op.freed_kind as BuildItem.Kind
+			var freed: int = op.freed_kind
 			if _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied:
 				occupied += 1
 				if pile_sink != null:
@@ -223,15 +223,15 @@ func execute(ops: Array[BuildOp]) -> int:
 				else:
 					_inventory.add(freed, op.freed_condition)
 			else:
-				earned += _rules.sale_value(freed, op.freed_condition)
+				earned += _inventory.kinds.sale_value(freed, op.freed_condition)
 				sold[freed] += 1
 		# 2. Se toma la pieza nueva: del inventario si queda, si no se compra.
 		var taken: int = -1
 		if op.needed_kind >= 0:
-			var needed: BuildItem.Kind = op.needed_kind as BuildItem.Kind
+			var needed: int = op.needed_kind
 			taken = _inventory.take_for_building(needed)
 			if taken < 0:
-				spent += _rules.price_of(needed)
+				spent += _inventory.kinds.price_of(needed)
 				bought[needed] += 1
 			else:
 				occupied -= 1
@@ -331,14 +331,14 @@ func _append(ops: Array[BuildOp], op: BuildOp) -> void:
 
 func _zero_counts() -> PackedInt32Array:
 	var counts := PackedInt32Array()
-	counts.resize(BuildItem.KIND_COUNT)
+	counts.resize(_inventory.kinds.count())
 	return counts
 
 
 ## "6 suelos, 10 paredes" (solo los tipos con alguna pieza).
 func _describe(counts: PackedInt32Array) -> String:
 	var parts: Array[String] = []
-	for kind in range(BuildItem.KIND_COUNT):
+	for kind in range(_inventory.kinds.count()):
 		if counts[kind] > 0:
-			parts.append(BuildItem.describe_count(kind as BuildItem.Kind, counts[kind]))
+			parts.append(_inventory.kinds.describe_count(kind, counts[kind]))
 	return ", ".join(parts)

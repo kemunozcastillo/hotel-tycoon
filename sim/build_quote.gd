@@ -40,13 +40,13 @@ func is_empty() -> bool:
 ## `reuse_stored` dice si lo que se guarda en la orden entra al inventario y puede usarse en las
 ## operaciones siguientes (sin personal). Con personal exigido es false: lo guardado queda en un
 ## montón, que ocupa sitio pero no se puede usar para construir hasta que llega al almacén.
-static func evaluate(ops: Array[BuildOp], inventory: Inventory, rules: EconomyRules, balance: int,
+static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKinds, balance: int,
 		reuse_stored: bool = true) -> BuildQuote:
 	var quote := BuildQuote.new()
 	quote.ops_count = ops.size()
 	var stock: Array[int] = []
-	for kind in range(BuildItem.KIND_COUNT):
-		stock.append(inventory.total(kind as BuildItem.Kind))
+	for kind in range(kinds.count()):
+		stock.append(inventory.total(kind))
 	# La capacidad es un fondo compartido por todos los tipos de pieza, y lo que está en camino
 	# (montones, operarios) ya ocupa sitio.
 	var capacity: int = inventory.get_capacity()
@@ -64,7 +64,7 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, rules: EconomyRu
 					stock[freed] += 1
 				quote.stored += 1
 			else:
-				var value: int = rules.sale_value(freed as BuildItem.Kind, op.freed_condition)
+				var value: int = kinds.sale_value(freed, op.freed_condition)
 				quote.income += value
 				quote.sold += 1
 				if storing:
@@ -77,7 +77,7 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, rules: EconomyRu
 				stored_total -= 1
 				quote.from_stock += 1
 			else:
-				var price: int = rules.price_of(needed as BuildItem.Kind)
+				var price: int = kinds.price_of(needed)
 				quote.cost += price
 				quote.bought += 1
 				running -= price

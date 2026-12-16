@@ -60,7 +60,7 @@ func test_generic_texts_without_a_known_job() -> void:
 ## `carrying` con `amount` piezas en una sola casilla (suelos nuevos).
 func _carrying(amount: int) -> PackedInt32Array:
 	var counts := PackedInt32Array()
-	counts.resize(StaffRegistry.CARRYING_SLOTS)
+	counts.resize(Inventory.new().slot_count())
 	counts[Inventory.stock_index(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW)] = amount
 	return counts
 

@@ -163,10 +163,11 @@ func test_finance_report_only_lists_the_last_days() -> void:
 # --- Inventario --------------------------------------------------------------------------------
 
 func test_condition_label_agrees_with_gender() -> void:
-	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW), "nuevos")
-	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.FLOOR, BuildItem.Condition.USED), "usados")
-	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.WALL, BuildItem.Condition.NEW), "nuevas")
-	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.DOOR, BuildItem.Condition.USED), "usadas")
+	var kinds := PieceKinds.new(EconomyRules.new())
+	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, kinds), "nuevos")
+	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.FLOOR, BuildItem.Condition.USED, kinds), "usados")
+	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.WALL, BuildItem.Condition.NEW, kinds), "nuevas")
+	assert_eq(MoneyTexts.condition_label(BuildItem.Kind.DOOR, BuildItem.Condition.USED, kinds), "usadas")
 
 
 func test_stock_row_text_and_rows_use_sale_values() -> void:
@@ -180,7 +181,7 @@ func test_stock_row_text_and_rows_use_sale_values() -> void:
 	assert_eq(rows[0]["kind"], BuildItem.Kind.FLOOR)
 	assert_eq(rows[0]["value"], 3 * rules.sale_value(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW))
 	assert_eq(rows[1]["condition"], BuildItem.Condition.USED)
-	var text: String = MoneyTexts.stock_row_text(rows[1]["kind"], rows[1]["condition"], rows[1]["count"], rows[1]["value"])
+	var text: String = MoneyTexts.stock_row_text(rows[1]["kind"], rows[1]["condition"], rows[1]["count"], rows[1]["value"], inventory.kinds)
 	assert_true(text.contains("×2"))
 	assert_true(text.contains("usadas"))
 	assert_true(text.contains(MoneyTexts.format(rows[1]["value"])))

@@ -381,8 +381,8 @@ func _assets(state: GameState, rules: EconomyRules) -> int:
 						total += rules.wall_price
 					CellTypes.EdgeType.DOOR:
 						total += rules.door_price
-	for kind in range(BuildItem.KIND_COUNT):
-		total += state.inventory.total(kind as BuildItem.Kind) * rules.price_of(kind as BuildItem.Kind)
+	for kind in range(state.piece_kinds.count()):
+		total += state.inventory.total(kind) * state.piece_kinds.price_of(kind)
 	return total
 
 

@@ -10,7 +10,6 @@ enum Kind { FLOOR, WALL, DOOR }
 ## venderla vale menos (EconomyRules.sale_value).
 enum Condition { NEW, USED }
 
-const KIND_COUNT: int = 3
 const CONDITION_COUNT: int = 2
 ## Cota de cordura para las existencias al cargar una partida.
 const MAX_STOCK: int = 1000000
@@ -26,39 +25,3 @@ static func kind_of_edge(type: CellTypes.EdgeType) -> int:
 		_:
 			return -1
 
-
-static func label(kind: BuildItem.Kind) -> String:
-	match kind:
-		BuildItem.Kind.WALL:
-			return "Pared"
-		BuildItem.Kind.DOOR:
-			return "Puerta"
-		_:
-			return "Suelo"
-
-
-## "1 suelo", "6 suelos", "1 pared", "10 paredes"...
-static func describe_count(kind: BuildItem.Kind, amount: int) -> String:
-	var singular: String
-	var plural: String
-	match kind:
-		BuildItem.Kind.WALL:
-			singular = "pared"
-			plural = "paredes"
-		BuildItem.Kind.DOOR:
-			singular = "puerta"
-			plural = "puertas"
-		_:
-			singular = "suelo"
-			plural = "suelos"
-	return "%d %s" % [amount, singular if amount == 1 else plural]
-
-
-static func label_plural(kind: BuildItem.Kind) -> String:
-	match kind:
-		BuildItem.Kind.WALL:
-			return "Paredes"
-		BuildItem.Kind.DOOR:
-			return "Puertas"
-		_:
-			return "Suelos"

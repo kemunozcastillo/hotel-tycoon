@@ -49,10 +49,6 @@ const CARRY_CAPACITY: int = 10
 const PICKUP_MINUTES: float = 1.0
 ## Celda imposible: "no hay salida".
 const NO_CELL: Vector2i = Vector2i(-1, -1)
-## Cifras de `StaffMember.carrying` cuando lleva algo: una por tipo y estado de pieza, como el
-## inventario.
-const CARRYING_SLOTS: int = BuildItem.KIND_COUNT * BuildItem.CONDITION_COUNT
-
 ## Se contrató a un empleado.
 signal staff_hired(member: StaffMember)
 ## Se despidió a un empleado (ya no está en el registro; su agente puede seguir saliendo).
@@ -642,12 +638,12 @@ func _deliver(member: StaffMember, cell: Vector2i) -> void:
 	member.carrying = PackedInt32Array()
 	var room_left: int = maxi(_inventory.get_capacity() - _inventory.total_items(), 0)
 	for condition: BuildItem.Condition in [BuildItem.Condition.USED, BuildItem.Condition.NEW]:
-		for kind in range(BuildItem.KIND_COUNT):
-			var amount: int = carried[Inventory.stock_index(kind as BuildItem.Kind, condition)]
+		for kind in range(_inventory.kinds.count()):
+			var amount: int = carried[Inventory.stock_index(kind, condition)]
 			var stored: int = mini(amount, room_left)
 			room_left -= stored
-			_inventory.add(kind as BuildItem.Kind, condition, stored)
-			_piles.add(cell, member.level, kind as BuildItem.Kind, condition, amount - stored)
+			_inventory.add(kind, condition, stored)
+			_piles.add(cell, member.level, kind, condition, amount - stored)
 
 
 ## Deja todo lo que lleva en un montón en `cell` (no se pierde nada).
@@ -656,10 +652,10 @@ func _drop_carried(member: StaffMember, cell: Vector2i) -> void:
 	member.carrying = PackedInt32Array()
 	if _sum(carried) == 0:
 		return
-	for kind in range(BuildItem.KIND_COUNT):
+	for kind in range(_inventory.kinds.count()):
 		for condition in range(BuildItem.CONDITION_COUNT):
-			var amount: int = carried[Inventory.stock_index(kind as BuildItem.Kind, condition as BuildItem.Condition)]
-			_piles.add(cell, member.level, kind as BuildItem.Kind, condition as BuildItem.Condition, amount)
+			var amount: int = carried[Inventory.stock_index(kind, condition as BuildItem.Condition)]
+			_piles.add(cell, member.level, kind, condition as BuildItem.Condition, amount)
 
 
 ## Deja lo que lleva donde está su agente (o, si ya no tiene, en la entrada por la que llegó).
@@ -946,8 +942,15 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 	member.blocked_minutes = reader.read_float(row, "blocked_minutes", where, 0.0)
 	member.accrued_wages = reader.read_int(row, "accrued_wages", where, 0)
 	var carrying: Array = reader.read_array(row, "carrying", where)
-	if not carrying.is_empty() and carrying.size() != CARRYING_SLOTS:
-		reader.fail("%s: 'carrying' debe estar vacío o tener %d cifras" % [where, CARRYING_SLOTS])
+	# Cifras de `carrying` cuando lleva algo: una por tipo y estado de pieza, como el inventario.
+	# Tarea 7: paleta de piezas. Hasta entonces se aceptan los archivos de antes (6 cifras).
+	var carrying_slots: int = _inventory.kinds.slot_count()
+	if carrying.size() == PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT:
+		carrying.resize(carrying_slots)
+		for i in range(PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT, carrying_slots):
+			carrying[i] = 0
+	if not carrying.is_empty() and carrying.size() != carrying_slots:
+		reader.fail("%s: 'carrying' debe estar vacío o tener %d cifras" % [where, carrying_slots])
 	else:
 		for i in range(carrying.size()):
 			member.carrying.append(reader.as_int(carrying[i], "%s.carrying[%d]" % [where, i], 0, BuildItem.MAX_STOCK))

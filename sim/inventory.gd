@@ -10,8 +10,6 @@ enum RemovalMode { SELL, STORE }
 
 ## "Sin límite" para la capacidad.
 const UNLIMITED: int = 2147483647
-## Cuántas casillas tiene un recuento por tipo y estado (ver `stock_index`).
-const SLOT_COUNT: int = BuildItem.KIND_COUNT * BuildItem.CONDITION_COUNT
 
 ## Cambió alguna existencia.
 signal stock_changed
@@ -33,26 +31,35 @@ var capacity_provider: Callable = Callable()
 ## hay más piezas en camino que sitio. Vacío = nada en camino.
 var in_transit_provider: Callable = Callable()
 
+## Los tipos de pieza que se pueden guardar (suelo, pared, puerta y los muebles).
+var kinds: PieceKinds
+
 var _stock: PackedInt32Array = PackedInt32Array()
 
 
-func _init() -> void:
-	_stock.resize(SLOT_COUNT)
+func _init(p_kinds: PieceKinds = null) -> void:
+	kinds = p_kinds if p_kinds != null else PieceKinds.new(EconomyRules.new())
+	_stock.resize(kinds.slot_count())
 
 
-func count(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
+## Cuántas casillas tiene un recuento por tipo y estado (ver `stock_index`).
+func slot_count() -> int:
+	return kinds.slot_count()
+
+
+func count(kind: int, condition: BuildItem.Condition) -> int:
 	return _stock[_index(kind, condition)]
 
 
 ## Piezas de ese tipo, nuevas y usadas.
-func total(kind: BuildItem.Kind) -> int:
+func total(kind: int) -> int:
 	return count(kind, BuildItem.Condition.NEW) + count(kind, BuildItem.Condition.USED)
 
 
 func total_items() -> int:
 	var sum: int = 0
-	for kind in range(BuildItem.KIND_COUNT):
-		sum += total(kind as BuildItem.Kind)
+	for kind in range(kinds.count()):
+		sum += total(kind)
 	return sum
 
 
@@ -81,7 +88,7 @@ func can_store(amount: int = 1) -> bool:
 	return capacity_left() >= amount
 
 
-func add(kind: BuildItem.Kind, condition: BuildItem.Condition, amount: int = 1) -> void:
+func add(kind: int, condition: BuildItem.Condition, amount: int = 1) -> void:
 	if amount <= 0:
 		return
 	_stock[_index(kind, condition)] += amount
@@ -89,7 +96,7 @@ func add(kind: BuildItem.Kind, condition: BuildItem.Condition, amount: int = 1) 
 
 
 ## Quita piezas del inventario (para venderlas). Falla sin cambiar nada si no hay suficientes.
-func remove_stock(kind: BuildItem.Kind, condition: BuildItem.Condition, amount: int) -> bool:
+func remove_stock(kind: int, condition: BuildItem.Condition, amount: int) -> bool:
 	if amount <= 0 or count(kind, condition) < amount:
 		return false
 	_stock[_index(kind, condition)] -= amount
@@ -99,7 +106,7 @@ func remove_stock(kind: BuildItem.Kind, condition: BuildItem.Condition, amount: 
 
 ## Saca una pieza para construir con ella: primero una usada y, si no hay, una nueva. Devuelve su
 ## estado (BuildItem.Condition) o -1 si no queda ninguna de ese tipo.
-func take_for_building(kind: BuildItem.Kind) -> int:
+func take_for_building(kind: int) -> int:
 	for condition: BuildItem.Condition in [BuildItem.Condition.USED, BuildItem.Condition.NEW]:
 		if count(kind, condition) > 0:
 			_stock[_index(kind, condition)] -= 1
@@ -108,13 +115,13 @@ func take_for_building(kind: BuildItem.Kind) -> int:
 	return -1
 
 
-## La casilla de un recuento por tipo y estado (un PackedInt32Array de SLOT_COUNT). La usan
+## La casilla de un recuento por tipo y estado (un PackedInt32Array de `slot_count()`). La usan
 ## también los montones (`PiecePiles`), así que sus recuentos se leen igual que los de aquí.
-static func stock_index(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
+static func stock_index(kind: int, condition: BuildItem.Condition) -> int:
 	return kind * BuildItem.CONDITION_COUNT + condition
 
 
-func _index(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
+func _index(kind: int, condition: BuildItem.Condition) -> int:
 	return stock_index(kind, condition)
 
 
@@ -129,6 +136,12 @@ func serialize() -> Dictionary:
 
 func restore(data: Dictionary, reader: SaveReader) -> void:
 	var stock: Array = reader.read_array(data, "stock", "inventario")
+	# Tarea 7: paleta de piezas. Hasta entonces se aceptan los archivos de antes (solo suelo, pared y
+	# puerta: 6 cifras) completándolos con ceros.
+	if stock.size() == PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT:
+		stock.resize(_stock.size())
+		for i in range(PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT, stock.size()):
+			stock[i] = 0
 	if stock.size() != _stock.size():
 		reader.fail("inventario: 'stock' debe tener %d cifras" % _stock.size())
 	else:

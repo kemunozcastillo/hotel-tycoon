@@ -84,16 +84,16 @@ static func quote_text(quote: BuildQuote) -> String:
 
 ## "nuevos" / "usadas"...: el estado de una pieza concordando con su género (suelo es masculino;
 ## pared y puerta, femenino).
-static func condition_label(kind: BuildItem.Kind, condition: BuildItem.Condition) -> String:
-	var feminine: bool = kind != BuildItem.Kind.FLOOR
+static func condition_label(kind: int, condition: BuildItem.Condition, kinds: PieceKinds) -> String:
+	var feminine: bool = kinds.is_feminine(kind)
 	if condition == BuildItem.Condition.NEW:
 		return "nuevas" if feminine else "nuevos"
 	return "usadas" if feminine else "usados"
 
 
 ## Una fila del inventario: "Suelos nuevos ×12 · vale 120 €".
-static func stock_row_text(kind: BuildItem.Kind, condition: BuildItem.Condition, count: int, value: int) -> String:
-	return "%s %s ×%d · vale %s" % [BuildItem.label_plural(kind), condition_label(kind, condition), count, format(value)]
+static func stock_row_text(kind: int, condition: BuildItem.Condition, count: int, value: int, kinds: PieceKinds) -> String:
+	return "%s %s ×%d · vale %s" % [kinds.label_plural(kind), condition_label(kind, condition, kinds), count, format(value)]
 
 
 ## La línea de capacidad del inventario. Vacía si no hay límite.

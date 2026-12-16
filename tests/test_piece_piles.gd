@@ -74,11 +74,11 @@ func test_add_counts_by_kind_and_condition_and_signals() -> void:
 	assert_eq(piles.count_at(Vector2i(9, 9), 0), 0)
 	assert_eq(piles.total_items(), 4)
 	var contents: PackedInt32Array = piles.contents(Vector2i(3, 4), 0)
-	assert_eq(contents.size(), Inventory.SLOT_COUNT)
+	assert_eq(contents.size(), piles.kinds.slot_count())
 	assert_eq(contents[_slot(WALL, USED)], 2)
 	assert_eq(contents[_slot(FLOOR, NEW)], 1)
 	assert_eq(contents[_slot(DOOR, NEW)], 0)
-	assert_eq(piles.contents(Vector2i(9, 9), 0).size(), Inventory.SLOT_COUNT, "sin montón: todo a cero")
+	assert_eq(piles.contents(Vector2i(9, 9), 0).size(), piles.kinds.slot_count(), "sin montón: todo a cero")
 
 
 func test_get_cells_is_sorted_by_key_and_filtered_by_level() -> void:
@@ -102,7 +102,7 @@ func test_take_prefers_used_and_respects_the_limit() -> void:
 	var changes: Array[int] = [0]
 	piles.piles_changed.connect(func() -> void: changes[0] += 1)
 	var taken: PackedInt32Array = piles.take(cell, 0, 4)
-	assert_eq(taken.size(), Inventory.SLOT_COUNT)
+	assert_eq(taken.size(), piles.kinds.slot_count())
 	assert_eq(taken[_slot(WALL, USED)], 2, "primero las usadas")
 	assert_eq(taken[_slot(DOOR, USED)], 1)
 	assert_eq(taken[_slot(FLOOR, NEW)], 1, "y luego las nuevas hasta el límite")
@@ -114,7 +114,7 @@ func test_take_prefers_used_and_respects_the_limit() -> void:
 	assert_eq(piles.count_at(cell, 0), 0)
 	assert_eq(piles.get_cells(0), [] as Array[Vector2i], "un montón vacío desaparece")
 	var nothing: PackedInt32Array = piles.take(cell, 0, 5)
-	assert_eq(nothing.size(), Inventory.SLOT_COUNT)
+	assert_eq(nothing.size(), piles.kinds.slot_count())
 	assert_eq(changes[0], 2, "sacar de donde no hay nada no avisa")
 	piles.add(cell, 0, FLOOR, USED, 3)
 	piles.take(cell, 0, 0)

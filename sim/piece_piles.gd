@@ -14,9 +14,15 @@ signal piles_changed
 const KEY_BITS: int = 8
 const KEY_SPAN: int = 1 << KEY_BITS
 
-## clave (ver `key`) -> PackedInt32Array de Inventory.SLOT_COUNT con las piezas del montón.
+## clave (ver `key`) -> PackedInt32Array de `kinds.slot_count()` con las piezas del montón.
 var _piles: Dictionary = {}
 var _total: int = 0
+## Los tipos de pieza (de ellos sale cuántas casillas tiene cada montón).
+var kinds: PieceKinds
+
+
+func _init(p_kinds: PieceKinds = null) -> void:
+	kinds = p_kinds if p_kinds != null else PieceKinds.new(EconomyRules.new())
 
 
 ## La clave de un montón: codifica la celda y el nivel sin choques en mapas de hasta 256 x 256.
@@ -40,7 +46,7 @@ static func level_of(pile_key: int) -> int:
 	return pile_key >> (2 * KEY_BITS)
 
 
-func add(cell: Vector2i, level: int, kind: BuildItem.Kind, condition: BuildItem.Condition, amount: int = 1) -> void:
+func add(cell: Vector2i, level: int, kind: int, condition: BuildItem.Condition, amount: int = 1) -> void:
 	if amount <= 0:
 		return
 	var pile_key: int = key(cell, level)
@@ -62,8 +68,8 @@ func take(cell: Vector2i, level: int, max_amount: int) -> PackedInt32Array:
 	var counts: PackedInt32Array = _piles[pile_key]
 	var left: int = max_amount
 	for condition: BuildItem.Condition in [BuildItem.Condition.USED, BuildItem.Condition.NEW]:
-		for kind in range(BuildItem.KIND_COUNT):
-			var slot: int = Inventory.stock_index(kind as BuildItem.Kind, condition)
+		for kind in range(kinds.count()):
+			var slot: int = Inventory.stock_index(kind, condition)
 			var amount: int = mini(counts[slot], left)
 			counts[slot] -= amount
 			taken[slot] += amount
@@ -125,7 +131,7 @@ func clear_all() -> PackedInt32Array:
 	if _piles.is_empty():
 		return all
 	for counts: PackedInt32Array in _piles.values():
-		for slot in range(Inventory.SLOT_COUNT):
+		for slot in range(kinds.slot_count()):
 			all[slot] += counts[slot]
 	_piles.clear()
 	_total = 0
@@ -171,8 +177,13 @@ func restore(data: Dictionary, reader: SaveReader, grid: GridMap2D) -> void:
 		if not grid.in_bounds(cell):
 			reader.fail("%s: la celda %s está fuera del mapa" % [where, str(cell)])
 			continue
-		if raw.size() != Inventory.SLOT_COUNT:
-			reader.fail("%s: 'counts' debe tener %d cifras" % [where, Inventory.SLOT_COUNT])
+		# Tarea 7: paleta de piezas. Hasta entonces se aceptan los archivos de antes (6 cifras).
+		if raw.size() == PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT:
+			raw.resize(kinds.slot_count())
+			for slot in range(PieceKinds.BASE_COUNT * BuildItem.CONDITION_COUNT, raw.size()):
+				raw[slot] = 0
+		if raw.size() != kinds.slot_count():
+			reader.fail("%s: 'counts' debe tener %d cifras" % [where, kinds.slot_count()])
 			continue
 		var counts: PackedInt32Array = _empty_counts()
 		for slot in range(raw.size()):
@@ -192,7 +203,7 @@ func restore(data: Dictionary, reader: SaveReader, grid: GridMap2D) -> void:
 
 func _empty_counts() -> PackedInt32Array:
 	var counts := PackedInt32Array()
-	counts.resize(Inventory.SLOT_COUNT)
+	counts.resize(kinds.slot_count())
 	return counts
 
 

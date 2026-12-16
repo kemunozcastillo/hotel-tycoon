@@ -1177,9 +1177,9 @@ func _check_inventory() -> void:
 	_save_args(22)
 	await _press_key(KEY_I)
 	_check(not panel.is_open(), "la tecla I lo cierra")
-	for kind in range(BuildItem.KIND_COUNT):
+	for kind in range(inventory.kinds.count()):
 		for condition: BuildItem.Condition in [BuildItem.Condition.NEW, BuildItem.Condition.USED]:
-			state.economy.sell_stock(kind as BuildItem.Kind, condition, inventory.count(kind as BuildItem.Kind, condition))
+			state.economy.sell_stock(kind, condition, inventory.count(kind, condition))
 	state.economy.sell_piles()
 	_check(inventory.occupied_items() == 0, "se vende el resto para dejar el inventario limpio")
 

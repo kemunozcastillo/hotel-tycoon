@@ -50,6 +50,8 @@ enum WaitReason {
 	ALL_OCCUPIED, ## Espera dormitorio y todos están ocupados.
 	ALL_DIRTY, ## Espera dormitorio y los libres están sucios.
 	UNREACHABLE, ## Espera dormitorio, hay alguno libre y limpio, pero no puede llegar a él.
+	NO_BATHROOM, ## Alojado con ganas de ir al baño, pero no hay ningún baño al que pueda llegar.
+	BATHROOMS_BUSY, ## Alojado con ganas de ir al baño, pero los baños están ocupados.
 }
 
 ## Llegó un huésped nuevo.
@@ -69,8 +71,15 @@ signal guest_room_lost(guest: Guest)
 signal guest_left(guest: Guest)
 
 var rng := RandomNumberGenerator.new()
-## Reglas de necesidades y notas (las fija GameState; por defecto, sin efectos).
-var rules: GuestRules = GuestRules.disabled()
+## Reglas de necesidades y notas (las fija GameState; por defecto, sin efectos). Las comparte con
+## `needs`.
+var rules: GuestRules = GuestRules.disabled():
+	set(value):
+		rules = value
+		if needs != null:
+			needs.rules = value
+## Las ganas de ir al baño de los huéspedes alojados.
+var needs: GuestNeeds
 ## Gancho `Callable(id_de_recepción) -> bool`: si esa recepción tiene a alguien en el mostrador. Sin
 ## él (vacío) siempre está atendida. Un check-in solo empieza con la recepción atendida y su cuenta
 ## atrás solo avanza mientras lo está; la paciencia del huésped cuenta siempre.
@@ -125,6 +134,7 @@ func _init(grid: GridMap2D, agents: AgentRegistry, rooms: RoomRegistry, entrance
 	_rooms = rooms
 	_entrances = entrances
 	rng.randomize()
+	needs = GuestNeeds.new(grid, agents, rooms, rules, _send)
 	agents.agent_removed.connect(_on_agent_removed)
 	rooms.room_created.connect(_on_rooms_changed)
 	rooms.room_changed.connect(_on_rooms_changed)
@@ -233,7 +243,28 @@ func wait_reason(guest: Guest) -> WaitReason:
 				return WaitReason.DESK_UNSTAFFED
 		Guest.State.WAITING_ROOM:
 			return _bedroom_shortage(guest.level)
+		Guest.State.STAYING:
+			match needs.waiting_reason(guest):
+				GuestNeeds.Waiting.NO_BATHROOM:
+					return WaitReason.NO_BATHROOM
+				GuestNeeds.Waiting.BUSY:
+					return WaitReason.BATHROOMS_BUSY
 	return WaitReason.NONE
+
+
+## Huéspedes alojados que esperan con ganas de ir al baño en ese nivel: x = sin ningún baño al que
+## llegar, y = con los baños ocupados.
+func count_bath_waiting(level: int) -> Vector2i:
+	var result := Vector2i.ZERO
+	for guest: Guest in _guests.values():
+		if guest.level != level or guest.state != Guest.State.STAYING:
+			continue
+		match needs.waiting_reason(guest):
+			GuestNeeds.Waiting.NO_BATHROOM:
+				result.x += 1
+			GuestNeeds.Waiting.BUSY:
+				result.y += 1
+	return result
 
 
 ## Por qué no hay dormitorio para quien lo espera en ese nivel.
@@ -407,13 +438,18 @@ func tick(game_minutes: float) -> void:
 						_agents.place(agent.id, bed_rest_cell(room, _grid))
 						guest.timer_minutes = rng.randf_range(STAY_MIN_MINUTES, STAY_MAX_MINUTES)
 						_set_state(guest, Guest.State.STAYING)
+						needs.start_stay(guest)
 					elif not _send(guest, use): # la cama cambió mientras llegaba
 						_revoke_room(guest)
 			Guest.State.STAYING:
 				if not _room_is_valid(guest):
 					_revoke_room(guest)
+				elif needs.tick_guest(guest, agent, game_minutes) == GuestNeeds.Outcome.GIVE_UP:
+					_start_leaving(guest, true, true) # demasiado tiempo sin poder ir al baño
 				else:
-					_keep_in_bed(guest, agent)
+					# En la cama (o volviendo a ella) salvo mientras va al baño o está en él.
+					if guest.bath_phase == Guest.BathPhase.NONE or guest.bath_phase == Guest.BathPhase.WAITING:
+						_keep_in_bed(guest, agent)
 					guest.timer_minutes -= game_minutes
 					if guest.timer_minutes <= 0.0:
 						_start_leaving(guest, false)
@@ -495,6 +531,7 @@ func _finish_check_in(guest: Guest) -> void:
 # --- Asignación de dormitorio ----------------------------------------------------------------
 
 func _on_rooms_changed(room: Room) -> void:
+	needs.mark_dirty()
 	_assign_dirty = true
 	_reachable_dirty = true
 	if room.type_id == RECEPTION_TYPE:
@@ -587,6 +624,7 @@ func _try_assign_room(guest: Guest) -> bool:
 func _revoke_room(guest: Guest) -> void:
 	guest_room_lost.emit(guest) # antes de soltar la habitación: quien escuche aún la ve asignada
 	guest.rooms_lost += 1
+	needs.release(guest)
 	_dirty_if_stayed(guest)
 	occupancy.release_guest(guest.id)
 	guest.room_id = 0
@@ -643,6 +681,7 @@ func _start_leaving(guest: Guest, unhappy: bool, early: bool = false) -> void:
 		guest.stay_completed = true
 		guest_stay_completed.emit(guest)
 	_dirty_if_stayed(guest)
+	needs.release(guest)
 	occupancy.release_guest(guest.id)
 	guest.room_id = 0
 	_set_state(guest, Guest.State.LEAVING)
@@ -690,6 +729,7 @@ func _forget(guest: Guest) -> void:
 	_guests.erase(guest.id)
 	_bed_checks.erase(guest.id)
 	_by_agent.erase(guest.agent_id)
+	needs.release(guest)
 	occupancy.release_guest(guest.id)
 	_dirty_lines[guest.reception_room_id] = true
 

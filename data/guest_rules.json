@@ -1,0 +1,32 @@
+{
+	"needs_enabled": true,
+	"reputation_affects_arrivals": true,
+	"complaints_enabled": true,
+	"urge_interval_min": 120,
+	"urge_interval_max": 180,
+	"toilet_minutes": 5,
+	"sink_minutes": 2,
+	"bath_far_minutes": 10,
+	"desperate_minutes": 30,
+	"give_up_minutes": 60,
+	"base_score": 7,
+	"wait_medium_minutes": 15,
+	"wait_long_minutes": 30,
+	"motives": {
+		"comfort_level": 1,
+		"private_bath": 1,
+		"wait_medium": -1,
+		"wait_long": -2,
+		"bath_queue": -1,
+		"bath_far": -1,
+		"bath_desperate": -3,
+		"room_lost": -2
+	},
+	"left_no_room_score": 1,
+	"left_no_bath_max_score": 3,
+	"reputation_window": 20,
+	"initial_reputation": 5,
+	"arrival_factor": {"0": 3.0, "5": 1.0, "10": 0.6},
+	"complaint_max_score": 4,
+	"complaint_discount_percent": 50
+}

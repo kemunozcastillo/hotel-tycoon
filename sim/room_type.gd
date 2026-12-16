@@ -26,6 +26,9 @@ var daily_upkeep: int = 0
 ## Piezas que guarda por celda una habitación de este tipo cuando es operativa (solo el almacén lo
 ## usa; 0 = no guarda nada). Las de todos los almacenes se suman en un fondo compartido.
 var storage_capacity_per_cell: int = 0
+## Lo que suma al precio de la estancia tener un baño privado operativo (solo los dormitorios lo
+## usan; 0 = nada). Solo cuenta con las necesidades de los huéspedes activas (GuestRules).
+var private_bath_bonus: int = 0
 ## Muebles que exige la habitación: id del tipo de mueble -> cuántos (>= 1) tienen que ser utilizables.
 var required_furniture: Dictionary = {}
 ## Categorías de confort (solo los dormitorios las usan), ordenadas por `min_comfort` creciente. Por
@@ -95,6 +98,7 @@ static func from_dict(data: Dictionary, errors: Array[String]) -> RoomType:
 	type.stay_price_per_extra_cell = _read_int(data, "stay_price_per_extra_cell", 0, 0, label, errors)
 	type.daily_upkeep = _read_int(data, "daily_upkeep", 0, 0, label, errors)
 	type.storage_capacity_per_cell = _read_int(data, "storage_capacity_per_cell", 0, 0, label, errors)
+	type.private_bath_bonus = _read_int(data, "private_bath_bonus", 0, 0, label, errors)
 
 	var raw_floor: Variant = data.get("requires_complete_floor", true)
 	if typeof(raw_floor) != TYPE_BOOL:

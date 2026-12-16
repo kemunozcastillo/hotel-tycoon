@@ -1,6 +1,8 @@
 extends SceneTree
 ## Ejecuta todas las suites de tests/ sin ventana:
 ##   godot --headless --path . --script res://tests/run_tests.gd
+## Con nombres de archivo tras `--` solo ejecuta esas suites:
+##   godot --headless --path . --script res://tests/run_tests.gd -- test_reputation.gd
 ## Termina con código 1 si algún test falla.
 
 const SUITES: Array[String] = [
@@ -70,6 +72,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_hauling.gd",
 	"res://tests/test_guest_wait_reasons.gd",
 	"res://tests/test_wages.gd",
+	"res://tests/test_guest_rules.gd",
 ]
 
 
@@ -77,7 +80,10 @@ func _init() -> void:
 	var total_checks: int = 0
 	var total_failures: int = 0
 	var total_tests: int = 0
+	var only: PackedStringArray = OS.get_cmdline_user_args()
 	for path: String in SUITES:
+		if not only.is_empty() and not only.has(path.get_file()):
+			continue
 		var script: GDScript = load(path) as GDScript
 		var suite: TestCase = script.new() as TestCase
 		print("== %s" % path.get_file())

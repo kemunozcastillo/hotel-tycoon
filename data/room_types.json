@@ -12,6 +12,7 @@
 			"stay_price": 40,
 			"stay_price_per_extra_cell": 5,
 			"daily_upkeep": 20,
+			"private_bath_bonus": 15,
 			"required_furniture": {"bed": 1},
 			"comfort_levels": [
 				{"name": "Cómoda", "min_comfort": 4, "stay_bonus": 10},

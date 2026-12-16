@@ -1,8 +1,8 @@
 class_name Economy
 extends RefCounted
 ## El dinero que mueve el hotel mientras funciona: lo que pagan los huéspedes, el mantenimiento
-## diario de las habitaciones y la venta de piezas del inventario. (Lo que cuesta construir lo
-## gestiona BuildCommands.)
+## diario de las habitaciones y la venta de piezas del inventario y de los montones. (Lo que cuesta
+## construir lo gestiona BuildCommands.)
 ##
 ## Pago de una estancia:
 ##   - Al hacer el check-in (cuando se le asigna dormitorio) se cobra el anticipo: la mitad del
@@ -25,11 +25,13 @@ var _rooms: RoomRegistry
 var _catalog: RoomTypeCatalog
 var _grid: GridMap2D
 var _clock: GameClock
+var _piles: PiecePiles
 var _last_day: int = 1
 
 
 func _init(rules: EconomyRules, ledger: Ledger, inventory: Inventory, rooms: RoomRegistry,
-		catalog: RoomTypeCatalog, grid: GridMap2D, guests: GuestRegistry, clock: GameClock) -> void:
+		catalog: RoomTypeCatalog, grid: GridMap2D, guests: GuestRegistry, clock: GameClock,
+		piles: PiecePiles = null) -> void:
 	_rules = rules
 	_ledger = ledger
 	_inventory = inventory
@@ -37,6 +39,7 @@ func _init(rules: EconomyRules, ledger: Ledger, inventory: Inventory, rooms: Roo
 	_catalog = catalog
 	_grid = grid
 	_clock = clock
+	_piles = piles
 	_last_day = clock.get_day()
 	guests.guest_checked_in.connect(_on_guest_checked_in)
 	guests.guest_stay_completed.connect(_on_stay_completed)
@@ -82,6 +85,27 @@ func sell_stock(kind: BuildItem.Kind, condition: BuildItem.Condition, amount: in
 		return 0
 	var income: int = _rules.sale_value(kind, condition) * amount
 	_ledger.record(Ledger.Category.SALE, income, "Venta del inventario: %s" % BuildItem.describe_count(kind, amount))
+	return income
+
+
+## Vende todas las piezas de los montones al valor de su estado y lo anota como venta. Lo que
+## llevan los operarios en la mano no se vende. Devuelve el dinero recibido (0 y sin movimiento si
+## no hay montones).
+func sell_piles() -> int:
+	if _piles == null or _piles.total_items() == 0:
+		return 0
+	var all: PackedInt32Array = _piles.clear_all()
+	var income: int = 0
+	var parts := PackedStringArray()
+	for kind in range(BuildItem.KIND_COUNT):
+		var amount_of_kind: int = 0
+		for condition in range(BuildItem.CONDITION_COUNT):
+			var amount: int = all[Inventory.stock_index(kind as BuildItem.Kind, condition as BuildItem.Condition)]
+			income += _rules.sale_value(kind as BuildItem.Kind, condition as BuildItem.Condition) * amount
+			amount_of_kind += amount
+		if amount_of_kind > 0:
+			parts.append(BuildItem.describe_count(kind as BuildItem.Kind, amount_of_kind))
+	_ledger.record(Ledger.Category.SALE, income, "Venta de montones: %s" % ", ".join(parts))
 	return income
 
 

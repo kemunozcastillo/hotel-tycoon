@@ -17,6 +17,11 @@ extends RefCounted
 ## Una orden se rechazó por falta de dinero: hace falta `required_balance` y hay `balance`.
 signal funds_insufficient(required_balance: int, balance: int)
 
+## Con personal exigido (lo pone GameState), lo que se guarda al quitar no entra en el inventario:
+## se deja en un montón de aquí (ver `_pile_cell`) para que un operario lo lleve al almacén. Esas
+## piezas ya ocupan sitio y no se pueden usar para construir, ni siquiera en la misma orden.
+var pile_sink: PiecePiles = null
+
 var _grid: GridMap2D
 var _rules: EconomyRules
 var _ledger: Ledger
@@ -180,9 +185,10 @@ func plan_demolish_room(rect: Rect2i, level: int) -> Array[BuildOp]:
 
 # --- Presupuesto y ejecución ----------------------------------------------------------------
 
-## El presupuesto de una lista de operaciones con el estado actual del dinero y del inventario.
+## El presupuesto de una lista de operaciones con el estado actual del dinero y del inventario. Es
+## la única llamada a `BuildQuote.evaluate`: la vista previa y `execute` usan este mismo cálculo.
 func quote(ops: Array[BuildOp]) -> BuildQuote:
-	return BuildQuote.evaluate(ops, _inventory, _rules, _ledger.balance)
+	return BuildQuote.evaluate(ops, _inventory, _rules, _ledger.balance, pile_sink == null)
 
 
 ## Ejecuta una lista entera o nada. Devuelve cuántas operaciones se hicieron (0 si no había nada que
@@ -203,12 +209,19 @@ func execute(ops: Array[BuildOp]) -> int:
 	# La capacidad se fija al empezar, como en el presupuesto: si la orden estropea un almacén (por
 	# ejemplo, al derribarlo), lo que se previó guardar se guarda igualmente.
 	var capacity: int = _inventory.get_capacity()
+	# Lo que ocupa sitio (inventario y lo que está en camino), llevado a mano como en el presupuesto.
+	var occupied: int = _inventory.occupied_items()
 	for op in ops:
-		# 1. Se retira la pieza antigua: se guarda o se vende.
+		# 1. Se retira la pieza antigua: se guarda (en el inventario o, con personal, en un montón)
+		# o se vende.
 		if op.freed_kind >= 0:
 			var freed: BuildItem.Kind = op.freed_kind as BuildItem.Kind
-			if _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > _inventory.total_items():
-				_inventory.add(freed, op.freed_condition)
+			if _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied:
+				occupied += 1
+				if pile_sink != null:
+					pile_sink.add(_pile_cell(op), op.level, freed, op.freed_condition)
+				else:
+					_inventory.add(freed, op.freed_condition)
 			else:
 				earned += _rules.sale_value(freed, op.freed_condition)
 				sold[freed] += 1
@@ -220,6 +233,8 @@ func execute(ops: Array[BuildOp]) -> int:
 			if taken < 0:
 				spent += _rules.price_of(needed)
 				bought[needed] += 1
+			else:
+				occupied -= 1
 		# 3. Se cambia el mapa.
 		if not _apply_to_grid(op):
 			continue
@@ -274,6 +289,20 @@ func _edge_op(edge: Edge, level: int, type: CellTypes.EdgeType) -> BuildOp:
 		op.freed_condition = _pieces.edge_condition(edge, level)
 	op.needed_kind = BuildItem.kind_of_edge(type)
 	return op
+
+
+## Dónde queda el montón de lo que retira `op`: un suelo, en su celda; una pared o puerta, en la
+## celda que posee la arista si se puede pisar y si no en la otra (salvo que la otra quede fuera
+## del mapa). Se mira antes de aplicar `op`, con el mapa como lo dejaron las operaciones anteriores.
+func _pile_cell(op: BuildOp) -> Vector2i:
+	if op.is_floor:
+		return op.cell
+	if _grid.is_walkable(op.edge.cell, op.level):
+		return op.edge.cell
+	for cell: Vector2i in op.edge.cells():
+		if cell != op.edge.cell and _grid.in_bounds(cell):
+			return cell
+	return op.edge.cell
 
 
 func _apply_to_grid(op: BuildOp) -> bool:

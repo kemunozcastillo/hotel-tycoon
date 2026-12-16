@@ -30,6 +30,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_stay_payments.gd",
 	"res://tests/test_daily_upkeep.gd",
 	"res://tests/test_storage_capacity.gd",
+	"res://tests/test_piece_piles.gd",
 	"res://tests/test_save_game.gd",
 	"res://tests/test_terrain.gd",
 	"res://tests/test_street_arrivals.gd",
@@ -41,6 +42,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_room_registry.gd",
 	"res://tests/test_room_types_assignment.gd",
 	"res://tests/test_room_overlay.gd",
+	"res://tests/test_piles_layer.gd",
 	"res://tests/test_room_texts.gd",
 	"res://tests/test_iso_projection.gd",
 	"res://tests/test_wall_tileset.gd",
@@ -54,6 +56,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_staff_registry.gd",
 	"res://tests/test_reception_staffing.gd",
 	"res://tests/test_cleaning.gd",
+	"res://tests/test_hauling.gd",
 	"res://tests/test_wages.gd",
 ]
 

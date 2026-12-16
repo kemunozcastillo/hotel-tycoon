@@ -21,16 +21,32 @@ extends RefCounted
 ## pasa a WORKING. Un recepcionista en un mostrador sin cola se cambia a otro con cola al que pueda
 ## llegar. Una limpiadora en la cama de un dormitorio sucio trabaja `CLEAN_MINUTES`, lo deja limpio
 ## y vuelve a IDLE. Si su tarea desaparece del tablón vuelve a IDLE. `_task_can_finish` dice si un
-## empleado ocupado ya puede irse al acabar su turno (no a mitad de un check-in ni de una limpieza).
+## empleado ocupado ya puede irse al acabar su turno (no a mitad de un check-in ni de una limpieza,
+## ni con piezas en la mano).
+##
+## Operario: solo reserva un montón (`HAUL`) si alcanza un almacén operativo y queda sitio de verdad
+## en el inventario (capacidad > piezas guardadas; los montones y lo que llevan los operarios ya
+## cuentan como ocupado, así que `capacity_left` no sirve aquí). Va al montón, trabaja
+## `PICKUP_MINUTES`, recoge hasta `CARRY_CAPACITY` piezas (las usadas primero), suelta la tarea y
+## pasa a CARRYING hacia la celda de almacén más cercana por coste. Al llegar, WORKING sin tarea
+## (`PICKUP_MINUTES`): mete en el inventario lo que quepa y deja el resto en un montón en esa celda;
+## como lo que sobra solo se vuelve a recoger cuando hay sitio, no hay viajes en bucle. Si mientras
+## las lleva no queda ningún almacén alcanzable, o lo despiden, o su agente desaparece, deja lo que
+## lleva en un montón donde está.
 ##
 ## Guardar y cargar: cada empleado guarda su tarea como clase y referencia (los ids de las tareas se
-## regeneran); al cargar se rehace el tablón con `JobSources.sync` y se vuelven a reservar.
+## regeneran) y lo que lleva en la mano; al cargar se rehace el tablón con `JobSources.sync` y se
+## vuelven a reservar.
 
 ## Cuánto aguanta un empleado (o un despedido que sale) sin camino antes de desaparecer en el
 ## sitio. Provisional, como el de los huéspedes.
 const BLOCKED_PATIENCE_MINUTES: float = 30.0
 ## Cuánto tarda la limpiadora en dejar limpio un dormitorio, una vez en su cama. Provisional.
 const CLEAN_MINUTES: float = 20.0
+## Cuántas piezas lleva el operario en cada viaje. Provisional.
+const CARRY_CAPACITY: int = 10
+## Cuánto tarda el operario en recoger un montón y en dejar las piezas en el almacén. Provisional.
+const PICKUP_MINUTES: float = 1.0
 ## Celda imposible: "no hay salida".
 const NO_CELL: Vector2i = Vector2i(-1, -1)
 ## Cifras de `StaffMember.carrying` cuando lleva algo: una por tipo y estado de pieza, como el
@@ -60,6 +76,10 @@ var _staff_rules: StaffRules
 var _economy_rules: EconomyRules
 var _ledger: Ledger
 var _level: int = 0
+## Para el operario (los pone `set_hauling`; sin ellos no reserva montones).
+var _piles: PiecePiles
+var _inventory: Inventory
+var _storage: StorageCapacity
 
 var _members: Dictionary = {} # id -> StaffMember
 var _by_agent: Dictionary = {} # id del agente -> id del empleado
@@ -94,6 +114,17 @@ func _init(grid: GridMap2D, agents: AgentRegistry, rooms: RoomRegistry, entrance
 	_last_hour_index = clock.total_hours()
 	agents.agent_removed.connect(_on_agent_removed)
 	jobs.jobs_changed.connect(_mark_assign_dirty)
+
+
+## Lo que necesita el operario: los montones, el inventario al que lleva las piezas y la capacidad
+## de los almacenes (sus celdas son los destinos). Un cambio en el inventario o en la capacidad
+## puede dejar sitio para un montón, así que pide repartir tareas.
+func set_hauling(piles: PiecePiles, inventory: Inventory, storage: StorageCapacity) -> void:
+	_piles = piles
+	_inventory = inventory
+	_storage = storage
+	inventory.stock_changed.connect(_mark_assign_dirty)
+	storage.capacity_changed.connect(_on_capacity_changed)
 
 
 ## Da por devengadas las horas hasta la actual del reloj. Hay que llamarla tras poner el reloj a
@@ -141,6 +172,14 @@ func count_on_duty(type_id: StringName) -> int:
 ## true si la hora actual del reloj está en su horario.
 func is_on_shift(member: StaffMember) -> bool:
 	return member.schedule.is_on_hour_index(_clock.total_hours())
+
+
+## Piezas que llevan en la mano todos los operarios (van camino del almacén y ya ocupan sitio).
+func carried_items() -> int:
+	var total: int = 0
+	for member: StaffMember in _members.values():
+		total += _carried_count(member)
+	return total
 
 
 ## El reloj del juego (para los textos de horarios).
@@ -205,8 +244,9 @@ func hire(type_id: StringName) -> StaffMember:
 	return member
 
 
-## Despide al empleado: cobra ya su sueldo acumulado, suelta su tarea y deja de ser empleado. Su
-## agente, si lo tiene, sale andando hasta una entrada (o desaparece en el sitio si no puede).
+## Despide al empleado: cobra ya su sueldo acumulado, suelta su tarea, deja en un montón lo que
+## llevara en la mano y deja de ser empleado. Su agente, si lo tiene, sale andando hasta una entrada
+## (o desaparece en el sitio si no puede).
 func fire(staff_id: int) -> bool:
 	var member: StaffMember = get_member(staff_id)
 	if member == null:
@@ -215,7 +255,7 @@ func fire(staff_id: int) -> bool:
 		_ledger.record(Ledger.Category.WAGES, -member.accrued_wages, "Sueldo de %s (despido)" % member.name)
 	member.accrued_wages = 0
 	_release_job(member)
-	# Lo que lleve en la mano (operario) se dejará en el suelo cuando existan los montones.
+	_drop_carried_at_body(member) # lo que lleve en la mano (operario) queda en el suelo
 	_members.erase(member.id)
 	var agent_id: int = member.agent_id
 	member.agent_id = 0
@@ -302,10 +342,16 @@ func _update_member(member: StaffMember, game_minutes: float) -> void:
 		StaffMember.State.WORKING, StaffMember.State.CARRYING:
 			if not on_shift and _task_can_finish(member):
 				_start_leaving(member)
-			elif member.state == StaffMember.State.WORKING:
+			elif member.state == StaffMember.State.CARRYING:
+				_follow_carry(member, agent)
+			elif _carried_count(member) > 0: # WORKING sin tarea: entrega en el almacén
+				_work_delivering(member, agent, game_minutes)
+			else:
 				_follow_job(member, agent)
 				if member.state == StaffMember.State.WORKING and member.job_kind == Job.Kind.CLEAN:
 					_work_cleaning(member, game_minutes)
+				elif member.state == StaffMember.State.WORKING and member.job_kind == Job.Kind.HAUL:
+					_work_pickup(member, agent, game_minutes)
 		StaffMember.State.LEAVING:
 			if on_shift:
 				_resume_shift(member)
@@ -390,6 +436,16 @@ func _pick_from_agent(member: StaffMember, kind: int) -> Job:
 	if agent == null or kind < 0:
 		return null
 	var costs: Dictionary = Pathfinder.reachable_costs(_grid, member.level, agent.get_cell())
+	if kind == Job.Kind.HAUL:
+		if not _can_haul(member.level, costs):
+			return null
+		# Un montón en una celda que no se pisa (el que deja al derribarse el almacén bajo sus pies en
+		# un mapa sin terreno, por ejemplo) no se puede recoger: `find_path` no va a celdas no
+		# pisables, así que lo soltaría en el acto y lo volvería a reservar en cada tick. Queda ahí
+		# (se ve y se puede vender) hasta que su celda vuelva a pisarse. De `costs` solo la celda de
+		# origen puede no pisarse.
+		if not _grid.is_walkable(agent.get_cell(), member.level):
+			costs.erase(agent.get_cell())
 	return _jobs.pick(kind as Job.Kind, member.level, costs)
 
 
@@ -434,6 +490,11 @@ func _work_cleaning(member: StaffMember, game_minutes: float) -> void:
 	if member.work_minutes < CLEAN_MINUTES:
 		return
 	_guests.cleanliness.mark_clean(member.job_ref)
+	_after_task(member)
+
+
+## Terminó lo que hacía: queda libre (IDLE) o, si ya acabó su turno, se va.
+func _after_task(member: StaffMember) -> void:
 	if is_on_shift(member):
 		_drop_job(member)
 	else:
@@ -443,8 +504,11 @@ func _work_cleaning(member: StaffMember, game_minutes: float) -> void:
 ## true si el empleado, con una tarea (yendo a ella, WORKING o CARRYING), ya puede dejarla para
 ## irse: un recepcionista no se va a mitad de un check-in en su recepción, tampoco si lo apartaron
 ## del mostrador y está volviendo; una limpiadora no deja una limpieza empezada, tampoco si la
-## apartaron de la cama y está volviendo. (Las piezas en la mano se añadirán con su tarea.)
+## apartaron de la cama y está volviendo; un operario no se va con piezas en la mano (mientras las
+## lleva o las deja en el almacén), pero sí puede dejar un montón que aún no ha recogido.
 func _task_can_finish(member: StaffMember) -> bool:
+	if _carried_count(member) > 0:
+		return false
 	var working: bool = member.state == StaffMember.State.WORKING
 	var going: bool = member.state == StaffMember.State.GOING_TO_JOB
 	if member.job_kind == Job.Kind.DESK and (working or going):
@@ -456,6 +520,169 @@ func _task_can_finish(member: StaffMember) -> bool:
 
 func _is_at_target(member: StaffMember, agent: Agent) -> bool:
 	return member.has_target and agent.state == Agent.State.IDLE and agent.get_cell() == member.target_cell
+
+
+# --- Operario ------------------------------------------------------------------------------
+
+## Puede reservar un montón: queda sitio de verdad en el inventario (capacidad > piezas guardadas;
+## lo que está en camino no cuenta aquí, porque es justo lo que va a entrar) y alcanza (`costs`)
+## alguna celda de un almacén operativo.
+func _can_haul(level: int, costs: Dictionary) -> bool:
+	if _inventory == null or _storage == null:
+		return false
+	if _inventory.get_capacity() <= _inventory.total_items():
+		return false
+	for cell: Vector2i in _storage_cells(level):
+		if costs.has(cell):
+			return true
+	return false
+
+
+## Las celdas de los almacenes operativos del nivel.
+func _storage_cells(level: int) -> Array[Vector2i]:
+	var cells: Array[Vector2i] = []
+	if _storage == null:
+		return cells
+	for room: Room in _rooms.get_rooms(level):
+		if _storage.capacity_of(room) > 0:
+			cells.append_array(room.cells)
+	return cells
+
+
+func _is_storage_cell(level: int, cell: Vector2i) -> bool:
+	if _storage == null:
+		return false
+	var room: Room = _rooms.get_room_at(cell, level)
+	return room != null and _storage.capacity_of(room) > 0
+
+
+## La celda de almacén operativo más cercana por coste de ruta desde `from` (a igual coste, la de
+## menor fila y luego columna), o NO_CELL si no se alcanza ninguna.
+func _nearest_storage_cell(level: int, from: Vector2i) -> Vector2i:
+	var cells: Array[Vector2i] = _storage_cells(level)
+	if cells.is_empty():
+		return NO_CELL
+	var costs: Dictionary = Pathfinder.reachable_costs(_grid, level, from)
+	var best: Vector2i = NO_CELL
+	var best_cost: float = 0.0
+	for cell: Vector2i in cells:
+		if not costs.has(cell):
+			continue
+		var cost: float = costs[cell]
+		if best == NO_CELL or cost < best_cost or (cost == best_cost \
+				and (cell.y < best.y or (cell.y == best.y and cell.x < best.x))):
+			best = cell
+			best_cost = cost
+	return best
+
+
+## Recoge el montón: tras `PICKUP_MINUTES` en su celda saca hasta `CARRY_CAPACITY` piezas, suelta
+## la tarea (lo que quede del montón se puede volver a reservar) y las lleva al almacén.
+func _work_pickup(member: StaffMember, agent: Agent, game_minutes: float) -> void:
+	member.work_minutes += game_minutes
+	if member.work_minutes < PICKUP_MINUTES:
+		return
+	var taken: PackedInt32Array = _piles.take(PiecePiles.cell_of(member.job_ref), member.level, CARRY_CAPACITY)
+	_release_job(member)
+	if _sum(taken) == 0:
+		_after_task(member)
+		return
+	member.carrying = taken
+	_carry_to_storage(member, agent)
+
+
+## Lleva lo que tiene en la mano a la celda de almacén más cercana (CARRYING). Si no alcanza
+## ninguna, lo deja en un montón donde está y termina.
+func _carry_to_storage(member: StaffMember, agent: Agent) -> void:
+	member.work_minutes = 0.0
+	member.blocked_minutes = 0.0
+	var target: Vector2i = _nearest_storage_cell(member.level, agent.get_cell())
+	if target == NO_CELL or not _send(member, target):
+		_drop_carried(member, agent.get_cell())
+		_after_task(member)
+		return
+	_set_state(member, StaffMember.State.CARRYING)
+
+
+## Mientras lleva piezas: si su almacén dejó de serlo o el camino se cortó, busca otro (o las deja);
+## al llegar, pasa a WORKING para entregarlas.
+func _follow_carry(member: StaffMember, agent: Agent) -> void:
+	if not member.has_target or agent.state == Agent.State.BLOCKED \
+			or not _is_storage_cell(member.level, member.target_cell):
+		_carry_to_storage(member, agent)
+		return
+	if agent.state != Agent.State.IDLE:
+		return
+	if agent.get_cell() == member.target_cell:
+		member.work_minutes = 0.0
+		_set_state(member, StaffMember.State.WORKING)
+	else:
+		_carry_to_storage(member, agent) # se paró lejos (alguien lo movió): vuelve
+
+
+## Entrega en el almacén: tras `PICKUP_MINUTES` en la celda, mete lo que quepa en el inventario y
+## deja el resto en un montón allí. Si ya no está en un almacén, vuelve a llevarlo.
+func _work_delivering(member: StaffMember, agent: Agent, game_minutes: float) -> void:
+	if not member.has_target or agent.state != Agent.State.IDLE or agent.get_cell() != member.target_cell \
+			or not _is_storage_cell(member.level, member.target_cell):
+		_carry_to_storage(member, agent)
+		return
+	member.work_minutes += game_minutes
+	if member.work_minutes < PICKUP_MINUTES:
+		return
+	_deliver(member, member.target_cell)
+	_after_task(member)
+
+
+## Mete en el inventario lo que lleva hasta llenar la capacidad (las usadas primero, como al
+## recogerlas) y deja el resto en un montón en `cell`. Lo que lleva ya ocupaba sitio, así que solo
+## cuenta lo guardado de verdad.
+func _deliver(member: StaffMember, cell: Vector2i) -> void:
+	var carried: PackedInt32Array = member.carrying
+	member.carrying = PackedInt32Array()
+	var room_left: int = maxi(_inventory.get_capacity() - _inventory.total_items(), 0)
+	for condition: BuildItem.Condition in [BuildItem.Condition.USED, BuildItem.Condition.NEW]:
+		for kind in range(BuildItem.KIND_COUNT):
+			var amount: int = carried[Inventory.stock_index(kind as BuildItem.Kind, condition)]
+			var stored: int = mini(amount, room_left)
+			room_left -= stored
+			_inventory.add(kind as BuildItem.Kind, condition, stored)
+			_piles.add(cell, member.level, kind as BuildItem.Kind, condition, amount - stored)
+
+
+## Deja todo lo que lleva en un montón en `cell` (no se pierde nada).
+func _drop_carried(member: StaffMember, cell: Vector2i) -> void:
+	var carried: PackedInt32Array = member.carrying
+	member.carrying = PackedInt32Array()
+	if _sum(carried) == 0:
+		return
+	for kind in range(BuildItem.KIND_COUNT):
+		for condition in range(BuildItem.CONDITION_COUNT):
+			var amount: int = carried[Inventory.stock_index(kind as BuildItem.Kind, condition as BuildItem.Condition)]
+			_piles.add(cell, member.level, kind as BuildItem.Kind, condition as BuildItem.Condition, amount)
+
+
+## Deja lo que lleva donde está su agente (o, si ya no tiene, en la entrada por la que llegó).
+func _drop_carried_at_body(member: StaffMember) -> void:
+	if _carried_count(member) == 0:
+		return
+	var agent: Agent = _agents.get_agent(member.agent_id)
+	_drop_carried(member, agent.get_cell() if agent != null else member.entrance_cell)
+
+
+func _carried_count(member: StaffMember) -> int:
+	return member.carried_items()
+
+
+static func _sum(counts: PackedInt32Array) -> int:
+	var total: int = 0
+	for amount: int in counts:
+		total += amount
+	return total
+
+
+func _on_capacity_changed(_capacity: int) -> void:
+	_assign_dirty = true
 
 
 # --- Entrar y salir de turno ---------------------------------------------------------------
@@ -502,6 +729,7 @@ func _resume_shift(member: StaffMember) -> void:
 ## Sale del hotel: suelta la tarea, pierde el agente (si aún existe, se quita) y pasa a OFF_DUTY.
 func _go_off_duty(member: StaffMember) -> void:
 	_release_job(member)
+	_drop_carried_at_body(member)
 	var agent_id: int = member.agent_id
 	# Se olvida el agente antes de quitarlo, para que `_on_agent_removed` no lo trate otra vez.
 	member.agent_id = 0
@@ -563,6 +791,8 @@ func _on_agent_removed(agent: Agent) -> void:
 		return
 	var member: StaffMember = get_member_by_agent(agent.id)
 	if member != null:
+		# El agente ya no está en el registro: lo que llevaba queda donde estaba.
+		_drop_carried(member, agent.get_cell())
 		_go_off_duty(member)
 
 
@@ -634,10 +864,10 @@ func serialize() -> Dictionary:
 
 
 ## Sustituye al personal por el guardado (el reloj, el mapa, las habitaciones, los dormitorios
-## sucios, los agentes y los huéspedes ya deben estar restaurados). No emite señales propias: se
-## usa sobre un estado recién creado. Un tipo de empleado que ya no existe es un error, porque sin
-## él no puede trabajar. Al final rehace el tablón (con las tareas de los dormitorios sucios) y
-## vuelve a reservar la tarea de cada empleado.
+## sucios, los montones, los agentes y los huéspedes ya deben estar restaurados). No emite señales
+## propias: se usa sobre un estado recién creado. Un tipo de empleado que ya no existe es un error,
+## porque sin él no puede trabajar. Al final rehace el tablón (con las tareas de los dormitorios
+## sucios y de los montones) y vuelve a reservar la tarea de cada empleado.
 func restore(data: Dictionary, reader: SaveReader) -> void:
 	_members.clear()
 	_by_agent.clear()
@@ -720,7 +950,21 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 		reader.fail("%s: 'carrying' debe estar vacío o tener %d cifras" % [where, CARRYING_SLOTS])
 	else:
 		for i in range(carrying.size()):
-			member.carrying.append(reader.as_int(carrying[i], "%s.carrying[%d]" % [where, i], 0))
+			member.carrying.append(reader.as_int(carrying[i], "%s.carrying[%d]" % [where, i], 0, BuildItem.MAX_STOCK))
+	var carried: int = _sum(member.carrying)
+	if carried == 0:
+		member.carrying = PackedInt32Array() # todo a cero es no llevar nada
+	# Solo el operario lleva piezas, y solo mientras las lleva (CARRYING, sin tarea: la soltó al
+	# recogerlas) o las entrega (WORKING sin tarea).
+	if member.state == StaffMember.State.CARRYING and carried == 0:
+		reader.fail("%s: lleva piezas al almacén sin llevar ninguna" % where)
+	if carried > 0:
+		if type.job != Job.Kind.HAUL:
+			reader.fail("%s: solo el operario lleva piezas" % where)
+		if member.state != StaffMember.State.CARRYING and member.state != StaffMember.State.WORKING:
+			reader.fail("%s: lleva piezas en un estado en que no puede llevarlas (%d)" % [where, member.state])
+		if member.job_kind >= 0:
+			reader.fail("%s: con piezas en la mano no puede tener tarea" % where)
 	if member.job_kind >= 0 and member.job_kind != type.job:
 		reader.fail("%s: su tarea no es de las que hace su puesto (%s)" % [where, type.display_name])
 	if member.job_kind >= 0 and (member.state == StaffMember.State.OFF_DUTY \

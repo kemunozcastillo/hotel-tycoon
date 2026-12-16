@@ -17,6 +17,7 @@ var room_overlay: RoomOverlay
 var cursor: CellCursor
 var entrance_layer: EntranceLayer
 var agents_layer: AgentsLayer
+var piles_layer: PilesLayer
 var agent_info_panel: AgentInfoPanel
 var shape_preview: ShapePreview
 var build_controller: BuildController
@@ -69,6 +70,10 @@ func _build() -> void:
 	agents_layer = AgentsLayer.new()
 	add_child(agents_layer)
 	agents_layer.setup(state.agents, state.guests, state.staff, level_view.get_entities_root())
+
+	piles_layer = PilesLayer.new()
+	add_child(piles_layer)
+	piles_layer.setup(state.piles, level_view.get_entities_root(), LEVEL)
 
 	shape_preview = ShapePreview.new()
 	add_child(shape_preview)
@@ -168,7 +173,7 @@ func _build() -> void:
 
 	inventory_panel = InventoryPanel.new()
 	hud.add_child(inventory_panel)
-	inventory_panel.setup(state.inventory, state.economy, state.rules, state.storage)
+	inventory_panel.setup(state.inventory, state.economy, state.rules, state.storage, state.piles, state.staff)
 
 	# Personal: el panel (botón «Personal» o tecla P) y el editor de horario. Los rechazos de la
 	# simulación salen como avisos.

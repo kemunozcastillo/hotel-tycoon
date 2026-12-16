@@ -10,6 +10,8 @@ var clock: GameClock
 var rules: EconomyRules
 var ledger: Ledger
 var inventory: Inventory
+## Montones de piezas en el suelo, camino del almacén (solo se llenan con personal exigido).
+var piles: PiecePiles
 var pieces: PlacedPieces
 var room_types: RoomTypeCatalog
 var rooms: RoomRegistry
@@ -41,6 +43,7 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	rules = economy_rules if economy_rules != null else EconomyRules.without_costs()
 	ledger = Ledger.new(rules.start_money, clock)
 	inventory = Inventory.new()
+	piles = PiecePiles.new()
 	pieces = PlacedPieces.new(grid, clock, rules)
 	build = BuildCommands.new(grid, rules, ledger, inventory, pieces)
 	room_types = catalog if catalog != null else RoomTypeCatalog.load_default()
@@ -50,18 +53,29 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	entrances = EntrancePoints.new(grid)
 	guests = GuestRegistry.new(grid, agents, rooms, entrances)
 	spawner = GuestSpawner.new(guests)
-	economy = Economy.new(rules, ledger, inventory, rooms, room_types, grid, guests, clock)
+	economy = Economy.new(rules, ledger, inventory, rooms, room_types, grid, guests, clock, piles)
 	storage = StorageCapacity.new(rooms, room_types, grid)
 	staff_rules = p_staff_rules if p_staff_rules != null else StaffRules.not_required()
 	jobs = JobBoard.new()
-	job_sources = JobSources.new(jobs, rooms, guests, grid)
+	job_sources = JobSources.new(jobs, rooms, guests, grid, piles)
 	staff = StaffRegistry.new(grid, agents, rooms, entrances, guests, jobs, job_sources, clock,
 			staff_rules, rules, ledger)
+	staff.set_hauling(piles, inventory, storage)
 	# Con personal exigido, el check-in necesita a alguien en el mostrador.
 	if staff_rules.staff_required:
 		guests.desk_staffed = staff.is_desk_staffed
 	# Con personal exigido, un dormitorio usado queda sucio hasta que alguien lo limpie.
 	guests.dirties_rooms = staff_rules.staff_required
+	# Con personal exigido, «Guardar» deja las piezas en un montón que ya ocupa sitio en el almacén.
+	if staff_rules.staff_required:
+		# La clave de un montón (`PiecePiles.key`) solo distingue celdas hasta KEY_SPAN por eje: en un
+		# mapa mayor dos montones compartirían clave sin avisar. (Al cargar nunca pasa:
+		# SaveGame.MAX_MAP_SIDE no es mayor.)
+		if not PiecePiles.fits_map(map_size):
+			push_error("GameState: un mapa de %s no cabe en las claves de los montones" % str(map_size))
+			assert(false, "mapa demasiado grande para los montones")
+		build.pile_sink = piles
+		inventory.in_transit_provider = _pieces_in_transit
 	if rules.limited_storage:
 		inventory.capacity_provider = storage.get_capacity
 
@@ -77,6 +91,11 @@ static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: St
 	for cell: Vector2i in TerrainGenerator.arrival_cells(state.grid.size):
 		state.entrances.add(cell, 0)
 	return state
+
+
+## Las piezas camino del almacén: las de los montones y las que llevan los operarios en la mano.
+func _pieces_in_transit() -> int:
+	return piles.total_items() + staff.carried_items()
 
 
 ## Avanza la simulación con el tiempo real transcurrido (en segundos).

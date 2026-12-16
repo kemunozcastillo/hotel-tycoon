@@ -238,7 +238,7 @@ Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/t
   coste, fondos insuficientes, demoler), el inventario (V, I, almacén y su capacidad, guardar,
   reutilizar gratis, vender, derribar el almacén), guardar y cargar (F5, F9, Mayús+F9, archivo roto,
   autoguardado; usa `user://test_saves` vía `main.save_directory`) y
-  reloj. Admite hasta veintiocho rutas de PNG tras `--` (en el orden en que las guarda cada
+  reloj. Admite hasta veintinueve rutas de PNG tras `--` (en el orden en que las guarda cada
   comprobación; ver las llamadas `_save_args`). La escena real tiene economía activa, así que
   la comprobación del dinero fija un saldo de prueba y deja fondos de sobra al terminar para las
   demás.

@@ -83,8 +83,8 @@ func add_ground_overlay(node: Node2D) -> void:
 	move_child(node, _entities.get_index())
 
 
-## Nodo donde van las entidades (agentes): se ordenan por la Y de su posición junto con las
-## paredes. Su posición debe ser el punto de los pies sobre el suelo.
+## Nodo donde van las entidades (agentes y montones): se ordenan por la Y de su posición junto con
+## las paredes. Su posición debe ser el punto de los pies sobre el suelo.
 func get_entities_root() -> Node2D:
 	return _entities
 

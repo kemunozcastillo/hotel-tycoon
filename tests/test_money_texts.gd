@@ -184,3 +184,42 @@ func test_stock_row_text_and_rows_use_sale_values() -> void:
 	assert_true(text.contains("×2"))
 	assert_true(text.contains("usadas"))
 	assert_true(text.contains(MoneyTexts.format(rows[1]["value"])))
+
+
+# --- Montones ----------------------------------------------------------------------------------
+
+func test_pieces_and_pile_lines() -> void:
+	assert_eq(MoneyTexts.pieces_text(1), "1 pieza")
+	assert_eq(MoneyTexts.pieces_text(0), "0 piezas")
+	assert_eq(MoneyTexts.pieces_text(8), "8 piezas")
+	assert_eq(MoneyTexts.piles_line(5), "En montones: 5 piezas (esperando al operario)")
+	assert_eq(MoneyTexts.piles_line(1), "En montones: 1 pieza (esperando al operario)")
+	assert_eq(MoneyTexts.carried_line(3), "En manos del operario: 3 piezas")
+
+
+func test_inventory_panel_shows_and_sells_the_piles() -> void:
+	var rules := EconomyRules.new()
+	rules.start_money = 1000
+	rules.limited_storage = true
+	var state: GameState = HotelFixture.build(0, 1, false, rules, HotelFixture.staffed_rules())
+	var panel := InventoryPanel.new()
+	panel.setup(state.inventory, state.economy, state.rules, state.storage, state.piles, state.staff)
+	panel.set_open(true)
+	assert_true(panel.get_sell_piles_button() == null, "sin montones no hay botón")
+	assert_false(panel.get_plain_text().contains("En montones"))
+	state.piles.add(Vector2i(4, 12), 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 3)
+	state.piles.add(Vector2i(6, 12), 0, BuildItem.Kind.WALL, BuildItem.Condition.USED, 2)
+	var text: String = panel.get_plain_text()
+	assert_true(text.contains("En montones: 5 piezas (esperando al operario)"), text)
+	assert_true(text.contains("Capacidad: 5 / 0"), "los montones ya ocupan sitio: " + text)
+	var button: Button = panel.get_sell_piles_button()
+	assert_true(button != null and button.text == "Vender montones", "con montones, el botón")
+	var balance: int = state.ledger.balance
+	if button != null:
+		button.pressed.emit()
+	assert_eq(state.piles.total_items(), 0, "vende los montones")
+	assert_eq(state.ledger.balance, balance + 3 * rules.sale_value(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW)
+			+ 2 * rules.sale_value(BuildItem.Kind.WALL, BuildItem.Condition.USED))
+	assert_false(panel.get_plain_text().contains("En montones"), "y la línea desaparece")
+	assert_true(panel.get_sell_piles_button() == null)
+	panel.free()

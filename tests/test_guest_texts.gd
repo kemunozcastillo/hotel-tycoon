@@ -94,3 +94,23 @@ func test_hotel_summary_matches_a_real_state() -> void:
 func test_room_occupancy_line() -> void:
 	assert_eq(RoomTexts.occupancy_line(0), "Libre")
 	assert_eq(RoomTexts.occupancy_line(4), "Ocupado por el huésped 4")
+
+
+func test_piles_waiting_text() -> void:
+	assert_eq(GuestTexts.piles_waiting_text(0), "", "sin montones no dice nada")
+	assert_eq(GuestTexts.piles_waiting_text(1), "1 pieza esperando al operario")
+	assert_eq(GuestTexts.piles_waiting_text(12), "12 piezas esperando al operario")
+
+
+func test_status_label_shows_the_pieces_waiting_for_the_handyman() -> void:
+	var state: GameState = HotelFixture.build(1, 1, false, null, HotelFixture.staffed_rules())
+	var label := HotelStatusLabel.new()
+	label.setup(state, 0)
+	assert_false(label.text.contains("esperando al operario"), label.text)
+	state.piles.add(Vector2i(4, 12), 0, BuildItem.Kind.WALL, BuildItem.Condition.USED, 3)
+	label._refresh()
+	assert_true(label.text.contains("\n3 piezas esperando al operario"), label.text)
+	state.economy.sell_piles()
+	label._refresh()
+	assert_false(label.text.contains("esperando al operario"), label.text)
+	label.free()

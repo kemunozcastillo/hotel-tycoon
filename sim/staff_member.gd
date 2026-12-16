@@ -51,3 +51,11 @@ func _init(p_id: int, p_type_id: StringName, p_name: String, p_schedule: StaffSc
 ## true si tiene una tarea reservada.
 func has_job() -> bool:
 	return job_kind >= 0
+
+
+## Cuántas piezas lleva en la mano.
+func carried_items() -> int:
+	var total: int = 0
+	for amount: int in carrying:
+		total += amount
+	return total

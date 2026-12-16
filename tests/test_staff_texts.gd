@@ -45,16 +45,48 @@ func test_one_text_per_working_state() -> void:
 	assert_eq(StaffTexts.state_text(member, state.staff), "Sale de turno")
 
 
-func test_generic_texts_for_other_jobs() -> void:
+func test_generic_texts_without_a_known_job() -> void:
 	var state := _hotel()
 	var member: StaffMember = _member(state)
 	member.state = StaffMember.State.GOING_TO_JOB
-	member.job_kind = Job.Kind.HAUL
+	member.job_kind = -1
 	assert_eq(StaffTexts.state_text(member, state.staff), "Va a su tarea")
 	member.state = StaffMember.State.WORKING
 	assert_eq(StaffTexts.state_text(member, state.staff), "Trabajando")
 	member.state = StaffMember.State.CARRYING
-	assert_eq(StaffTexts.state_text(member, state.staff), "Lleva piezas al almacén")
+	assert_eq(StaffTexts.state_text(member, state.staff), "Lleva piezas al almacén", "sin piezas contadas")
+
+
+## `carrying` con `amount` piezas en una sola casilla (suelos nuevos).
+func _carrying(amount: int) -> PackedInt32Array:
+	var counts := PackedInt32Array()
+	counts.resize(StaffRegistry.CARRYING_SLOTS)
+	counts[Inventory.stock_index(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW)] = amount
+	return counts
+
+
+func test_hauling_texts_follow_the_trip() -> void:
+	var state := _hotel()
+	var member: StaffMember = state.staff.hire(&"handyman")
+	member.job_kind = Job.Kind.HAUL
+	member.job_ref = PiecePiles.key(Vector2i(4, 12), 0)
+	member.state = StaffMember.State.GOING_TO_JOB
+	assert_eq(StaffTexts.state_text(member, state.staff), "Va a recoger un montón")
+	member.state = StaffMember.State.WORKING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Recoge piezas", "en el montón, con la tarea")
+	# Recogido: suelta la tarea y lleva las piezas.
+	member.job_kind = -1
+	member.job_ref = 0
+	member.carrying = _carrying(8)
+	member.state = StaffMember.State.CARRYING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Lleva 8 piezas al almacén")
+	assert_true(StaffTexts.describe(member, state.staff, state.staff_rules).contains("Lleva 8 piezas al almacén"))
+	member.carrying = _carrying(1)
+	assert_eq(StaffTexts.state_text(member, state.staff), "Lleva 1 pieza al almacén")
+	member.state = StaffMember.State.WORKING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Guarda piezas", "en el almacén, sin tarea y con piezas")
+	member.carrying = PackedInt32Array()
+	assert_eq(StaffTexts.state_text(member, state.staff), "Trabajando", "sin tarea ni piezas")
 
 
 func test_cannot_arrive_without_entrance() -> void:

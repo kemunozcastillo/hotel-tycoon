@@ -18,6 +18,9 @@ const APRON_COLOR: Color = Color(0.96, 0.96, 0.98)
 const BUCKET_COLOR: Color = Color(0.55, 0.62, 0.7)
 const BUCKET_WATER_COLOR: Color = Color(0.4, 0.75, 0.95)
 const BODY_SIZE: Vector2 = Vector2(10, 15)
+## Base de la caja que lleva el operario (delante del cuerpo, a la altura de las manos) y su escala.
+const CARRIED_CRATE_BASE: Vector2 = Vector2(0, -4)
+const CARRIED_CRATE_SCALE: float = 0.8
 const HEAD_RADIUS: float = 4.5
 
 var agent: Agent
@@ -54,8 +57,9 @@ func _process(_delta: float) -> void:
 
 
 ## 0 = agente normal, 1 = huésped, 2 = huésped de viaje (llegando o yéndose, con maleta),
-## 3 = recepcionista, 4 = limpieza, 5 = operario, 6 = limpieza fregando (con cubo). Un empleado despedido que aún sale andando ya no
-## tiene ficha: se dibuja como un agente normal.
+## 3 = recepcionista, 4 = limpieza, 5 = operario, 6 = limpieza fregando (con cubo), 7 = operario con
+## piezas en la mano (con una caja). Un empleado despedido que aún sale andando ya no tiene ficha: se
+## dibuja como un agente normal.
 func _look() -> int:
 	var member: StaffMember = _staff.get_member_by_agent(agent.id)
 	if member != null:
@@ -69,7 +73,8 @@ func _look() -> int:
 							and member.job_kind == Job.Kind.CLEAN
 					return 6 if scrubbing else 4
 				Job.Kind.HAUL:
-					return 5
+					# `carrying` solo deja de estar vacío mientras lleva algo.
+					return 5 if member.carrying.is_empty() else 7
 		return 0
 	var guest: Guest = _guests.get_guest_by_agent(agent.id)
 	if guest == null:
@@ -113,7 +118,8 @@ func _draw() -> void:
 		draw_string(font, head_center + Vector2(-3, -9), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, BLOCKED_COLOR)
 
 
-## Detalles del uniforme: chaleco y pajarita (recepción), delantal (limpieza) o casco (operario).
+## Detalles del uniforme: chaleco y pajarita (recepción), delantal (limpieza) o casco (operario, con
+## una caja si lleva piezas).
 func _draw_uniform(body_rect: Rect2, head_center: Vector2) -> void:
 	match _last_look:
 		3:
@@ -132,10 +138,13 @@ func _draw_uniform(body_rect: Rect2, head_center: Vector2) -> void:
 				draw_rect(bucket, BUCKET_COLOR)
 				draw_rect(bucket, OUTLINE_COLOR, false, 1.0)
 				draw_line(bucket.position + Vector2(0, 0.5), bucket.position + Vector2(7, 0.5), BUCKET_WATER_COLOR, 2.0)
-		5:
+		5, 7:
 			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS - 1.0, -HEAD_RADIUS - 1.0), Vector2(HEAD_RADIUS * 2.0 + 2.0, 3.0)), HELMET_COLOR)
 			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS + 0.5, -HEAD_RADIUS - 3.5), Vector2(HEAD_RADIUS * 2.0 - 1.0, 3.0)), HELMET_COLOR)
 			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS - 1.0, -HEAD_RADIUS - 1.0), Vector2(HEAD_RADIUS * 2.0 + 2.0, 3.0)), OUTLINE_COLOR, false, 1.0)
+			if _last_look == 7:
+				# La caja con las piezas, delante del cuerpo (como las de los montones).
+				PilesLayer.draw_crate(self, CARRIED_CRATE_BASE, CARRIED_CRATE_SCALE)
 
 
 ## El color de la ropa: el del tipo para un empleado y, si no, uno estable por agente (derivado de

@@ -10,6 +10,8 @@ enum RemovalMode { SELL, STORE }
 
 ## "Sin límite" para la capacidad.
 const UNLIMITED: int = 2147483647
+## Cuántas casillas tiene un recuento por tipo y estado (ver `stock_index`).
+const SLOT_COUNT: int = BuildItem.KIND_COUNT * BuildItem.CONDITION_COUNT
 
 ## Cambió alguna existencia.
 signal stock_changed
@@ -26,12 +28,16 @@ var removal_mode: Inventory.RemovalMode = RemovalMode.SELL:
 ## Gancho del almacén: Callable() -> int con cuántas piezas caben en total (un fondo compartido
 ## por todos los tipos de pieza; lo da `StorageCapacity`). Vacío = sin límite.
 var capacity_provider: Callable = Callable()
+## Gancho de lo que está en camino al almacén: Callable() -> int con cuántas piezas hay en montones
+## o en manos de operarios (con personal exigido). Ocupan sitio aunque aún no estén aquí, así nunca
+## hay más piezas en camino que sitio. Vacío = nada en camino.
+var in_transit_provider: Callable = Callable()
 
 var _stock: PackedInt32Array = PackedInt32Array()
 
 
 func _init() -> void:
-	_stock.resize(BuildItem.KIND_COUNT * BuildItem.CONDITION_COUNT)
+	_stock.resize(SLOT_COUNT)
 
 
 func count(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
@@ -50,6 +56,13 @@ func total_items() -> int:
 	return sum
 
 
+## Las piezas que ocupan sitio en el almacén: las guardadas más las que están en camino.
+func occupied_items() -> int:
+	if not in_transit_provider.is_valid():
+		return total_items()
+	return total_items() + maxi(int(in_transit_provider.call()), 0)
+
+
 ## Cuántas piezas caben en total (UNLIMITED si no hay `capacity_provider`).
 func get_capacity() -> int:
 	if not capacity_provider.is_valid():
@@ -57,10 +70,11 @@ func get_capacity() -> int:
 	return maxi(int(capacity_provider.call()), 0)
 
 
-## Cuántas piezas más caben, del tipo que sean. Con más existencias que capacidad (por ejemplo,
-## tras derribar el almacén) es 0: no se pierde nada, solo no se puede guardar más.
+## Cuántas piezas más caben, del tipo que sean (lo que está en camino ya cuenta). Con más piezas
+## que capacidad (por ejemplo, tras derribar el almacén) es 0: no se pierde nada, solo no se puede
+## guardar más.
 func capacity_left() -> int:
-	return maxi(get_capacity() - total_items(), 0)
+	return maxi(get_capacity() - occupied_items(), 0)
 
 
 func can_store(amount: int = 1) -> bool:
@@ -94,8 +108,14 @@ func take_for_building(kind: BuildItem.Kind) -> int:
 	return -1
 
 
-func _index(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
+## La casilla de un recuento por tipo y estado (un PackedInt32Array de SLOT_COUNT). La usan
+## también los montones (`PiecePiles`), así que sus recuentos se leen igual que los de aquí.
+static func stock_index(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
 	return kind * BuildItem.CONDITION_COUNT + condition
+
+
+func _index(kind: BuildItem.Kind, condition: BuildItem.Condition) -> int:
+	return stock_index(kind, condition)
 
 
 # --- Guardado -----------------------------------------------------------------------------------

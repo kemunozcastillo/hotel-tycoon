@@ -5,6 +5,11 @@ extends TestCase
 const TEST_DIR: String = "user://test_saves"
 const RECEPTIONIST: StringName = &"receptionist"
 const CLEANER: StringName = &"cleaner"
+const HANDYMAN: StringName = &"handyman"
+## Almacén del escenario con personal (puerta al norte de (22,9)) y montón que el operario va
+## llevando: al guardar tiene piezas en la mano y aún queda montón.
+const STAFFED_STORAGE_RECT: Rect2i = Rect2i(Vector2i(22, 9), Vector2i(3, 3))
+const STAFFED_PILE_CELL: Vector2i = Vector2i(14, 11)
 ## Estancia máxima en el escenario con limpiadora: corta, para que haya dormitorios sucios.
 const SHORT_STAY_MINUTES: float = 15.0
 ## Reflejo de la recepción del hotel de prueba ((8,2), 4x3, puerta al oeste de (8,3)) respecto a la
@@ -37,8 +42,9 @@ func _busy_hotel(seed_value: int = 5, with_staff: bool = true) -> GameState:
 
 ## Hotel con personal exigido, dos recepciones a la misma distancia de la entrada (la del hotel de
 ## prueba y su reflejo al otro lado de la fila de la entrada), tres dormitorios, dos recepcionistas
-## con horarios distintos (la primera trabaja de 08 a 11 el lunes y el segundo de 08 a 16) y una
-## limpiadora. Las estancias se acortan (`_shorten_stays`) para que haya dormitorios sucios que
+## con horarios distintos (la primera trabaja de 08 a 11 el lunes y el segundo de 08 a 16), una
+## limpiadora y un operario que lleva a un almacén un montón de 200 piezas (150 suelos nuevos y 50
+## paredes usadas). Las estancias se acortan (`_shorten_stays`) para que haya dormitorios sucios que
 ## limpiar. Se juega hasta las 10:30, así que el turno de la primera acaba en la partida cargada.
 func _staffed_hotel(seed_value: int = 7) -> GameState:
 	var state := HotelFixture.build(0, seed_value, true, _rules(), HotelFixture.staffed_rules())
@@ -55,6 +61,12 @@ func _staffed_hotel(seed_value: int = 7) -> GameState:
 	state.staff.hire(RECEPTIONIST)
 	assert_true(state.staff.set_hours(early.id, 0, 11, 16, false), "la primera trabaja de 08 a 11")
 	state.staff.hire(CLEANER)
+	state.build.build_room(STAFFED_STORAGE_RECT, 0)
+	state.build.place_door(Edge.from_side(STAFFED_STORAGE_RECT.position, Edge.Side.NORTH), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(STAFFED_STORAGE_RECT.position, 0).id, &"storage")
+	state.piles.add(STAFFED_PILE_CELL, 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 150)
+	state.piles.add(STAFFED_PILE_CELL, 0, BuildItem.Kind.WALL, BuildItem.Condition.USED, 50)
+	state.staff.hire(HANDYMAN)
 	for i in range(1500): # 150 minutos
 		state.tick(0.1)
 		_shorten_stays(state)
@@ -151,8 +163,9 @@ func test_a_loaded_game_continues_exactly_like_the_original() -> void:
 func test_a_loaded_game_with_staff_continues_exactly_like_the_original() -> void:
 	var state := _staffed_hotel()
 	var members: Array[StaffMember] = state.staff.get_members()
-	assert_eq(members.size(), 3)
+	assert_eq(members.size(), 4)
 	var cleaner: StaffMember = members[2]
+	var handyman: StaffMember = members[3]
 	for member: StaffMember in members.slice(0, 2):
 		assert_true(member.has_job() and member.job_kind == Job.Kind.DESK, "%s tiene un mostrador" % member.name)
 	assert_true(members[0].job_ref != members[1].job_ref, "uno en cada recepción")
@@ -161,11 +174,19 @@ func test_a_loaded_game_with_staff_continues_exactly_like_the_original() -> void
 	assert_true(cleaner.job_kind == Job.Kind.CLEAN and cleaner.state == StaffMember.State.WORKING,
 			"la limpiadora está limpiando al guardar (estado %d)" % cleaner.state)
 	assert_true(cleaner.work_minutes > 0.0, "con la limpieza a medias")
+	assert_eq(handyman.state, StaffMember.State.CARRYING, "el operario lleva piezas al guardar")
+	assert_true(state.staff.carried_items() > 0 and state.piles.total_items() > 0, "y aún queda montón")
+	var stored_before: int = state.inventory.total_items()
+	assert_true(stored_before > 0, "ya ha hecho algún viaje")
 	var loaded: GameState = _reload(state)
 	assert_true(_text(loaded) == _text(state), "recién cargada: " + _diff(_text(state), _text(loaded)))
 	assert_true(loaded.staff_rules.staff_required, "la partida cargada sigue exigiendo personal")
 	assert_eq(loaded.guests.cleanliness.get_dirty_ids(), state.guests.cleanliness.get_dirty_ids())
-	for member: StaffMember in members:
+	assert_eq(loaded.piles.contents(STAFFED_PILE_CELL, 0), state.piles.contents(STAFFED_PILE_CELL, 0))
+	assert_eq(loaded.staff.get_member(handyman.id).carrying, handyman.carrying, "con lo que llevaba en la mano")
+	assert_eq(loaded.inventory.occupied_items(), state.inventory.occupied_items())
+	assert_eq(loaded.jobs.get_jobs(Job.Kind.HAUL).size(), 1, "el montón vuelve a tener su tarea")
+	for member: StaffMember in members.slice(0, 3):
 		var job: Job = state.jobs.reserved_job_of(member.id)
 		var twin: Job = loaded.jobs.reserved_job_of(member.id)
 		assert_true(twin != null, "%s vuelve a tener su tarea reservada" % member.name)
@@ -186,6 +207,7 @@ func test_a_loaded_game_with_staff_continues_exactly_like_the_original() -> void
 		if step % 10 == 9:
 			assert_true(_text(loaded) == _text(state), "paso %d: siguen idénticas: %s" % [step, _diff(_text(state), _text(loaded))])
 	assert_true(cleaned >= 2, "la limpiadora sigue limpiando en la partida cargada (%d)" % cleaned)
+	assert_true(loaded.inventory.total_items() >= stored_before + 50, "el operario sigue llevando piezas al almacén")
 	assert_eq(loaded.staff.get_member(members[0].id).state, StaffMember.State.OFF_DUTY, "su turno acabó a las 11")
 	assert_true(loaded.staff.get_member(members[1].id).has_job(), "el otro sigue en un mostrador")
 	assert_eq(loaded.ledger.balance, state.ledger.balance)
@@ -387,6 +409,108 @@ func test_a_dirty_room_that_no_longer_exists_is_dropped_with_a_warning() -> void
 	assert_true(result.warnings.size() == 1 and result.warnings[0].contains("999"), str(result.warnings))
 
 
+## Un hotel de prueba con personal exigido, un almacén, un montón de 14 piezas (una puerta usada) y
+## un operario que acaba de recoger las primeras 10 y las lleva al almacén.
+func _hauling_hotel() -> GameState:
+	var state := HotelFixture.build(0, 1, false, _rules(), HotelFixture.staffed_rules())
+	state.build.build_room(STAFFED_STORAGE_RECT, 0)
+	state.build.place_door(Edge.from_side(STAFFED_STORAGE_RECT.position, Edge.Side.NORTH), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(STAFFED_STORAGE_RECT.position, 0).id, &"storage")
+	state.piles.add(STAFFED_PILE_CELL, 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 13)
+	state.piles.add(STAFFED_PILE_CELL, 0, BuildItem.Kind.DOOR, BuildItem.Condition.USED, 1)
+	var member: StaffMember = state.staff.hire(HANDYMAN)
+	assert_true(HotelFixture.run_until(state,
+			func() -> bool: return member.state == StaffMember.State.CARRYING, 40.0) >= 0.0,
+			"el operario recoge el montón")
+	HotelFixture.run(state, 1.0)
+	return state
+
+
+func test_piles_and_a_carrying_handyman_continue_identically() -> void:
+	var state := _hauling_hotel()
+	var member: StaffMember = state.staff.get_members()[0]
+	var data: Dictionary = SaveGame.serialize(state)
+	var piles: Array = (data["piles"] as Dictionary)["cells"]
+	assert_eq(piles.size(), 1, "un montón")
+	assert_eq((piles[0] as Dictionary)["cell"], SaveReader.vec2i_data(STAFFED_PILE_CELL))
+	assert_eq(state.piles.total_items(), 4)
+	assert_eq(state.staff.carried_items(), 10, "la puerta usada va en la mano (las usadas primero)")
+	var loaded: GameState = _reload(state)
+	assert_true(_text(loaded) == _text(state), "recién cargada: " + _diff(_text(state), _text(loaded)))
+	var twin: StaffMember = loaded.staff.get_member(member.id)
+	assert_eq(twin.state, StaffMember.State.CARRYING)
+	assert_eq(twin.carrying, member.carrying)
+	assert_eq(loaded.piles.contents(STAFFED_PILE_CELL, 0), state.piles.contents(STAFFED_PILE_CELL, 0))
+	assert_eq(loaded.inventory.occupied_items(), 14, "lo que está en camino sigue ocupando sitio")
+	HotelFixture.run(state, 30.0)
+	HotelFixture.run(loaded, 30.0)
+	assert_true(_text(loaded) == _text(state), "tras 30 min: " + _diff(_text(state), _text(loaded)))
+	assert_eq(loaded.inventory.total_items(), 14, "lo lleva todo al almacén")
+	assert_eq(loaded.inventory.count(BuildItem.Kind.DOOR, BuildItem.Condition.USED), 1, "la usada sigue usada")
+
+
+func test_without_staff_required_the_piles_section_is_empty() -> void:
+	var data: Dictionary = SaveGame.serialize(_busy_hotel())
+	assert_eq(data["piles"], {"cells": []})
+	for row: Dictionary in (data["staff"] as Dictionary)["members"]:
+		assert_eq(row["carrying"], [], "nadie lleva nada")
+
+
+func test_broken_piles_are_rejected() -> void:
+	var good: Dictionary = JSON.parse_string(_text(_hauling_hotel()))
+	var broken: Dictionary = good.duplicate(true)
+	_first_pile(broken)["cell"] = [HotelFixture.MAP_SIZE.x, 0]
+	_expect_rejected_with(broken, "fuera del mapa", "un montón fuera del mapa")
+	broken = good.duplicate(true)
+	_first_pile(broken)["level"] = 3
+	_expect_rejected_with(broken, "nivel", "un montón en un nivel que no existe")
+	broken = good.duplicate(true)
+	(_first_pile(broken)["counts"] as Array)[0] = -1
+	_expect_rejected_with(broken, "counts[0]", "una cifra negativa")
+	broken = good.duplicate(true)
+	(_first_pile(broken)["counts"] as Array).append(0)
+	_expect_rejected_with(broken, "cifras", "cifras de más")
+	broken = good.duplicate(true)
+	var counts: Array = _first_pile(broken)["counts"]
+	for i in range(counts.size()):
+		counts[i] = 0
+	_expect_rejected_with(broken, "vacío", "un montón vacío")
+	broken = good.duplicate(true)
+	var cells: Array = (broken["piles"] as Dictionary)["cells"]
+	cells.append((cells[0] as Dictionary).duplicate(true))
+	_expect_rejected_with(broken, "ya hay un montón", "dos montones en la misma celda")
+
+
+func test_carrying_must_match_the_state() -> void:
+	var good: Dictionary = JSON.parse_string(_text(_hauling_hotel()))
+	assert_eq(int(_first_member(good)["state"]), StaffMember.State.CARRYING)
+	var broken: Dictionary = good.duplicate(true)
+	var member: Dictionary = _first_member(broken)
+	var carrying: Array = member["carrying"]
+	for i in range(carrying.size()):
+		carrying[i] = 0
+	_expect_rejected_with(broken, "sin llevar ninguna", "CARRYING con las manos vacías")
+	broken = good.duplicate(true)
+	_first_member(broken)["carrying"] = []
+	_expect_rejected_with(broken, "sin llevar ninguna", "CARRYING sin cifras")
+	broken = good.duplicate(true)
+	member = _first_member(broken)
+	member["state"] = StaffMember.State.OFF_DUTY
+	member["agent_id"] = 0
+	_expect_rejected_with(broken, "no puede llevarlas", "fuera de turno con piezas en la mano")
+	broken = good.duplicate(true)
+	(_first_member(broken)["carrying"] as Array)[0] = -3
+	_expect_rejected_with(broken, "carrying[0]", "una cifra negativa en la mano")
+	# Una recepcionista no lleva piezas.
+	var desk: Dictionary = JSON.parse_string(_text(_busy_hotel()))
+	_first_member(desk)["carrying"] = [1, 0, 0, 0, 0, 0]
+	_expect_rejected_with(desk, "solo el operario", "una recepcionista con piezas")
+
+
+func _first_pile(data: Dictionary) -> Dictionary:
+	return ((data["piles"] as Dictionary)["cells"] as Array)[0] as Dictionary
+
+
 # --- Archivos rotos ----------------------------------------------------------------------------------
 
 func _expect_rejected(data: Dictionary, why: String) -> void:
@@ -464,6 +588,9 @@ func test_broken_sections_are_rejected() -> void:
 	broken = good.duplicate(true)
 	broken.erase("piles")
 	_expect_rejected(broken, "falta la sección de montones")
+	broken = good.duplicate(true)
+	(broken["piles"] as Dictionary).erase("cells")
+	_expect_rejected(broken, "faltan las celdas de los montones")
 	broken = good.duplicate(true)
 	(broken["cleanliness"] as Dictionary).erase("dirty")
 	_expect_rejected(broken, "faltan los dormitorios sucios")

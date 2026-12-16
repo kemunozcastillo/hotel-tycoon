@@ -2,8 +2,9 @@ class_name SaveGame
 extends RefCounted
 ## Guardar y cargar la partida entera. El archivo es un JSON legible con una `version`; contiene
 ## todo el estado de la simulación (mapa, habitaciones, dinero, inventario, reloj, agentes,
-## huéspedes, personal, dormitorios sucios y el estado de cada generador de azar, para que una
-## partida cargada siga exactamente igual que la original). No contiene las reglas ni los
+## huéspedes, personal (con lo que llevan los operarios en la mano), dormitorios sucios, montones de
+## piezas y el estado de cada generador de azar, para que una partida cargada siga exactamente igual
+## que la original). No contiene las reglas ni los
 ## catálogos de tipos (se leen de data/*.json) ni nada de la vista (cámara, herramienta, paneles).
 ## Tampoco el tablón de tareas del personal: se rehace al cargar y cada empleado guarda cuál tenía.
 ##
@@ -17,7 +18,8 @@ const GAME_ID: String = "hotel-tycoon"
 const SAVE_DIR: String = "user://saves"
 const MANUAL_SLOT: StringName = &"manual"
 const AUTO_SLOT: StringName = &"auto"
-## Lado máximo de mapa que se acepta al cargar (cota de cordura).
+## Lado máximo de mapa que se acepta al cargar (cota de cordura). No puede pasar de
+## `PiecePiles.KEY_SPAN`, o dos montones podrían compartir clave.
 const MAX_MAP_SIDE: int = 256
 ## Categorías del libro hasta la versión 2 (antes de los sueldos y la contratación).
 const V2_LEDGER_CATEGORY_COUNT: int = 6
@@ -54,8 +56,7 @@ static func serialize(state: GameState) -> Dictionary:
 		"economy": state.economy.serialize(),
 		"staff": state.staff.serialize(),
 		"cleanliness": state.guests.cleanliness.serialize(),
-		# Los montones de piezas llegarán con el operario.
-		"piles": {},
+		"piles": state.piles.serialize(),
 	}
 
 
@@ -89,7 +90,7 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 			"last_hour_index": _hour_index_of(migrated),
 		}
 		migrated["cleanliness"] = {"dirty": []}
-		migrated["piles"] = {}
+		migrated["piles"] = {"cells": []}
 		_pad_ledger_days(migrated)
 	return migrated
 
@@ -161,10 +162,11 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	# Los dormitorios sucios, después de las habitaciones (comprueba que existen) y antes del
 	# personal, que rehace con ellos las tareas de limpieza.
 	state.guests.cleanliness.restore(reader.read_dict(data, "cleanliness", "partida"), reader, state.rooms)
-	# El personal, después de las habitaciones, los dormitorios sucios, los agentes y los huéspedes:
-	# rehace con ellos el tablón de tareas.
+	# Los montones, antes del personal, que rehace con ellos las tareas de los operarios.
+	state.piles.restore(reader.read_dict(data, "piles", "partida"), reader, state.grid)
+	# El personal, después de las habitaciones, los dormitorios sucios, los montones, los agentes y
+	# los huéspedes: rehace con ellos el tablón de tareas.
 	state.staff.restore(reader.read_dict(data, "staff", "partida"), reader)
-	reader.read_dict(data, "piles", "partida")
 	state.spawner.restore(reader.read_dict(data, "spawner", "partida"), reader)
 	state.wander.restore(reader.read_dict(data, "wander", "partida"), reader)
 	state.economy.restore(reader.read_dict(data, "economy", "partida"), reader)

@@ -13,6 +13,7 @@ const SEARCH_DAYS: int = 7
 static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
 	var is_desk: bool = member.job_kind == Job.Kind.DESK
 	var is_clean: bool = member.job_kind == Job.Kind.CLEAN
+	var is_haul: bool = member.job_kind == Job.Kind.HAUL
 	match member.state:
 		StaffMember.State.OFF_DUTY:
 			if registry.is_on_shift(member):
@@ -29,6 +30,8 @@ static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
 		StaffMember.State.GOING_TO_JOB:
 			if is_clean:
 				return "Va a limpiar la habitación %d" % member.job_ref
+			if is_haul:
+				return "Va a recoger un montón"
 			return "Va al mostrador" if is_desk else "Va a su tarea"
 		StaffMember.State.WORKING:
 			if is_clean:
@@ -36,8 +39,17 @@ static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
 				# redondeados hacia arriba y sin bajar de 0.
 				var left: int = maxi(ceili(StaffRegistry.CLEAN_MINUTES - member.work_minutes), 0)
 				return "Limpiando la habitación %d (%d min)" % [member.job_ref, left]
+			# El operario trabaja dos veces: en el montón (con la tarea HAUL) y, ya sin tarea, en el
+			# almacén con las piezas en la mano.
+			if is_haul:
+				return "Recoge piezas"
+			if not member.has_job() and member.carried_items() > 0:
+				return "Guarda piezas"
 			return "Atendiendo el mostrador" if is_desk else "Trabajando"
 		StaffMember.State.CARRYING:
+			var carried: int = member.carried_items()
+			if carried > 0:
+				return "Lleva %s al almacén" % MoneyTexts.pieces_text(carried)
 			return "Lleva piezas al almacén"
 		StaffMember.State.LEAVING:
 			return "Sale de turno"

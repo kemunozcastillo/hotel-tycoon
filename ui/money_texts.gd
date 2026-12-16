@@ -108,6 +108,21 @@ static func capacity_text(used: int, capacity: int) -> String:
 	return text
 
 
+## "1 pieza" / "8 piezas".
+static func pieces_text(count: int) -> String:
+	return "%d %s" % [count, "pieza" if count == 1 else "piezas"]
+
+
+## La línea del inventario con lo que hay en montones (ya ocupa sitio en el almacén).
+static func piles_line(count: int) -> String:
+	return "En montones: %s (esperando al operario)" % pieces_text(count)
+
+
+## La línea del inventario con lo que llevan los operarios en la mano (también ocupa sitio).
+static func carried_line(count: int) -> String:
+	return "En manos del operario: %s" % pieces_text(count)
+
+
 ## Aviso cuando una orden se rechaza por falta de dinero.
 static func insufficient_text(required_balance: int, balance: int) -> String:
 	return "Dinero insuficiente: hacen falta %s y hay %s" % [format(required_balance), format(balance)]

@@ -32,6 +32,7 @@ func _initialize() -> void:
 	await _check_wall_modes()
 	await _check_economy()
 	await _check_inventory()
+	await _check_hauling()
 	await _check_exterior()
 	await _check_saves()
 	await _check_clock()
@@ -1127,18 +1128,30 @@ func _check_inventory() -> void:
 	await _frames(3)
 	_check(state.storage.get_capacity() == 48, "el almacén da 48 piezas (%d)" % state.storage.get_capacity())
 
-	# Quitar un suelo recién puesto en modo Guardar: no entra dinero y la pieza va al inventario.
+	# El juego exige personal: lo guardado espera en un montón hasta que un operario lo lleva al
+	# almacén. Se contrata uno (lunes a las 9, en su turno) para que llegue al inventario.
+	state.clock.total_minutes = 9 * 60.0
+	state.staff.sync_clock()
+	var handyman: StaffMember = state.staff.hire(&"handyman")
+	_check(handyman != null, "se contrata a un operario para llevar lo guardado al almacén")
+
+	# Quitar un suelo recién puesto en modo Guardar: no entra dinero y la pieza llega al inventario.
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_LEFT)
 	var balance_built: int = state.ledger.balance
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_RIGHT)
 	_check(state.grid.get_floor_type(Vector2i(20, 20), 0) == CellTypes.FloorType.NONE, "el suelo se quita")
 	_check(state.ledger.balance == balance_built, "en modo Guardar no entra dinero")
-	_check(inventory.count(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW) == 1, "y el suelo nuevo queda en el inventario")
+	_check(state.piles.count_at(Vector2i(20, 20), 0) == 1 and inventory.total_items() == 0, "la pieza espera en un montón en su celda")
+	var stored: bool = await _run_until(func() -> bool: return inventory.count(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW) == 1, 3000)
+	_check(stored, "el operario lleva el suelo nuevo al inventario")
 
 	# Volver a colocarlo sale gratis.
+	var balance_reuse: int = state.ledger.balance
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_LEFT)
-	_check(state.ledger.balance == balance_built and inventory.total_items() == 0, "reutilizar una pieza del inventario no cuesta nada")
+	_check(state.ledger.balance == balance_reuse and inventory.total_items() == 0, "reutilizar una pieza del inventario no cuesta nada")
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_RIGHT)
+	stored = await _run_until(func() -> bool: return inventory.count(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW) == 1, 3000)
+	_check(stored, "y al quitarlo otra vez vuelve al inventario")
 
 	# Panel de inventario (tecla I) y venta con su botón.
 	_check(not panel.is_open(), "el inventario empieza cerrado")
@@ -1148,32 +1161,180 @@ func _check_inventory() -> void:
 	var sell_buttons: Array[Button] = panel.get_sell_buttons()
 	_check(sell_buttons.size() == 1, "hay un botón de vender por fila")
 	if sell_buttons.size() == 1:
+		var balance_sell: int = state.ledger.balance
 		await _click_button(sell_buttons[0])
-		_check(state.ledger.balance == balance_built + state.rules.sale_value(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW), "vender entrega el valor de la pieza")
+		_check(state.ledger.balance == balance_sell + state.rules.sale_value(BuildItem.Kind.FLOOR, BuildItem.Condition.NEW), "vender entrega el valor de la pieza")
 		_check(inventory.total_items() == 0 and panel.get_plain_text().contains("Vacío"), "y el inventario queda vacío: '%s'" % panel.get_plain_text())
 	# Derribar el almacén en modo Guardar guarda sus propias piezas (la capacidad se toma al empezar la
-	# orden) y deja el inventario por encima de la capacidad: se conservan y el panel lo avisa.
+	# orden; con personal, en montones, que ya ocupan sitio) y deja lo ocupado por encima de la
+	# capacidad: se conservan y el panel lo avisa.
 	_check(panel.is_open(), "el panel sigue abierto")
 	state.build.demolish_room(storage_rect, 0)
 	await _frames(3)
-	var kept: int = inventory.total_items()
-	_check(state.storage.get_capacity() == 0 and kept > 0, "sin almacén no hay capacidad y se conservan las piezas (%d)" % kept)
-	_check(panel.get_plain_text().contains("%d de más" % kept), "el panel avisa de las piezas de más: '%s'" % panel.get_plain_text())
+	var kept: int = inventory.occupied_items()
+	_check(state.storage.get_capacity() == 0 and kept > 0 and state.piles.total_items() == kept, "sin almacén no hay capacidad y se conservan las piezas en montones (%d)" % kept)
+	_check(panel.get_plain_text().contains("%d de más" % kept) and panel.get_plain_text().contains(MoneyTexts.piles_line(kept)), "el panel avisa de las piezas de más: '%s'" % panel.get_plain_text())
 	_save_args(22)
 	await _press_key(KEY_I)
 	_check(not panel.is_open(), "la tecla I lo cierra")
 	for kind in range(BuildItem.KIND_COUNT):
 		for condition: BuildItem.Condition in [BuildItem.Condition.NEW, BuildItem.Condition.USED]:
 			state.economy.sell_stock(kind as BuildItem.Kind, condition, inventory.count(kind as BuildItem.Kind, condition))
-	_check(inventory.total_items() == 0, "se vende el resto para dejar el inventario limpio")
+	state.economy.sell_piles()
+	_check(inventory.occupied_items() == 0, "se vende el resto para dejar el inventario limpio")
 
 	# Limpieza.
 	await _press_key(KEY_V)
 	_check(inventory.removal_mode == Inventory.RemovalMode.SELL, "se deja en Vender")
 	controller.set_tool(BuildController.Tool.NONE)
+	state.staff.fire(handyman.id)
+	for placed in state.agents.get_agents():
+		state.agents.remove(placed.id)
 	state.clock.set_speed(GameClock.Speed.X1)
 	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
 	await _frames(3)
+
+
+func _check_hauling() -> void:
+	print("== montones y operario")
+	var state: GameState = _main.state
+	var controller: BuildController = _main.build_controller
+	var toolbar: BuildToolbar = _main.toolbar
+	var camera: IsoCamera = _main.camera
+	var staff_panel: StaffPanel = _main.staff_panel
+	var inventory_panel: InventoryPanel = _main.inventory_panel
+	var agent_panel: AgentInfoPanel = _main.agent_info_panel
+	var status: HotelStatusLabel = _main.hotel_status_label
+	var inventory: Inventory = state.inventory
+	var away := Vector2(40.0, 400.0)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	state.clock.total_minutes = 9 * 60.0 # lunes a las 9: el operario está en turno
+	state.staff.sync_clock()
+
+	# Un almacén y tres paredes sueltas: la del norte y la del oeste de (15,16) y la del norte de
+	# (16,16). Al quitarlas en modo Guardar, cada una va a un montón en la celda de su arista.
+	var storage_rect := Rect2i(Vector2i(20, 14), Vector2i(2, 2))
+	state.build.build_room(storage_rect, 0)
+	state.build.place_door(Edge.from_side(storage_rect.position, Edge.Side.NORTH), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(storage_rect.position, 0).id, &"storage")
+	var pile_cell := Vector2i(15, 16)
+	var walls: Array[Edge] = [Edge.from_side(pile_cell, Edge.Side.NORTH), Edge.from_side(pile_cell, Edge.Side.WEST),
+			Edge.from_side(Vector2i(16, 16), Edge.Side.NORTH)]
+	for edge: Edge in walls:
+		state.build.place_wall(edge, 0)
+	camera.position = IsoProjection.grid_to_world(Vector2(18, 15.5))
+	await _frames(4)
+	_check(state.storage.get_capacity() == 48 and state.piles.total_items() == 0, "un almacén operativo y ningún montón")
+
+	# V pasa a «Guardar» y se quitan las tres paredes con clic derecho.
+	await _press_key(KEY_V)
+	_check(inventory.removal_mode == Inventory.RemovalMode.STORE, "V pasa a Guardar")
+	var balance: int = state.ledger.balance
+	await _click_button(toolbar.get_tool_button(BuildController.Tool.WALL))
+	for point: Vector2 in [Vector2(15.5, 16.03), Vector2(15.03, 16.5), Vector2(16.5, 16.03)]:
+		await _click_grid(point, MOUSE_BUTTON_RIGHT)
+	controller.set_tool(BuildController.Tool.NONE)
+	var all_gone: bool = true
+	for edge: Edge in walls:
+		all_gone = all_gone and not state.grid.has_wall(edge, 0)
+	_check(all_gone, "clic derecho quita las tres paredes")
+	_check(state.piles.count_at(pile_cell, 0) == 2 and state.piles.count_at(Vector2i(16, 16), 0) == 1, "quedan en montones en sus celdas (%d y %d)" % [state.piles.count_at(pile_cell, 0), state.piles.count_at(Vector2i(16, 16), 0)])
+	_check(inventory.total_items() == 0 and state.ledger.balance == balance, "no están en el inventario ni se venden")
+	_check(_main.piles_layer.get_pile_count() == 2, "la vista tiene un montón por celda")
+	await _send_mouse_motion(away)
+	await _frames(3)
+	_check(status.text.contains("3 piezas esperando al operario"), "la etiqueta de estado lo avisa: '%s'" % status.text)
+	var image: Image = root.get_texture().get_image()
+	var pile_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(PilesLayer.top_face_point(pile_cell, 2))))
+	_check(_close(pile_pixel, PilesLayer.CRATE_TOP_COLOR), "el montón se ve en su celda (%s)" % str(pile_pixel))
+	await _press_key(KEY_I)
+	_check(inventory_panel.get_plain_text().contains("En montones: 3 piezas (esperando al operario)") and inventory_panel.get_plain_text().contains("Capacidad: 3 / 48"), "el inventario cuenta los montones: '%s'" % inventory_panel.get_plain_text())
+	await _press_key(KEY_I)
+
+	# Se contrata a un operario desde el panel de personal.
+	await _press_key(KEY_P)
+	var hire_button: Button = staff_panel.get_hire_button(&"handyman")
+	_check(hire_button != null and hire_button.text == "Contratar (50 €, 6 €/h)", "fila del operario: '%s'" % (hire_button.text if hire_button != null else ""))
+	var hired: Array[StaffMember] = []
+	if hire_button != null:
+		await _click_button(hire_button)
+	for member: StaffMember in state.staff.get_members():
+		if member.type_id == &"handyman":
+			hired.append(member)
+	await _press_key(KEY_P)
+	_check(hired.size() == 1, "un clic contrata a un operario")
+	if hired.is_empty():
+		return
+	var handyman: StaffMember = hired[0]
+
+	# Va a por un montón y lo lleva en una caja al almacén.
+	var carrying: bool = await _run_until(func() -> bool: return handyman.state == StaffMember.State.CARRYING, 3000)
+	_check(carrying, "el operario recoge un montón y lo lleva al almacén (estado %d)" % handyman.state)
+	var body: Agent = state.agents.get_agent(handyman.agent_id)
+	await _click_button(toolbar.get_tool_button(BuildController.Tool.AGENT))
+	await _click_grid(body.position, MOUSE_BUTTON_LEFT)
+	_check(controller.selected_agent_id == handyman.agent_id, "la herramienta Agente lo selecciona")
+	var carried_text: String = "Lleva %s al almacén" % MoneyTexts.pieces_text(handyman.carried_items())
+	_check(agent_panel.visible and agent_panel.get_plain_text().contains(carried_text), "su panel dice lo que lleva: '%s'" % agent_panel.get_plain_text())
+	await _send_mouse_motion(away)
+	await _frames(3)
+	image = root.get_texture().get_image()
+	var crate_point: Vector2 = body.position
+	var crate_top: Vector2 = AgentView.CARRIED_CRATE_BASE - Vector2(0.0, PilesLayer.CRATE_HEIGHT * AgentView.CARRIED_CRATE_SCALE)
+	var crate_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(IsoProjection.grid_to_world(crate_point) + crate_top)))
+	_check(_close(crate_pixel, PilesLayer.CRATE_TOP_COLOR), "lleva una caja en las manos (%s)" % str(crate_pixel))
+	_check(_main.piles_layer.get_pile_count() == 1, "el montón recogido desaparece de la vista")
+	_save_args(28)
+
+	# Lo guarda todo en el inventario, viaje a viaje.
+	var done: bool = await _run_until(func() -> bool: return inventory.total_items() == 3 and state.piles.total_items() == 0 and state.staff.carried_items() == 0, 4000)
+	_check(done, "el operario lo deja todo en el inventario (%d)" % inventory.total_items())
+	_check(inventory.count(BuildItem.Kind.WALL, BuildItem.Condition.NEW) == 3, "tres paredes nuevas")
+	await _frames(2)
+	_check(not status.text.contains("esperando al operario") and _main.piles_layer.get_pile_count() == 0, "sin montones, ni aviso ni cajas en el suelo")
+
+	# «Vender montones» con otro montón (el reloj en pausa: el operario no llega a recogerlo).
+	state.build.place_wall(Edge.from_side(Vector2i(17, 16), Edge.Side.NORTH), 0)
+	await _click_button(toolbar.get_tool_button(BuildController.Tool.WALL))
+	await _click_grid(Vector2(17.5, 16.03), MOUSE_BUTTON_RIGHT)
+	controller.set_tool(BuildController.Tool.NONE)
+	_check(state.piles.count_at(Vector2i(17, 16), 0) == 1, "otra pared queda en un montón")
+	await _press_key(KEY_I)
+	var sell_piles: Button = inventory_panel.get_sell_piles_button()
+	_check(sell_piles != null and sell_piles.text == "Vender montones", "el inventario ofrece vender los montones")
+	balance = state.ledger.balance
+	var stock: int = inventory.total_items() # colocar la pared gastó una de las guardadas
+	if sell_piles != null:
+		await _click_button(sell_piles)
+	_check(state.piles.total_items() == 0 and state.ledger.balance == balance + state.rules.sale_value(BuildItem.Kind.WALL, BuildItem.Condition.NEW), "«Vender montones» los vende (%d -> %d)" % [balance, state.ledger.balance])
+	_check(inventory.total_items() == stock and not inventory_panel.get_plain_text().contains("En montones"), "sin tocar el inventario: '%s'" % inventory_panel.get_plain_text())
+	await _press_key(KEY_I)
+
+	# Limpieza.
+	await _press_key(KEY_V)
+	_check(inventory.removal_mode == Inventory.RemovalMode.SELL, "se deja en Vender")
+	controller.set_tool(BuildController.Tool.NONE)
+	state.staff.fire(handyman.id)
+	for placed in state.agents.get_agents():
+		state.agents.remove(placed.id)
+	state.build.demolish_room(storage_rect, 0)
+	state.economy.sell_stock(BuildItem.Kind.WALL, BuildItem.Condition.NEW, inventory.count(BuildItem.Kind.WALL, BuildItem.Condition.NEW))
+	state.ledger.record(Ledger.Category.SALE, 10000000, "fondos de prueba")
+	state.clock.total_minutes = GameClock.START_MINUTES
+	state.staff.sync_clock()
+	state.clock.set_speed(GameClock.Speed.X1)
+	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
+	await _frames(3)
+
+
+## Pone el reloj a x3 hasta que se cumpla la condición (o se agoten los fotogramas) y lo vuelve a
+## parar. Devuelve si se cumplió.
+func _run_until(condition: Callable, max_frames: int) -> bool:
+	_main.state.clock.set_speed(GameClock.Speed.X3)
+	var ok: bool = await _wait_until(condition, max_frames)
+	_main.state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(1)
+	return ok
 
 
 ## Espera fotogramas hasta que se cumpla la condición; devuelve false si se agotan.
@@ -1479,9 +1640,14 @@ func _frames(count: int) -> void:
 
 ## Posición de pantalla correspondiente a un punto fraccionario de la cuadrícula.
 func _screen_of_grid(grid_pos: Vector2) -> Vector2:
+	return _screen_of_world(IsoProjection.grid_to_world(grid_pos))
+
+
+## Posición de pantalla de un punto del mundo.
+func _screen_of_world(world: Vector2) -> Vector2:
 	var camera: IsoCamera = _main.camera
 	var vp: Vector2 = root.get_visible_rect().size
-	return (IsoProjection.grid_to_world(grid_pos) - camera.position) * camera.zoom.x + vp * 0.5
+	return (world - camera.position) * camera.zoom.x + vp * 0.5
 
 
 func _move_mouse_to_grid(grid_pos: Vector2) -> void:

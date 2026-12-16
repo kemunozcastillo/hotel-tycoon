@@ -54,3 +54,10 @@ static func hotel_summary(guest_count: int, waiting: int, free_bedrooms: int, to
 	if dirty_bedrooms > 0:
 		summary += "  ·  %d %s" % [dirty_bedrooms, "sucio" if dirty_bedrooms == 1 else "sucios"]
 	return summary
+
+
+## Aviso de las piezas que esperan en montones a que el operario las lleve al almacén, o "".
+static func piles_waiting_text(count: int) -> String:
+	if count <= 0:
+		return ""
+	return "%s esperando al operario" % MoneyTexts.pieces_text(count)

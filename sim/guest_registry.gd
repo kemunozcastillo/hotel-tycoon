@@ -41,6 +41,17 @@ const LINE_STATES: Array[Guest.State] = [
 	Guest.State.ARRIVING, Guest.State.QUEUED, Guest.State.CHECKING_IN, Guest.State.WAITING_ROOM,
 ]
 
+## Por qué está parado o esperando un huésped (`wait_reason`), para explicarlo al jugador.
+enum WaitReason {
+	NONE, ## Nada que explicar: avanza o espera su turno con normalidad.
+	NO_PATH, ## Su agente está bloqueado: no encuentra camino.
+	DESK_UNSTAFFED, ## En la cola o en el check-in, pero nadie atiende el mostrador.
+	NO_BEDROOMS, ## Espera dormitorio y no hay ninguno operativo.
+	ALL_OCCUPIED, ## Espera dormitorio y todos están ocupados.
+	ALL_DIRTY, ## Espera dormitorio y los libres están sucios.
+	UNREACHABLE, ## Espera dormitorio, hay alguno libre y limpio, pero no puede llegar a él.
+}
+
 ## Llegó un huésped nuevo.
 signal guest_arrived(guest: Guest)
 ## Un huésped cambió de estado.
@@ -188,6 +199,46 @@ func count_dirty_bedrooms(level: int) -> int:
 		if _is_usable_bedroom(room) and cleanliness.is_dirty(room.id):
 			count += 1
 	return count
+
+
+## Por qué está parado o esperando el huésped: sin camino (su agente está bloqueado), sin nadie en
+## el mostrador (en la cola o en el check-in) o, esperando dormitorio, si no hay ninguno operativo,
+## están todos ocupados, los libres están sucios o no llega a ninguno libre y limpio (la asignación
+## ya lo habría mandado allí). Solo cuenta dormitorios, sin rutas: es barata para llamarla en cada
+## fotograma.
+func wait_reason(guest: Guest) -> WaitReason:
+	var agent: Agent = _agents.get_agent(guest.agent_id)
+	if agent != null and agent.state == Agent.State.BLOCKED:
+		return WaitReason.NO_PATH
+	match guest.state:
+		Guest.State.QUEUED, Guest.State.CHECKING_IN:
+			if not _is_desk_staffed(guest.reception_room_id):
+				return WaitReason.DESK_UNSTAFFED
+		Guest.State.WAITING_ROOM:
+			return _bedroom_shortage(guest.level)
+	return WaitReason.NONE
+
+
+## Por qué no hay dormitorio para quien lo espera en ese nivel.
+func _bedroom_shortage(level: int) -> WaitReason:
+	var usable: int = 0
+	var free: int = 0
+	var free_and_clean: int = 0
+	for room: Room in _rooms.get_rooms(level):
+		if not _is_usable_bedroom(room):
+			continue
+		usable += 1
+		if occupancy.is_free(room.id):
+			free += 1
+			if not cleanliness.is_dirty(room.id):
+				free_and_clean += 1
+	if usable == 0:
+		return WaitReason.NO_BEDROOMS
+	if free == 0:
+		return WaitReason.ALL_OCCUPIED
+	if free_and_clean == 0:
+		return WaitReason.ALL_DIRTY
+	return WaitReason.UNREACHABLE
 
 
 ## Huéspedes que esperan algo en ese nivel (llegando, en cola, en check-in o sin habitación).

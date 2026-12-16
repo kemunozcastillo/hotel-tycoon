@@ -107,6 +107,15 @@ func set_priority(job: Job, value: int) -> void:
 	jobs_changed.emit()
 
 
+## true si hay alguna tarea libre (sin reservar) de esa clase y nivel. Es barata: sirve para no
+## calcular rutas cuando no hay nada que coger.
+func has_free(kind: Job.Kind, level: int) -> bool:
+	for job: Job in _jobs.values():
+		if job.kind == kind and job.level == level and job.reserved_by == 0:
+			return true
+	return false
+
+
 ## La tarea libre de esa clase y nivel cuya celda está en `costs` (celda -> coste, de
 ## Pathfinder.reachable_costs): mayor prioridad, luego menor coste, luego menor ref_id.
 ## Nunca desempata por Job.id (los ids se regeneran al cargar una partida).

@@ -60,6 +60,20 @@ func test_hire_fails_without_money() -> void:
 	assert_eq(state.ledger.balance, 0)
 
 
+func test_hire_shortfall_says_how_much_money_is_missing() -> void:
+	var state := _hotel()
+	state.ledger.balance = 10
+	assert_eq(state.staff.hire_shortfall(RECEPTIONIST), 40)
+	state.ledger.balance = -20
+	assert_eq(state.staff.hire_shortfall(RECEPTIONIST), 70, "con saldo negativo falta también lo que se debe")
+	state.ledger.balance = 50
+	assert_eq(state.staff.hire_shortfall(RECEPTIONIST), 0, "con 50 justos no falta nada")
+	assert_eq(state.staff.hire_shortfall(&"chef"), 0, "un tipo que no existe no es cosa de dinero")
+	var free := _hotel(EconomyRules.without_costs())
+	free.ledger.balance = 0
+	assert_eq(free.staff.hire_shortfall(RECEPTIONIST), 0, "sin cobros contratar no cuesta")
+
+
 func test_wages_are_paid_at_day_change_for_scheduled_hours() -> void:
 	var state := _hotel()
 	var member: StaffMember = state.staff.hire(RECEPTIONIST)

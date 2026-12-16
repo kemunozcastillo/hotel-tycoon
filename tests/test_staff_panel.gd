@@ -191,3 +191,41 @@ func test_top_follows_update_layout() -> void:
 	assert_eq(panel.offset_top, 150.0)
 	assert_eq(tops, [150.0] as Array[float])
 	panel.free()
+
+
+## Tras fallar al contratar por falta de dinero, el panel dice cuánto falta y cómo conseguirlo, y lo
+## quita en cuanto llega el dinero, se contrata o se cierra el panel.
+func test_a_failed_hire_suggests_how_to_get_money() -> void:
+	var rules := EconomyRules.new()
+	rules.start_money = 100000
+	var state: GameState = HotelFixture.build(1, 1, false, rules, HotelFixture.staffed_rules())
+	state.ledger.balance = 10
+	var panel := StaffPanel.new()
+	panel.setup(state.staff, state.staff_rules, state.clock, state.inventory, state.piles)
+	panel.set_open(true)
+	assert_false(panel.get_plain_text().contains("No llega el dinero"), "antes de intentarlo no dice nada")
+	panel.get_hire_button(RECEPTIONIST).pressed.emit()
+	panel._process(0.0)
+	assert_true(panel.get_plain_text().contains("No llega el dinero (faltan 40 €). Espera a cobrar las estancias"),
+			panel.get_plain_text())
+	state.piles.add(Vector2i(4, 12), 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 1)
+	panel._process(0.0)
+	assert_true(panel.get_plain_text().contains("Vende piezas del inventario o montones (I)"), panel.get_plain_text())
+	state.ledger.balance = 30
+	panel._process(0.0)
+	assert_true(panel.get_plain_text().contains("faltan 20 €"), "sigue la cuenta: " + panel.get_plain_text())
+	state.ledger.balance = 1000
+	panel._process(0.0)
+	assert_false(panel.get_plain_text().contains("No llega el dinero"), "con dinero desaparece")
+	state.ledger.balance = 10
+	panel.get_hire_button(RECEPTIONIST).pressed.emit()
+	panel.set_open(false)
+	panel.set_open(true)
+	panel._process(0.0)
+	assert_false(panel.get_plain_text().contains("No llega el dinero"), "al cerrar el panel se olvida")
+	panel.get_hire_button(RECEPTIONIST).pressed.emit()
+	state.ledger.balance = 1000
+	panel.get_hire_button(&"cleaner").pressed.emit()
+	panel._process(0.0)
+	assert_false(panel.get_plain_text().contains("No llega el dinero"), "al contratar se olvida")
+	panel.free()

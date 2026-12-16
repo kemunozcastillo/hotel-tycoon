@@ -57,6 +57,23 @@ func test_total_items_on_counts_only_one_level() -> void:
 	assert_eq(piles.total_items_on(1), 4)
 	assert_eq(piles.total_items_on(2), 0)
 	assert_eq(piles.total_items(), 9)
+	# La cuenta por nivel se lleva al día al sacar, vaciar y cargar.
+	piles.take(Vector2i(3, 4), 1, 3)
+	assert_eq(piles.total_items_on(1), 1)
+	piles.take(Vector2i(3, 4), 0, 10)
+	assert_eq(piles.total_items_on(0), 3)
+	assert_eq(piles.total_items(), 4)
+	var data: Dictionary = piles.serialize()
+	piles.clear_all()
+	assert_eq(piles.total_items_on(0), 0)
+	assert_eq(piles.total_items_on(1), 0)
+	var grid := GridMap2D.new(Vector2i(8, 8))
+	grid.add_level(1)
+	var reader := SaveReader.new()
+	piles.restore(data, reader, grid)
+	assert_true(reader.is_ok(), str(reader.errors))
+	assert_eq(piles.total_items_on(0), 3, "al cargar")
+	assert_eq(piles.total_items_on(1), 1, "al cargar")
 
 
 func test_add_counts_by_kind_and_condition_and_signals() -> void:

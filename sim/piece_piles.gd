@@ -17,6 +17,8 @@ const KEY_SPAN: int = 1 << KEY_BITS
 ## clave (ver `key`) -> PackedInt32Array de `kinds.slot_count()` con las piezas del montón.
 var _piles: Dictionary = {}
 var _total: int = 0
+## nivel -> piezas en sus montones (la etiqueta de estado lo pregunta en cada fotograma).
+var _level_totals: Dictionary = {}
 ## Los tipos de pieza (de ellos sale cuántas casillas tiene cada montón).
 var kinds: PieceKinds
 
@@ -54,6 +56,7 @@ func add(cell: Vector2i, level: int, kind: int, condition: BuildItem.Condition, 
 	counts[Inventory.stock_index(kind, condition)] += amount
 	_piles[pile_key] = counts
 	_total += amount
+	_count_on(level, amount)
 	piles_changed.emit()
 
 
@@ -78,6 +81,7 @@ func take(cell: Vector2i, level: int, max_amount: int) -> PackedInt32Array:
 	if moved == 0:
 		return taken
 	_total -= moved
+	_count_on(level, -moved)
 	if _sum(counts) == 0:
 		_piles.erase(pile_key)
 	else:
@@ -106,11 +110,7 @@ func total_items() -> int:
 
 ## Piezas en los montones de un nivel.
 func total_items_on(level: int) -> int:
-	var total: int = 0
-	for pile_key: int in _piles.keys():
-		if level_of(pile_key) == level:
-			total += _sum(_piles[pile_key])
-	return total
+	return _level_totals.get(level, 0)
 
 
 ## Las celdas con montón de un nivel, ordenadas por `key` (fila y luego columna).
@@ -135,6 +135,7 @@ func clear_all() -> PackedInt32Array:
 			all[slot] += counts[slot]
 	_piles.clear()
 	_total = 0
+	_level_totals.clear()
 	piles_changed.emit()
 	return all
 
@@ -162,6 +163,7 @@ func serialize() -> Dictionary:
 func restore(data: Dictionary, reader: SaveReader, grid: GridMap2D) -> void:
 	_piles.clear()
 	_total = 0
+	_level_totals.clear()
 	var rows: Array = reader.read_array(data, "cells", "montones")
 	for i in range(rows.size()):
 		var where: String = "montones.cells[%d]" % i
@@ -198,7 +200,17 @@ func restore(data: Dictionary, reader: SaveReader, grid: GridMap2D) -> void:
 			continue
 		_piles[pile_key] = counts
 		_total += amount
+		_count_on(level, amount)
 	piles_changed.emit()
+
+
+## Suma `amount` (puede ser negativo) a la cuenta del nivel; un nivel sin piezas desaparece.
+func _count_on(level: int, amount: int) -> void:
+	var total: int = int(_level_totals.get(level, 0)) + amount
+	if total == 0:
+		_level_totals.erase(level)
+	else:
+		_level_totals[level] = total
 
 
 func _empty_counts() -> PackedInt32Array:

@@ -99,7 +99,10 @@ Referencias de género: Project Hospital y Prison Architect.
   irse (o sin entrada válida) desaparece en el sitio. Los ids `bedroom` y `reception` están en
   `GuestRegistry` y deben existir en `data/room_types.json`. `GuestSpawner` hace llegar un huésped
   cada 15-45 min de juego mientras haya entrada válida y recepción operativa y haya menos de 4
-  esperando. Todos estos tiempos son constantes provisionales con comentario. Sin valoraciones
+  esperando. Todos estos tiempos son constantes provisionales con comentario.
+  `GuestRegistry.wait_reason(huésped)` dice por qué está parado o esperando (`WaitReason`: sin
+  camino, nadie en el mostrador, ningún dormitorio operativo, todos ocupados, los libres sucios o
+  ninguno libre alcanzable; sin rutas, barata) y el panel del agente lo explica. Sin valoraciones
   todavía. `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, habitaciones,
   economía. Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
   `JobSources.sync` llama a `rooms.refresh()` dentro de `staff.tick`, así que si el mapa cambió las
@@ -159,7 +162,12 @@ Referencias de género: Project Hospital y Prison Architect.
   **Los montones ya ocupan sitio**: la capacidad libre es la de los almacenes menos inventario,
   montones y piezas en manos de operarios (`Inventory.in_transit_provider`, lo conecta `GameState`),
   así que `BuildQuote` y `execute` siguen igual por dentro. El operario reserva un montón alcanzable,
-  recoge hasta `CARRY_CAPACITY` = 10 piezas (las usadas primero) en `PICKUP_MINUTES` = 1, las lleva
+  recoge hasta `CARRY_CAPACITY` = 10 piezas (las usadas primero) en `PICKUP_MINUTES` = 1 y, si le
+  queda hueco en la mano y en el almacén (`_gather_limit`: lo que cabe de verdad, descontando lo que
+  llevan los demás) y sigue en turno, **junta** el montón libre más cercano a menos de
+  `GATHER_RADIUS` = 6 de coste de ruta desde donde está (va con las piezas en la mano y la tarea del
+  nuevo montón, GOING_TO_JOB), y así hasta llenar la mano o no tener ninguno cerca; si acaba su
+  turno o pierde ese montón mientras junta, entrega lo que lleva. Después las lleva
   a la celda más cercana de un almacén operativo y las entrega (lo que no cabe queda en un montón
   allí). Solo carga si el almacén tiene sitio real (las `HAUL` no se reservan sin almacén operativo
   alcanzable ni sin hueco); si pierde el almacén por el camino deja las piezas en un montón. Los
@@ -214,7 +222,9 @@ Referencias de género: Project Hospital y Prison Architect.
   la mano, sueldos acumulados y última hora devengada), `cleanliness` y `piles`; el tablón **no** se
   guarda, se reconstruye de ellas. **Orden de restauración**: `cleanliness` y `piles` antes que
   `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un
-  error. `SaveGame.restore` recibe también las `StaffRules`. El terreno se guarda como índices del catálogo más una
+  error, y también una última hora devengada (`last_hour_index`) por delante del reloj o más de
+  `StaffRegistry.MAX_RESTORED_HOURS_BEHIND` (24) horas por detrás (cobraría de golpe muchas horas
+  de sueldo). `SaveGame.restore` recibe también las `StaffRules`. El terreno se guarda como índices del catálogo más una
   **paleta de ids** (`terrain_palette`), así que cambiar el orden de `terrain_types.json` no rompe
   los archivos y un terreno que ya no existe deja esas celdas sin terreno con un aviso. Cada pieza
   con estado tiene `serialize()` y `restore(data, reader)`: mapa (`GridMap2D`/`LevelLayer`, con su
@@ -403,6 +413,18 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - En el modo arista, el punto del ratón se interpreta sobre el plano del suelo, no sobre la
   altura de la pared.
 - Hay un solo nivel visible (0). `GridMap2D` y `LevelView` ya reciben el nivel como parámetro.
+- **Rendimiento** (hoy va bien en 32x32). Ya resuelto: `PiecePiles.total_items_on` lleva la cuenta
+  por nivel y `StaffRegistry` no calcula rutas si no hay ninguna tarea libre de la clase del
+  empleado (`JobBoard.has_free`). Pendiente, para mapas grandes o muchos empleados:
+  `RoomRegistry.get_status` reevalúa `RoomValidator` en cada llamada (la etiqueta de estado lo pide
+  varias veces por habitación en cada fotograma; un caché lo invalidarían el mapa y los muebles);
+  `HotelStatusLabel`, `AgentInfoPanel` y `StaffPanel` se rehacen en cada fotograma (bastaría unas
+  veces por segundo); `PilesLayer` se rehace entero con cada `piles_changed` (un derribo grande son
+  N señales y N repasos: convendría agruparlas una vez por fotograma, cuidando que las
+  comprobaciones lo leen al instante); cada empleado libre hace un Dijkstra de todo el mapa en cada
+  reparto de tareas, y el reparto se repite con cualquier cambio de estado o del tablón;
+  `JobBoard.get_jobs` recorre y ordena todas las tareas en cada `pick` (un índice por clase);
+  `GuestRegistry.get_line_length` e `is_checking_in_at` recorren todos los huéspedes.
 - Con `class_name` no se pueden calificar los enums con el nombre corto dentro de la propia clase
   en firmas de funciones (`Edge.Side`, no `Side`).
 
@@ -425,7 +447,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   no le hacen nada.
 - Personal: el botón «Personal [P]» (junto al saldo) o la tecla `P` abren el panel: una fila por
   puesto con «Contratar (coste, sueldo/h)», la lista de empleados (estado, horas por semana,
-  «Horario», «Despedir», que pide un segundo clic) y arriba los avisos de cobertura. «Horario»
+  «Horario», «Despedir», que pide un segundo clic) y arriba los avisos de cobertura. Si no llega el
+  dinero para contratar, bajo las filas dice cuánto falta y sugiere vender piezas del inventario o
+  montones (o esperar a cobrar si no hay nada que vender). «Horario»
   abre el editor: cuadrícula Lun-Dom x 24 h, clic o arrastre marca o desmarca horas, muestra las
   horas por día y semana frente a los máximos y tiene «Copiar este día a todos»; si se rechaza un
   cambio sale un aviso. Cerrar el panel cierra el editor. El reloj muestra el día de la semana.
@@ -433,7 +457,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   cubo al limpiar, operario con casco y una caja al llevar piezas). Las piezas guardadas esperan en
   montones (cajitas en el suelo). La etiqueta de estado avisa de «Ahora no hay recepcionista en turno»,
   suma «N sucio(s)» al resumen, avisa aparte de «Sin limpieza en turno» (hay sucios y nadie limpia) y de
-  las piezas que esperan al operario; el panel de un dormitorio dice
+  las piezas que esperan al operario, con el motivo si no puede llevarlas (falta un almacén
+  operativo, el almacén está lleno o no hay operario en turno); el panel de un dormitorio dice
   si está limpio y el de una recepción quién la atiende.
 - Exterior: el mapa trae una calle (borde sur), una acera y césped; solo se construye sobre el
   césped (la acera y la calle no admiten suelo ni paredes, salvo puertas y paredes en la línea
@@ -442,7 +467,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   que se llegue desde la acera **por una puerta al exterior** y dormitorios (tipo **Dormitorio**).
   Arriba a la derecha, debajo del reloj, un resumen indica qué
   falta o cuántos huéspedes, cuántos esperan y cuántos dormitorios hay libres. Con la herramienta
-  Agente se puede seleccionar a un huésped y ver su estado; el panel de un dormitorio indica quién
+  Agente se puede seleccionar a un huésped y ver su estado y, si está parado o esperando, por qué
+  (nadie en el mostrador, dormitorios ocupados o sucios, sin camino...); el panel de un dormitorio indica quién
   lo ocupa. Los huéspedes llevan sombrero (y maleta al llegar o irse).
 - Paredes: el selector de abajo en el centro (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
   rota entre los cuatro modos. Corte es el modo por defecto.

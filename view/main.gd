@@ -187,7 +187,7 @@ func _build() -> void:
 	# simulación salen como avisos.
 	staff_panel = StaffPanel.new()
 	hud.add_child(staff_panel)
-	staff_panel.setup(state.staff, state.staff_rules, state.clock)
+	staff_panel.setup(state.staff, state.staff_rules, state.clock, state.inventory, state.piles)
 	schedule_editor = ScheduleEditor.new()
 	hud.add_child(schedule_editor)
 	schedule_editor.setup(state.staff, state.staff_rules)

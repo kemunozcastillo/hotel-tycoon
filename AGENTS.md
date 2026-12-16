@@ -513,8 +513,7 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   aristas norte y oeste. El terreno deja su centro con el color exacto del terreno (lo miran las
   comprobaciones); la acera lleva bordillo en su lado sur (el de la calle) y la calle, una línea
   discontinua en su arista norte. Pintar un rombo píxel a píxel cuesta unos 3 ms, así que las
-  imágenes se guardan (por acabado y por estilo + terreno): el primer TileSet tarda ~25 ms y los
-  siguientes ~4 ms.
+  imágenes se guardan (por acabado y por estilo + terreno), igual que el atlas de paredes.
 - **Muebles por recetas** (`FurnitureRecipe`): cajas en coordenadas del mueble sin girar (x, y en
   celdas del marco ancho x alto; z en píxeles) más un dibujo de detalles opcional (`decorate`: las
   hojas de la planta). Se giran con la regla de la huella (cuarto de vuelta: (u, v) → (alto − v, u))
@@ -545,8 +544,12 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   alarga un grosor más allá de su vértice derecho para cerrar la esquina de delante, por eso el
   tile mide 80 px de ancho (`WALL_MARGIN` = 8 a cada lado, el rombo sigue centrado y alineado).
   Las puertas llevan marco, umbral en el suelo del hueco, dintel en FULL y una hoja abierta junto a
-  la jamba del principio; en FLAT, el umbral de madera marca el hueco. Colores planos por banda
-  (`ArtStyle.wall_colors_x/_y` lista los de la cara visible, para las comprobaciones por píxeles).
+  la jamba del principio; en FLAT, el umbral de madera marca el hueco. El canto de una pared mira
+  hacia donde miran las caras de la otra arista (en una esquina de delante queda en su mismo plano),
+  así que lleva sus bandas. Colores planos por banda (`ArtStyle.wall_colors_x/_y` lista los de la
+  cara visible, para las comprobaciones por píxeles). Dibujar el atlas cuesta unos 20 ms: se guarda
+  por estilo (`TilesetFactory._wall_images`), así que el TileSet tarda ~25 ms la primera vez y
+  menos de 1 ms después.
 - **Modo corte de paredes** (solo vista; no está en `sim/` ni se guarda): `WallViewMode` (Arriba,
   Corte, Bajas, Ocultas; por defecto Corte), `WallVisibility.height_for` (lógica pura) y
   `LevelView.set_wall_mode`. En Corte, una pared se baja si la celda de **atrás** (norte para una
@@ -586,13 +589,16 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `FurnitureLayer.top_point(celda, tipo)` da el punto de la cara de arriba (para comprobar por
   píxeles; en la cama, en su celda de los pies se ve la colcha, del color de la cama).
   `AgentView.is_lying()` es true para un huésped STAYING sobre una celda no pisable (su cama) y
-  entonces se dibuja tumbado a lo largo de la cama, con la cabeza en la almohada; su punto de
-  ordenación baja hasta delante de la celda más adelantada de la cama (y el dibujo sube lo mismo),
-  para que la celda de los pies no lo tape. Las personas (`AgentView`) tienen piernas, torso con
+  entonces se dibuja tumbado a lo largo de la cama, con la cabeza en la almohada: su nodo (y su
+  punto de ordenación) pasa al centro de la celda de la almohada (la origen sin girar), esté el
+  agente en esa celda o en la de los pies, así que lo que hay delante de esa celda (paredes,
+  muebles) lo tapa y, si la celda de los pies queda delante, su colcha le cubre las piernas
+  (`AgentView.lying_body_point()` da el punto del cuerpo que miran las comprobaciones). No
+  ordenarlo más adelante: pasaría por encima de la pared de delante. Las personas (`AgentView`) tienen piernas, torso con
   un lado en sombra, brazos y cabeza con pelo (piel y pelo por id, de las listas del estilo); el
   centro del torso (`BODY_CENTER_OFFSET`, pies − 9,5 px) es siempre del color de la ropa (o del
   chaleco del recepcionista): lo miran las comprobaciones, igual que `BUCKET_POINT` y
-  `LYING_CENTER`. `FurniturePreview` dibuja la huella y los puntos de uso (y el del empleado) en
+  `lying_body_point()`. `FurniturePreview` dibuja la huella y los puntos de uso (y el del empleado) en
   verde o rojo con el coste o el motivo.
 - Los paneles de información (`RoomInfoPanel`, `AgentInfoPanel`) ignoran el ratón para no tapar la
   construcción.

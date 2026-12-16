@@ -204,3 +204,22 @@ func test_fill_convex_fills_a_diamond() -> void:
 	assert_eq(image.get_pixel(32, 16), Color.RED, "el centro")
 	assert_eq(image.get_pixel(1, 1).a, 0.0, "la esquina no")
 	assert_eq(image.get_pixel(62, 16), Color.RED, "cerca del vértice derecho")
+
+
+func test_wall_end_uses_the_bands_of_the_faces_it_lines_up_with() -> void:
+	# El canto del extremo de delante de una pared X mira hacia +x, como las caras de las paredes Y (en
+	# una esquina de delante queda en su mismo plano): lleva sus bandas, con zócalo abajo, y no una
+	# franja lisa.
+	var image: Image = _walls_source().texture.get_image()
+	var style: ArtStyle = ArtStyle.current()
+	var full: int = TilesetFactory.edge_state(CellTypes.EdgeType.WALL, WallStyle.Height.FULL)
+	var top := Vector2(M + 32, TilesetFactory.WALL_TEXTURE_SIZE.y * 0.5 - 16.0)
+	var t_end: float = 1.0 + WallPainter.THICKNESS
+	var outer: Vector2 = top + Vector2(32, 16) * t_end
+	var inner: Vector2 = outer + Vector2(-32, 16) * WallPainter.THICKNESS
+	var x: int = floori((outer.x + inner.x) * 0.5)
+	var base: float = lerpf(outer.y, inner.y, (outer.x - (x + 0.5)) / (outer.x - inner.x))
+	var pixel: Color = image.get_pixel(_index(full, 0) * TILE_W + x, floori(base - 6.0))
+	assert_true(_close(pixel, style.wall_wainscot_y), "el canto lleva el zócalo de las caras Y (%s)" % str(pixel))
+	var high: Color = image.get_pixel(_index(full, 0) * TILE_W + x, floori(base - 30.0))
+	assert_true(_close(high, style.wall_face_y), "y arriba, el color de la cara Y (%s)" % str(high))

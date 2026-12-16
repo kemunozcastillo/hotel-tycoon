@@ -92,8 +92,9 @@ static func _draw_wall_piece(image: Image, edge: _EdgeFrame, t0: float, t1: floa
 		z0: int, z1: int, colors: _FaceColors, with_cap: bool) -> void:
 	if t1 <= t0 or z1 <= z0:
 		return
-	# Canto del extremo que mira al jugador (se ve si nada lo tapa).
-	fill_convex(image, edge.quad_end(t1, z0, z1), colors.end)
+	# Canto del extremo que mira al jugador (se ve si nada lo tapa). Mira hacia donde miran las caras
+	# de la otra arista, y en una esquina de delante queda en su mismo plano: lleva sus bandas.
+	_draw_bands(image, edge, t1, t1, z0, z1, colors.end_bands, true)
 	var f0: float = maxf(t0, face_from)
 	if f0 < t1:
 		_draw_face_bands(image, edge, f0, t1, z0, z1, colors)
@@ -104,17 +105,22 @@ static func _draw_wall_piece(image: Image, edge: _EdgeFrame, t0: float, t1: floa
 ## Las bandas de la cara de delante entre `z0` y `z1`.
 static func _draw_face_bands(image: Image, edge: _EdgeFrame, t0: float, t1: float, z0: int, z1: int,
 		colors: _FaceColors) -> void:
-	var bands: Array = [
-		[0, BASE_PX, colors.base],
-		[BASE_PX, WAINSCOT_PX, colors.wainscot],
-		[WAINSCOT_PX, WAINSCOT_PX + RAIL_PX, colors.rail],
-		[WAINSCOT_PX + RAIL_PX, 1 << 16, colors.face],
-	]
-	for band: Array in bands:
-		var from_px: int = maxi(z0, band[0])
-		var to_px: int = mini(z1, band[1])
-		if to_px > from_px:
-			fill_convex(image, edge.quad_face(t0, t1, from_px, to_px, 1.0), band[2])
+	_draw_bands(image, edge, t0, t1, z0, z1, colors.face_bands, false)
+
+
+## Rellena las bandas (base, zócalo, moldura, pared: `colors` en ese orden) entre `z0` y `z1` de la
+## cara de delante (entre `t0` y `t1`) o, con `on_end`, del canto en `t1`.
+static func _draw_bands(image: Image, edge: _EdgeFrame, t0: float, t1: float, z0: int, z1: int,
+		colors: Array[Color], on_end: bool) -> void:
+	var limits: Array[int] = [0, BASE_PX, WAINSCOT_PX, WAINSCOT_PX + RAIL_PX, 1 << 16]
+	for i in range(colors.size()):
+		var from_px: int = maxi(z0, limits[i])
+		var to_px: int = mini(z1, limits[i + 1])
+		if to_px <= from_px:
+			continue
+		var quad: PackedVector2Array = edge.quad_end(t1, from_px, to_px) if on_end \
+				else edge.quad_face(t0, t1, from_px, to_px, 1.0)
+		fill_convex(image, quad, colors[i])
 
 
 ## Pared con un hueco de puerta: jambas, dintel (si la pared es más alta que la puerta), marco de
@@ -151,24 +157,20 @@ static func _draw_door(image: Image, edge: _EdgeFrame, t_end: float, face_start:
 		fill_convex(image, edge.quad_face(DOOR_START, DOOR_END, 0, BASE_PX, 1.0), style.door_frame)
 
 
-## Los colores de una arista: la del eje X algo más clara que la del Y (luz desde arriba a la
-## izquierda), y el canto aún más oscuro.
+## Los colores de una arista: la cara del eje X algo más clara que la del Y (luz desde arriba a la
+## izquierda). El canto de una arista mira hacia donde miran las caras de la otra, así que lleva las
+## bandas de la otra. Bandas: base, zócalo, moldura y pared.
 class _FaceColors:
-	var face: Color
-	var wainscot: Color
-	var rail: Color
-	var base: Color
+	var face_bands: Array[Color]
+	var end_bands: Array[Color]
 	var cap: Color
-	var end: Color
 
 	func _init(style: ArtStyle, axis: Edge.Axis) -> void:
-		var is_x: bool = axis == Edge.Axis.X
-		face = style.wall_face_x if is_x else style.wall_face_y
-		wainscot = style.wall_wainscot_x if is_x else style.wall_wainscot_y
-		rail = style.wood_light
-		base = style.wall_base
+		var x_bands: Array[Color] = [style.wall_base, style.wall_wainscot_x, style.wood_light, style.wall_face_x]
+		var y_bands: Array[Color] = [style.wall_base, style.wall_wainscot_y, style.wood_light, style.wall_face_y]
+		face_bands = x_bands if axis == Edge.Axis.X else y_bands
+		end_bands = y_bands if axis == Edge.Axis.X else x_bands
 		cap = style.wall_cap
-		end = style.wall_face_y.darkened(0.12) if is_x else style.wall_face_x.darkened(0.2)
 
 
 ## Marco de coordenadas de una arista: un punto es `top + t * along + s * into - (0, z)`, con `t`

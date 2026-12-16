@@ -769,7 +769,7 @@ func _check_guests() -> void:
 	await _send_mouse_motion(Vector2(40.0, 400.0))
 	await _frames(4)
 	var lying_image: Image = root.get_texture().get_image()
-	var lying_body: Vector2 = _screen_of_grid(guest_agent.position) + AgentView.LYING_CENTER * camera.zoom.x
+	var lying_body: Vector2 = _screen_of_world(layer.get_view(guest.agent_id).lying_body_point())
 	var lying_pixel: Color = lying_image.get_pixelv(Vector2i(lying_body))
 	_check(_close(lying_pixel, AgentView.body_color_of(guest_agent)), "el cuerpo tumbado se ve sobre la cama (%s)" % str(lying_pixel))
 	_save_args(29)

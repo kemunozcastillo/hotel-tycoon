@@ -36,6 +36,9 @@ const WALL_TEXTURE_SIZE: Vector2i = Vector2i(64 + 2 * WALL_MARGIN, 32 + 2 * WALL
 const EDGE_STATE_COUNT: int = 7
 const HEIGHT_COUNT: int = 3
 
+## Atlas de paredes ya dibujados, por estilo (ver _wall_image).
+static var _wall_images: Dictionary = {}
+
 
 ## Con un catálogo de terrenos, añade además una fuente con un rombo por terreno (los tiles del
 ## exterior); sin catálogo no hay fuente de terreno.
@@ -111,10 +114,14 @@ static func _build_terrain_source(terrain: TerrainCatalog, style: ArtStyle) -> T
 	return source
 
 
-static func _build_wall_source(style: ArtStyle) -> TileSetAtlasSource:
+## El atlas de paredes de un estilo (dibujarlo cuesta unos 20 ms; se guarda, porque el TileSet se
+## rehace en cada carga de partida).
+static func _wall_image(style: ArtStyle) -> Image:
+	var cached: Image = _wall_images.get(style) as Image
+	if cached != null:
+		return cached
 	var size: Vector2i = WALL_TEXTURE_SIZE
-	var combos: int = EDGE_STATE_COUNT * EDGE_STATE_COUNT
-	var image: Image = Image.create_empty(size.x * combos, size.y, false, Image.FORMAT_RGBA8)
+	var image: Image = Image.create_empty(size.x * EDGE_STATE_COUNT * EDGE_STATE_COUNT, size.y, false, Image.FORMAT_RGBA8)
 	for state_x in range(EDGE_STATE_COUNT):
 		for state_y in range(EDGE_STATE_COUNT):
 			var index: int = state_x * EDGE_STATE_COUNT + state_y
@@ -125,7 +132,14 @@ static func _build_wall_source(style: ArtStyle) -> TileSetAtlasSource:
 			var top := Vector2(index * size.x + WALL_MARGIN + 32, size.y * 0.5 - 16.0)
 			WallPainter.draw_edge(image, top, Edge.Axis.X, state_x, state_y != 0, style)
 			WallPainter.draw_edge(image, top, Edge.Axis.Y, state_y, state_x != 0, style)
-	var source: TileSetAtlasSource = _make_source(image, size)
+	_wall_images[style] = image
+	return image
+
+
+static func _build_wall_source(style: ArtStyle) -> TileSetAtlasSource:
+	var size: Vector2i = WALL_TEXTURE_SIZE
+	var combos: int = EDGE_STATE_COUNT * EDGE_STATE_COUNT
+	var source: TileSetAtlasSource = _make_source(_wall_image(style), size)
 	for index in range(1, combos):
 		var coords := Vector2i(index, 0)
 		source.create_tile(coords)

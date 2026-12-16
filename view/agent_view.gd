@@ -11,8 +11,6 @@ extends Node2D
 const BODY_CENTER_OFFSET: Vector2 = Vector2(0, -9.5)
 const BUCKET_POINT: Vector2 = Vector2(10.5, -3.0)
 const LYING_CENTER: Vector2 = Vector2(0.0, -12.0)
-## Tumbado, cuánto por delante del centro de la celda más adelantada de la cama se ordena.
-const LYING_SORT_MARGIN: float = 0.5
 ## Torso (rectángulo desde los pies), piernas y cabeza.
 const TORSO: Rect2 = Rect2(-6.0, -19.0, 12.0, 13.0)
 const LEG_HEIGHT: float = 7.0
@@ -41,7 +39,7 @@ var _last_look: int = 0
 var _grid: GridMap2D
 var _level: int = 0
 var _last_lying: bool = false
-## Cuánto se ha bajado el punto de ordenación respecto a los pies (solo tumbado, ver _follow_agent).
+## Dónde está el nodo respecto a los pies del agente (solo tumbado, ver _follow_agent).
 var _draw_shift: Vector2 = Vector2.ZERO
 
 
@@ -104,28 +102,34 @@ func _look() -> int:
 	return 2 if guest.state == Guest.State.ARRIVING or guest.state == Guest.State.LEAVING else 1
 
 
-## Sigue al agente. Tumbado en una cama, su punto de ordenación baja hasta delante de la celda más
-## adelantada de la cama (si no, la celda de los pies, que se dibuja después, taparía el cuerpo), y el
-## dibujo se desplaza lo mismo hacia arriba para no moverse en pantalla.
+## Sigue al agente. Tumbado en una cama, el nodo (y su punto de ordenación) pasa al centro de la
+## celda de la almohada (la celda origen de la cama sin girar), esté el agente en esa celda o en la de
+## los pies: el cuerpo se dibuja desde ahí, lo que hay delante de esa celda (paredes, muebles) lo tapa
+## y, si la celda de los pies queda delante, su colcha le cubre las piernas.
 func _follow_agent() -> void:
 	var world: Vector2 = IsoProjection.grid_to_world(agent.position)
 	_draw_shift = Vector2.ZERO
 	if is_lying():
 		var bed: PlacedFurniture = _bed_under()
 		if bed != null:
-			var front_y: float = world.y
-			for cell: Vector2i in bed.cells():
-				front_y = maxf(front_y, IsoProjection.grid_to_world(Vector2(cell) + Vector2(0.5, 0.5)).y + LYING_SORT_MARGIN)
-			_draw_shift = Vector2(0.0, front_y - world.y)
+			_draw_shift = IsoProjection.grid_to_world(Vector2(_pillow_cell(bed)) + Vector2(0.5, 0.5)) - world
 	position = world + _draw_shift
+
+
+## Punto del mundo en el centro del cuerpo de un huésped tumbado (del color de su ropa; lo miran las
+## comprobaciones por píxeles).
+func lying_body_point() -> Vector2:
+	return position + LYING_CENTER
+
+
+static func _pillow_cell(bed: PlacedFurniture) -> Vector2i:
+	return bed.origin + FurnitureType.rotate_offset(Vector2i.ZERO, bed.type.size, bed.rotation)
 
 
 func _draw() -> void:
 	var style: ArtStyle = ArtStyle.current()
 	if is_lying():
-		draw_set_transform(-_draw_shift)
 		_draw_lying(style)
-		draw_set_transform(Vector2.ZERO)
 		return
 	draw_colored_polygon(_ellipse(Vector2.ZERO, Vector2(10, 5)), style.shadow)
 	if selected:
@@ -226,7 +230,7 @@ func _bed_head_direction() -> Vector2:
 	var bed: PlacedFurniture = _bed_under()
 	if bed == null:
 		return Vector2(-1, 0)
-	var head_cell: Vector2i = bed.origin + FurnitureType.rotate_offset(Vector2i.ZERO, bed.type.size, bed.rotation)
+	var head_cell: Vector2i = _pillow_cell(bed)
 	var foot_cell: Vector2i = bed.origin + FurnitureType.rotate_offset(Vector2i(0, bed.type.size.y - 1), bed.type.size, bed.rotation)
 	var direction: Vector2 = IsoProjection.grid_to_world(Vector2(head_cell)) - IsoProjection.grid_to_world(Vector2(foot_cell))
 	return direction.normalized() if direction.length() > 0.01 else Vector2(-1, 0)

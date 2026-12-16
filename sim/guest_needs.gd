@@ -254,8 +254,6 @@ func _keep_target(guest: Guest, agent: Agent, furniture_id: StringName) -> bool:
 		return false
 	if cell != guest.target_cell or not guest.has_target:
 		return bool(_send.call(guest, cell))
-	if agent.state == Agent.State.BLOCKED:
-		return bool(_send.call(guest, cell))
 	return true
 
 
@@ -268,6 +266,47 @@ func _unreserve(guest: Guest) -> void:
 		_bath_users.erase(guest.bath_room_id)
 		_version += 1 # otro huésped puede usarlo ya
 	guest.bath_room_id = 0
+
+
+# --- Guardado -----------------------------------------------------------------------------------
+
+## Solo el azar: las reservas de los baños se rehacen con los huéspedes (`rebuild_reservations`) y
+## lo demás son cachés que se recalculan.
+func serialize() -> Dictionary:
+	return {"rng": SaveReader.rng_data(rng)}
+
+
+func restore(data: Dictionary, reader: SaveReader) -> void:
+	reader.read_rng(data, "rng", "huéspedes.needs", rng)
+
+
+## Rehace las reservas de los baños con los huéspedes restaurados y comprueba que cuadran: solo un
+## huésped alojado puede estar de visita en el baño, el baño reservado tiene que existir y ser un
+## baño, y no puede tenerlo nadie más.
+func rebuild_reservations(guests: Array[Guest], reader: SaveReader) -> void:
+	_bath_users.clear()
+	_reasons.clear()
+	_searched.clear()
+	_checked.clear()
+	_version += 1
+	for guest: Guest in guests:
+		var where: String = "huéspedes: el huésped %d" % guest.id
+		if guest.bath_phase != Guest.BathPhase.NONE and guest.state != Guest.State.STAYING:
+			reader.fail("%s está de visita en el baño sin estar alojado" % where)
+			continue
+		var visiting: bool = guest.bath_phase == Guest.BathPhase.GOING or guest.bath_phase == Guest.BathPhase.TOILET \
+				or guest.bath_phase == Guest.BathPhase.SINK
+		if not visiting:
+			if guest.bath_room_id != 0:
+				reader.fail("%s tiene un baño reservado sin estar de visita" % where)
+			continue
+		var bath: Room = _rooms.get_room(guest.bath_room_id)
+		if bath == null or bath.type_id != BathroomFinder.BATHROOM_TYPE:
+			reader.fail("%s tiene reservado un baño que no existe (%d)" % [where, guest.bath_room_id])
+		elif _bath_users.has(bath.id):
+			reader.fail("%s tiene reservado el baño %d, que ya es de otro huésped" % [where, bath.id])
+		else:
+			_bath_users[bath.id] = guest.id
 
 
 func _schedule_urge(guest: Guest) -> void:

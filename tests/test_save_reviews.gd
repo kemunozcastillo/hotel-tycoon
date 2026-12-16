@@ -141,6 +141,8 @@ func test_broken_needs_and_reviews_are_rejected() -> void:
 		var result: SaveGame.LoadResult = _restore(broken, state.guest_rules)
 		assert_false(result.is_ok(), "se rechaza: %s" % kind)
 		assert_false(result.errors.is_empty(), "con errores: %s" % kind)
+		if kind == "dos huéspedes con el mismo baño":
+			assert_true(" ".join(result.errors).contains("ya es de otro huésped"), str(result.errors))
 
 
 ## Estropea la partida guardada de la forma indicada (`traveller` es la fila de un huésped que está
@@ -161,10 +163,11 @@ func _break(data: Dictionary, kind: String, traveller: int) -> void:
 			((data["reputation"] as Dictionary)["notes"] as Array)[0]["motives"] = [["inventado", -1, ""]]
 		"dos huéspedes con el mismo baño":
 			for other: Dictionary in rows:
-				if other != row and int(other["state"]) == Guest.State.STAYING:
+				if other != row:
+					other["state"] = Guest.State.STAYING
 					other["bath_phase"] = Guest.BathPhase.TOILET
 					other["bath_room_id"] = row["bath_room_id"]
 					return
-			assert_true(false, "hace falta otro huésped alojado")
+			assert_true(false, "hace falta otro huésped")
 		"falta la reputación":
 			data.erase("reputation")

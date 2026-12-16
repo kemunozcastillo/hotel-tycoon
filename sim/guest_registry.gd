@@ -856,7 +856,20 @@ func serialize() -> Dictionary:
 			"blocked_minutes": SaveReader.float_data(guest.blocked_minutes),
 			"timer_minutes": SaveReader.float_data(guest.timer_minutes), "left_unhappy": guest.left_unhappy,
 			"stay_price": guest.stay_price, "deposit_paid": guest.deposit_paid, "stay_completed": guest.stay_completed,
+			"urge_minutes_left": SaveReader.float_data(guest.urge_minutes_left),
+			"urge_minutes": SaveReader.float_data(guest.urge_minutes),
+			"bath_phase": guest.bath_phase, "bath_room_id": guest.bath_room_id,
+			"bath_timer": SaveReader.float_data(guest.bath_timer),
+			"bath_trip_minutes": SaveReader.float_data(guest.bath_trip_minutes),
+			"wait_total_minutes": SaveReader.float_data(guest.wait_total_minutes),
+			"first_room_assigned": guest.first_room_assigned, "rooms_lost": guest.rooms_lost,
+			"noted_bath_queue": guest.noted_bath_queue, "noted_bath_far": guest.noted_bath_far,
+			"noted_bath_desperate": guest.noted_bath_desperate, "left_early": guest.left_early,
 		})
+		if guest.review != null:
+			(rows[rows.size() - 1] as Dictionary)["review"] = {
+				"score": guest.review.score, "motives": Reputation.result_motives_data(guest.review),
+			}
 	var dirty: Array = _dirty_lines.keys()
 	dirty.sort()
 	return {
@@ -864,7 +877,7 @@ func serialize() -> Dictionary:
 		"next_id": _next_id, "next_ticket": _next_ticket, "total_arrived": total_arrived,
 		"total_checked_in": total_checked_in, "total_left_happy": total_left_happy,
 		"total_left_unhappy": total_left_unhappy, "dirty_lines": dirty,
-		"assign_dirty": _assign_dirty, "seen_revision": _seen_revision,
+		"assign_dirty": _assign_dirty, "seen_revision": _seen_revision, "needs": needs.serialize(),
 	}
 
 
@@ -905,6 +918,21 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 		guest.stay_price = reader.read_int(row, "stay_price", where, 0)
 		guest.deposit_paid = reader.read_int(row, "deposit_paid", where, 0)
 		guest.stay_completed = reader.read_bool(row, "stay_completed", where)
+		guest.urge_minutes_left = reader.read_float(row, "urge_minutes_left", where, -1.0e9)
+		guest.urge_minutes = reader.read_float(row, "urge_minutes", where, -1.0)
+		guest.bath_phase = reader.read_enum(row, "bath_phase", where, Guest.BathPhase.size()) as Guest.BathPhase
+		guest.bath_room_id = reader.read_int(row, "bath_room_id", where, 0)
+		guest.bath_timer = reader.read_float(row, "bath_timer", where, -1.0e9)
+		guest.bath_trip_minutes = reader.read_float(row, "bath_trip_minutes", where, 0.0)
+		guest.wait_total_minutes = reader.read_float(row, "wait_total_minutes", where, 0.0)
+		guest.first_room_assigned = reader.read_bool(row, "first_room_assigned", where)
+		guest.rooms_lost = reader.read_int(row, "rooms_lost", where, 0)
+		guest.noted_bath_queue = reader.read_bool(row, "noted_bath_queue", where)
+		guest.noted_bath_far = reader.read_bool(row, "noted_bath_far", where)
+		guest.noted_bath_desperate = reader.read_bool(row, "noted_bath_desperate", where)
+		guest.left_early = reader.read_bool(row, "left_early", where)
+		if row.has("review"):
+			guest.review = Reputation.read_result(reader.read_dict(row, "review", where), reader, where + ".review")
 		_guests[id] = guest
 		_by_agent[agent_id] = id
 	occupancy.restore(reader.read_dict(data, "occupancy", "huéspedes"), reader)
@@ -924,3 +952,5 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 		_dirty_lines[reader.as_int(raw, "huéspedes.dirty_lines", 1)] = true
 	_assign_dirty = reader.read_bool(data, "assign_dirty", "huéspedes")
 	_seen_revision = reader.read_int(data, "seen_revision", "huéspedes", -1)
+	needs.restore(reader.read_dict(data, "needs", "huéspedes"), reader)
+	needs.rebuild_reservations(get_guests(), reader)

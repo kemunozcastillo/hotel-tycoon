@@ -17,7 +17,7 @@ extends RefCounted
 ##
 ## Para cambiar el formato: sube `VERSION` y añade en `migrate` el paso de la versión anterior.
 
-const VERSION: int = 4
+const VERSION: int = 5
 const GAME_ID: String = "hotel-tycoon"
 const SAVE_DIR: String = "user://saves"
 const MANUAL_SLOT: StringName = &"manual"
@@ -69,6 +69,7 @@ static func serialize(state: GameState) -> Dictionary:
 		"cleanliness": state.guests.cleanliness.serialize(),
 		"piles": state.piles.serialize(),
 		"piece_palette": _plain_array(state.piece_kinds.palette()),
+		"reputation": state.reputation.serialize(),
 	}
 
 
@@ -102,7 +103,9 @@ static func parse_text(text: String, errors: Array[String]) -> Dictionary:
 ## ni montones, y cada día del libro con ceros en las categorías nuevas (sueldos y contratación).
 ## Hasta la 3 no había muebles: cada nivel queda sin muebles y la paleta de piezas tiene solo suelo,
 ## pared y puerta (los recuentos de 6 cifras de entonces). No toca el personal (su hora devengada
-## ya la fija el paso de la 2).
+## ya la fija el paso de la 2). Hasta la 4 no había necesidades ni notas: cada huésped queda sin
+## ganas (le entrarán a los `urge_interval_min` minutos, 120 por defecto), sin visita al baño y sin
+## nada anotado para su nota, y la reputación empieza sin notas (la inicial).
 static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 	var migrated: Dictionary = data.duplicate(true)
 	if from_version < 3:
@@ -124,7 +127,46 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 					if typeof(level_data) == TYPE_DICTIONARY:
 						(level_data as Dictionary)["furniture"] = []
 		migrated["piece_palette"] = BASIC_PIECE_PALETTE.duplicate()
+	if from_version < 5:
+		_add_guest_needs(migrated)
+		migrated["reputation"] = {"notes": [], "total_reviews": 0}
 	return migrated
+
+
+## Completa los huéspedes de una partida de antes de las necesidades (versión 4 y anteriores).
+static func _add_guest_needs(data: Dictionary) -> void:
+	var guests: Variant = data.get("guests")
+	if typeof(guests) != TYPE_DICTIONARY:
+		return
+	var fixed_rng := RandomNumberGenerator.new()
+	fixed_rng.seed = 0
+	(guests as Dictionary)["needs"] = {"rng": SaveReader.rng_data(fixed_rng)}
+	var rows: Variant = (guests as Dictionary).get("guests")
+	if typeof(rows) != TYPE_ARRAY:
+		return
+	var first_urge: float = GuestRules.new().urge_interval_min
+	for row: Variant in rows as Array:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var guest: Dictionary = row
+		var room_id: Variant = guest.get("room_id", 0)
+		var state: Variant = guest.get("state", -1)
+		var had_room: bool = ((typeof(room_id) == TYPE_INT or typeof(room_id) == TYPE_FLOAT) and int(room_id) != 0) \
+				or ((typeof(state) == TYPE_INT or typeof(state) == TYPE_FLOAT) \
+				and (int(state) == Guest.State.GOING_TO_ROOM or int(state) == Guest.State.STAYING))
+		guest["urge_minutes_left"] = SaveReader.float_data(first_urge)
+		guest["urge_minutes"] = SaveReader.float_data(-1.0)
+		guest["bath_phase"] = Guest.BathPhase.NONE
+		guest["bath_room_id"] = 0
+		guest["bath_timer"] = SaveReader.float_data(0.0)
+		guest["bath_trip_minutes"] = SaveReader.float_data(0.0)
+		guest["wait_total_minutes"] = SaveReader.float_data(0.0)
+		guest["first_room_assigned"] = had_room
+		guest["rooms_lost"] = 0
+		guest["noted_bath_queue"] = false
+		guest["noted_bath_far"] = false
+		guest["noted_bath_desperate"] = false
+		guest["left_early"] = false
 
 
 ## La hora absoluta del reloj guardado, o 0 si no se puede leer (entonces `restore` ya lo rechazará).
@@ -158,9 +200,12 @@ static func _pad_ledger_days(data: Dictionary) -> void:
 ## Construye un `GameState` nuevo con lo guardado. Usa las reglas y el catálogo indicados (por
 ## defecto, el de data/room_types.json), las reglas de personal (por defecto, sin personal exigido,
 ## como `GameState.new`; el juego pasa las suyas) y el catálogo de muebles (por defecto, el de
-## data/furniture_types.json). Si algo no cuadra devuelve los errores y ningún estado.
+## data/furniture_types.json). `guest_rules` son las reglas de los huéspedes (por defecto sin efectos,
+## como `GameState.new`; el juego pasa las suyas). Si algo no cuadra devuelve los errores y ningún
+## estado.
 static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCatalog = null,
-		staff_rules: StaffRules = null, furniture_catalog: FurnitureCatalog = null) -> LoadResult:
+		staff_rules: StaffRules = null, furniture_catalog: FurnitureCatalog = null,
+		guest_rules: GuestRules = null) -> LoadResult:
 	var result := LoadResult.new()
 	var reader := SaveReader.new()
 
@@ -179,8 +224,9 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	if not reader.is_ok():
 		return _fail(result, reader)
 
-	var state := GameState.new(map_size, catalog, rules, null, staff_rules, furniture_catalog)
+	var state := GameState.new(map_size, catalog, rules, null, staff_rules, furniture_catalog, guest_rules)
 	state.clock.restore(reader.read_dict(data, "clock", "partida"), reader)
+	state.reputation.restore(reader.read_dict(data, "reputation", "partida"), reader)
 	# El mapa (con los muebles) antes que las piezas colocadas, las habitaciones y el inventario.
 	state.grid.restore(reader.read_dict(data, "grid", "partida"), reader, version >= 2)
 	# La paleta, antes de todo lo que cuenta piezas por tipo (inventario, montones y personal).
@@ -293,7 +339,7 @@ static func save_slot(state: GameState, slot: StringName, directory: String = SA
 ## Carga una ranura. No cambia ningún estado: el resultado trae el `GameState` nuevo o los errores.
 static func load_slot(slot: StringName, rules: EconomyRules, catalog: RoomTypeCatalog = null,
 		directory: String = SAVE_DIR, staff_rules: StaffRules = null,
-		furniture_catalog: FurnitureCatalog = null) -> LoadResult:
+		furniture_catalog: FurnitureCatalog = null, guest_rules: GuestRules = null) -> LoadResult:
 	var path: String = slot_path(slot, directory)
 	if not FileAccess.file_exists(path):
 		var missing := LoadResult.new()
@@ -303,4 +349,4 @@ static func load_slot(slot: StringName, rules: EconomyRules, catalog: RoomTypeCa
 	var data: Dictionary = parse_text(FileAccess.get_file_as_string(path), result.errors)
 	if not result.errors.is_empty():
 		return result
-	return restore(data, rules, catalog, staff_rules, furniture_catalog)
+	return restore(data, rules, catalog, staff_rules, furniture_catalog, guest_rules)

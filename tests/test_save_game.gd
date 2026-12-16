@@ -91,7 +91,7 @@ func _reload(state: GameState) -> GameState:
 	var errors: Array[String] = []
 	var data: Dictionary = SaveGame.parse_text(_text(state), errors)
 	assert_eq(errors, [] as Array[String], "el texto guardado se puede leer")
-	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules(), null, state.staff_rules)
+	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules(), null, state.staff_rules, null, state.guest_rules)
 	assert_eq(result.errors, [] as Array[String], "se restaura sin errores")
 	return result.state
 

@@ -1,6 +1,6 @@
 # Fase de muebles — diseño
 
-Fecha: 2026-12-15. Estado: borrador para aprobar.
+Fecha: 2026-12-15. Estado: aprobado.
 
 ## Intención
 

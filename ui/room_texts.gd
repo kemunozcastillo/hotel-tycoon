@@ -79,6 +79,11 @@ static func occupancy_line(occupant_id: int) -> String:
 	return "Ocupado por el huésped %d" % occupant_id
 
 
+## Línea de limpieza de un dormitorio.
+static func cleanliness_line(dirty: bool) -> String:
+	return "Sucio (esperando limpieza)" if dirty else "Limpio"
+
+
 ## Contenido del panel de información en BBCode.
 static func panel_bbcode(room: Room, type: RoomType, status: RoomStatus) -> String:
 	var title: String = "Sin tipo" if type == null else type.display_name

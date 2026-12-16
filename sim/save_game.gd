@@ -2,10 +2,10 @@ class_name SaveGame
 extends RefCounted
 ## Guardar y cargar la partida entera. El archivo es un JSON legible con una `version`; contiene
 ## todo el estado de la simulación (mapa, habitaciones, dinero, inventario, reloj, agentes,
-## huéspedes, personal y el estado de cada generador de azar, para que una partida cargada siga
-## exactamente igual que la original). No contiene las reglas ni los catálogos de tipos (se leen de
-## data/*.json) ni nada de la vista (cámara, herramienta, paneles). Tampoco el tablón de tareas del
-## personal: se rehace al cargar y cada empleado guarda cuál tenía.
+## huéspedes, personal, dormitorios sucios y el estado de cada generador de azar, para que una
+## partida cargada siga exactamente igual que la original). No contiene las reglas ni los
+## catálogos de tipos (se leen de data/*.json) ni nada de la vista (cámara, herramienta, paneles).
+## Tampoco el tablón de tareas del personal: se rehace al cargar y cada empleado guarda cuál tenía.
 ##
 ## Cargar no modifica ningún estado: construye un `GameState` nuevo y lo devuelve; si el archivo
 ## está roto, devuelve los errores y no hay nada que sustituir.
@@ -19,6 +19,8 @@ const MANUAL_SLOT: StringName = &"manual"
 const AUTO_SLOT: StringName = &"auto"
 ## Lado máximo de mapa que se acepta al cargar (cota de cordura).
 const MAX_MAP_SIDE: int = 256
+## Categorías del libro hasta la versión 2 (antes de los sueldos y la contratación).
+const V2_LEDGER_CATEGORY_COUNT: int = 6
 
 
 ## Resultado de cargar: o `state`, o los `errors`.
@@ -51,8 +53,8 @@ static func serialize(state: GameState) -> Dictionary:
 		"wander": state.wander.serialize(),
 		"economy": state.economy.serialize(),
 		"staff": state.staff.serialize(),
-		# Los dormitorios sucios y los montones de piezas llegarán con la limpieza y el operario.
-		"cleanliness": {},
+		"cleanliness": state.guests.cleanliness.serialize(),
+		# Los montones de piezas llegarán con el operario.
 		"piles": {},
 	}
 
@@ -86,7 +88,7 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 			# Las horas ya pasadas no se devengan (no había nadie contratado).
 			"last_hour_index": _hour_index_of(migrated),
 		}
-		migrated["cleanliness"] = {}
+		migrated["cleanliness"] = {"dirty": []}
 		migrated["piles"] = {}
 		_pad_ledger_days(migrated)
 	return migrated
@@ -102,7 +104,9 @@ static func _hour_index_of(data: Dictionary) -> int:
 	return floori(minutes / float(GameClock.MINUTES_PER_HOUR)) if probe.is_ok() else 0
 
 
-## Completa con ceros los totales de cada día del libro hasta `Ledger.CATEGORY_COUNT`.
+## Completa con ceros hasta `Ledger.CATEGORY_COUNT` los totales de cada día del libro que tienen
+## exactamente las categorías de la versión 2. Los de otra longitud se dejan como están para que
+## `Ledger.restore` los rechace, como antes.
 static func _pad_ledger_days(data: Dictionary) -> void:
 	var ledger: Variant = data.get("ledger")
 	if typeof(ledger) != TYPE_DICTIONARY:
@@ -112,7 +116,7 @@ static func _pad_ledger_days(data: Dictionary) -> void:
 		return
 	for key: Variant in (days as Dictionary).keys():
 		var totals: Variant = (days as Dictionary)[key]
-		if typeof(totals) != TYPE_ARRAY:
+		if typeof(totals) != TYPE_ARRAY or (totals as Array).size() != V2_LEDGER_CATEGORY_COUNT:
 			continue
 		while (totals as Array).size() < Ledger.CATEGORY_COUNT:
 			(totals as Array).append(0)
@@ -154,10 +158,12 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	state.entrances.restore(reader.read_dict(data, "entrances", "partida"), reader)
 	state.agents.restore(reader.read_dict(data, "agents", "partida"), reader)
 	state.guests.restore(reader.read_dict(data, "guests", "partida"), reader)
-	# El personal, después de las habitaciones, los agentes y los huéspedes: rehace con ellos el
-	# tablón de tareas.
+	# Los dormitorios sucios, después de las habitaciones (comprueba que existen) y antes del
+	# personal, que rehace con ellos las tareas de limpieza.
+	state.guests.cleanliness.restore(reader.read_dict(data, "cleanliness", "partida"), reader, state.rooms)
+	# El personal, después de las habitaciones, los dormitorios sucios, los agentes y los huéspedes:
+	# rehace con ellos el tablón de tareas.
 	state.staff.restore(reader.read_dict(data, "staff", "partida"), reader)
-	reader.read_dict(data, "cleanliness", "partida")
 	reader.read_dict(data, "piles", "partida")
 	state.spawner.restore(reader.read_dict(data, "spawner", "partida"), reader)
 	state.wander.restore(reader.read_dict(data, "wander", "partida"), reader)

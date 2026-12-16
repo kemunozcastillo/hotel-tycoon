@@ -91,7 +91,7 @@ func _build() -> void:
 
 	room_info_panel = RoomInfoPanel.new()
 	hud.add_child(room_info_panel)
-	room_info_panel.setup(state.rooms, state.guests.occupancy, state.staff)
+	room_info_panel.setup(state.rooms, state.guests.occupancy, state.staff, state.guests.cleanliness)
 
 	agent_info_panel = AgentInfoPanel.new()
 	hud.add_child(agent_info_panel)

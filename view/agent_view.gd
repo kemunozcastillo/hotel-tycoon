@@ -15,6 +15,8 @@ const HELMET_COLOR: Color = Color(0.95, 0.8, 0.15)
 const VEST_COLOR: Color = Color(0.16, 0.16, 0.2)
 const TIE_COLOR: Color = Color(0.97, 0.97, 0.97)
 const APRON_COLOR: Color = Color(0.96, 0.96, 0.98)
+const BUCKET_COLOR: Color = Color(0.55, 0.62, 0.7)
+const BUCKET_WATER_COLOR: Color = Color(0.4, 0.75, 0.95)
 const BODY_SIZE: Vector2 = Vector2(10, 15)
 const HEAD_RADIUS: float = 4.5
 
@@ -52,7 +54,7 @@ func _process(_delta: float) -> void:
 
 
 ## 0 = agente normal, 1 = huésped, 2 = huésped de viaje (llegando o yéndose, con maleta),
-## 3 = recepcionista, 4 = limpieza, 5 = operario. Un empleado despedido que aún sale andando ya no
+## 3 = recepcionista, 4 = limpieza, 5 = operario, 6 = limpieza fregando (con cubo). Un empleado despedido que aún sale andando ya no
 ## tiene ficha: se dibuja como un agente normal.
 func _look() -> int:
 	var member: StaffMember = _staff.get_member_by_agent(agent.id)
@@ -63,7 +65,9 @@ func _look() -> int:
 				Job.Kind.DESK:
 					return 3
 				Job.Kind.CLEAN:
-					return 4
+					var scrubbing: bool = member.state == StaffMember.State.WORKING \
+							and member.job_kind == Job.Kind.CLEAN
+					return 6 if scrubbing else 4
 				Job.Kind.HAUL:
 					return 5
 		return 0
@@ -118,10 +122,16 @@ func _draw_uniform(body_rect: Rect2, head_center: Vector2) -> void:
 			var neck: Vector2 = head_center + Vector2(0.0, HEAD_RADIUS + 1.0)
 			draw_colored_polygon(PackedVector2Array([neck, neck + Vector2(-3, -1.5), neck + Vector2(-3, 1.5)]), TIE_COLOR)
 			draw_colored_polygon(PackedVector2Array([neck, neck + Vector2(3, -1.5), neck + Vector2(3, 1.5)]), TIE_COLOR)
-		4:
+		4, 6:
 			var apron := Rect2(body_rect.position + Vector2(1.5, BODY_SIZE.y * 0.4), Vector2(BODY_SIZE.x - 3.0, BODY_SIZE.y * 0.6))
 			draw_rect(apron, APRON_COLOR)
 			draw_rect(apron, OUTLINE_COLOR, false, 1.0)
+			if _last_look == 6:
+				# Cubo en el suelo, junto a los pies, mientras limpia.
+				var bucket := Rect2(Vector2(BODY_SIZE.x * 0.5 + 1.0, -6.0), Vector2(7, 6))
+				draw_rect(bucket, BUCKET_COLOR)
+				draw_rect(bucket, OUTLINE_COLOR, false, 1.0)
+				draw_line(bucket.position + Vector2(0, 0.5), bucket.position + Vector2(7, 0.5), BUCKET_WATER_COLOR, 2.0)
 		5:
 			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS - 1.0, -HEAD_RADIUS - 1.0), Vector2(HEAD_RADIUS * 2.0 + 2.0, 3.0)), HELMET_COLOR)
 			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS + 0.5, -HEAD_RADIUS - 3.5), Vector2(HEAD_RADIUS * 2.0 - 1.0, 3.0)), HELMET_COLOR)

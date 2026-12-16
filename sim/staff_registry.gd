@@ -19,8 +19,9 @@ extends RefCounted
 ## empleados por id: cada uno que llega o está libre reserva la tarea libre de su clase con más
 ## prioridad y menor coste de ruta (`JobBoard.pick`) y va a su celda (GOING_TO_JOB); al llegar
 ## pasa a WORKING. Un recepcionista en un mostrador sin cola se cambia a otro con cola al que pueda
-## llegar. Si su tarea desaparece del tablón vuelve a IDLE. `_task_can_finish` dice si un empleado
-## ocupado ya puede irse al acabar su turno (no a mitad de un check-in).
+## llegar. Una limpiadora en la cama de un dormitorio sucio trabaja `CLEAN_MINUTES`, lo deja limpio
+## y vuelve a IDLE. Si su tarea desaparece del tablón vuelve a IDLE. `_task_can_finish` dice si un
+## empleado ocupado ya puede irse al acabar su turno (no a mitad de un check-in ni de una limpieza).
 ##
 ## Guardar y cargar: cada empleado guarda su tarea como clase y referencia (los ids de las tareas se
 ## regeneran); al cargar se rehace el tablón con `JobSources.sync` y se vuelven a reservar.
@@ -28,6 +29,8 @@ extends RefCounted
 ## Cuánto aguanta un empleado (o un despedido que sale) sin camino antes de desaparecer en el
 ## sitio. Provisional, como el de los huéspedes.
 const BLOCKED_PATIENCE_MINUTES: float = 30.0
+## Cuánto tarda la limpiadora en dejar limpio un dormitorio, una vez en su cama. Provisional.
+const CLEAN_MINUTES: float = 20.0
 ## Celda imposible: "no hay salida".
 const NO_CELL: Vector2i = Vector2i(-1, -1)
 ## Cifras de `StaffMember.carrying` cuando lleva algo: una por tipo y estado de pieza, como el
@@ -266,6 +269,10 @@ func tick(game_minutes: float) -> void:
 	for member: StaffMember in get_members():
 		_update_member(member, game_minutes)
 	_update_departing(game_minutes)
+	# Lo que cambió durante el avance (una limpieza terminada) llega al tablón antes del reparto,
+	# para que nadie reserve la tarea de un dormitorio que ya está limpio.
+	if _job_sources.is_dirty():
+		_job_sources.sync(_level)
 	_assign_jobs()
 
 
@@ -297,6 +304,8 @@ func _update_member(member: StaffMember, game_minutes: float) -> void:
 				_start_leaving(member)
 			elif member.state == StaffMember.State.WORKING:
 				_follow_job(member, agent)
+				if member.state == StaffMember.State.WORKING and member.job_kind == Job.Kind.CLEAN:
+					_work_cleaning(member, game_minutes)
 		StaffMember.State.LEAVING:
 			if on_shift:
 				_resume_shift(member)
@@ -346,7 +355,10 @@ func _assign_jobs() -> void:
 	for member: StaffMember in get_members():
 		match member.state:
 			StaffMember.State.ARRIVING, StaffMember.State.IDLE:
-				_try_take_job(member)
+				# Fuera de turno no se coge tarea nueva (acaba de soltar la suya y se va en el
+				# próximo avance).
+				if is_on_shift(member):
+					_try_take_job(member)
 			StaffMember.State.WORKING:
 				if member.job_kind == Job.Kind.DESK:
 					_try_switch_desk(member)
@@ -415,14 +427,30 @@ func _drop_job(member: StaffMember) -> void:
 	_set_state(member, StaffMember.State.IDLE)
 
 
+## Limpia: suma el tiempo trabajado en la cama y, al llegar a `CLEAN_MINUTES`, deja el dormitorio
+## limpio, suelta la tarea y queda libre (o, si ya acabó su turno, se va).
+func _work_cleaning(member: StaffMember, game_minutes: float) -> void:
+	member.work_minutes += game_minutes
+	if member.work_minutes < CLEAN_MINUTES:
+		return
+	_guests.cleanliness.mark_clean(member.job_ref)
+	if is_on_shift(member):
+		_drop_job(member)
+	else:
+		_start_leaving(member)
+
+
 ## true si el empleado, con una tarea (yendo a ella, WORKING o CARRYING), ya puede dejarla para
 ## irse: un recepcionista no se va a mitad de un check-in en su recepción, tampoco si lo apartaron
-## del mostrador y está volviendo. (La limpieza empezada y las piezas en la mano se añadirán con
-## sus tareas.)
+## del mostrador y está volviendo; una limpiadora no deja una limpieza empezada, tampoco si la
+## apartaron de la cama y está volviendo. (Las piezas en la mano se añadirán con su tarea.)
 func _task_can_finish(member: StaffMember) -> bool:
-	if member.job_kind == Job.Kind.DESK and (member.state == StaffMember.State.WORKING \
-			or member.state == StaffMember.State.GOING_TO_JOB):
+	var working: bool = member.state == StaffMember.State.WORKING
+	var going: bool = member.state == StaffMember.State.GOING_TO_JOB
+	if member.job_kind == Job.Kind.DESK and (working or going):
 		return not _guests.is_checking_in_at(member.job_ref)
+	if member.job_kind == Job.Kind.CLEAN:
+		return not (working or (going and member.work_minutes > 0.0))
 	return true
 
 
@@ -605,10 +633,11 @@ func serialize() -> Dictionary:
 	}
 
 
-## Sustituye al personal por el guardado (el mapa, las habitaciones, los agentes y los huéspedes ya
-## deben estar restaurados). No emite señales propias: se usa sobre un estado recién creado. Un tipo
-## de empleado que ya no existe es un error, porque sin él no puede trabajar. Al final rehace el
-## tablón y vuelve a reservar la tarea de cada empleado.
+## Sustituye al personal por el guardado (el reloj, el mapa, las habitaciones, los dormitorios
+## sucios, los agentes y los huéspedes ya deben estar restaurados). No emite señales propias: se
+## usa sobre un estado recién creado. Un tipo de empleado que ya no existe es un error, porque sin
+## él no puede trabajar. Al final rehace el tablón (con las tareas de los dormitorios sucios) y
+## vuelve a reservar la tarea de cada empleado.
 func restore(data: Dictionary, reader: SaveReader) -> void:
 	_members.clear()
 	_by_agent.clear()
@@ -646,6 +675,10 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 	for id: int in _members.keys():
 		_next_id = maxi(_next_id, id + 1)
 	_last_hour_index = reader.read_int(data, "last_hour_index", "personal", 0)
+	# El reloj ya está restaurado: no se puede haber devengado una hora que aún no ha llegado.
+	if _last_hour_index > _clock.total_hours():
+		reader.fail("personal: 'last_hour_index' (%d) va por delante del reloj (%d)"
+				% [_last_hour_index, _clock.total_hours()])
 	var assign_pending: bool = reader.read_bool(data, "assign_pending", "personal")
 	if not reader.is_ok():
 		return
@@ -690,6 +723,9 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 			member.carrying.append(reader.as_int(carrying[i], "%s.carrying[%d]" % [where, i], 0))
 	if member.job_kind >= 0 and member.job_kind != type.job:
 		reader.fail("%s: su tarea no es de las que hace su puesto (%s)" % [where, type.display_name])
+	if member.job_kind >= 0 and (member.state == StaffMember.State.OFF_DUTY \
+			or member.state == StaffMember.State.LEAVING):
+		reader.fail("%s: fuera de turno o saliendo no puede tener tarea" % where)
 	# Fuera del hotel no tiene cuerpo; dentro, su agente existe y no es de nadie más.
 	if member.state == StaffMember.State.OFF_DUTY:
 		if member.agent_id != 0:

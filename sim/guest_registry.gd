@@ -55,6 +55,10 @@ var rng := RandomNumberGenerator.new()
 ## atrás solo avanza mientras lo está; la paciencia del huésped cuenta siempre.
 var desk_staffed: Callable
 var occupancy := RoomOccupancy.new()
+## Qué dormitorios están sucios.
+var cleanliness := RoomCleanliness.new()
+## Si al irse el huésped su dormitorio queda sucio (lo pone GameState: solo con personal exigido).
+var dirties_rooms: bool = false
 
 var total_arrived: int = 0
 var total_checked_in: int = 0
@@ -93,6 +97,8 @@ func _init(grid: GridMap2D, agents: AgentRegistry, rooms: RoomRegistry, entrance
 	rooms.room_removed.connect(_on_rooms_changed)
 	rooms.room_type_changed.connect(_on_rooms_changed)
 	occupancy.occupancy_changed.connect(_mark_assignment_dirty)
+	cleanliness.cleanliness_changed.connect(_mark_assignment_dirty)
+	rooms.room_removed.connect(_on_room_removed_for_cleanliness)
 	entrances.entrances_changed.connect(_mark_reachable_dirty)
 
 
@@ -157,16 +163,25 @@ func is_reception_reachable(level: int) -> bool:
 	return _reachable_value
 
 
-## Dormitorios operativos del nivel y cuántos de ellos están libres.
+## Dormitorios operativos del nivel y cuántos de ellos están libres y limpios.
 func count_bedrooms(level: int) -> Vector2i:
 	var total: int = 0
 	var free: int = 0
 	for room: Room in _rooms.get_rooms(level):
 		if _is_usable_bedroom(room):
 			total += 1
-			if occupancy.is_free(room.id):
+			if occupancy.is_free(room.id) and not cleanliness.is_dirty(room.id):
 				free += 1
 	return Vector2i(free, total)
+
+
+## Dormitorios operativos del nivel que están sucios.
+func count_dirty_bedrooms(level: int) -> int:
+	var count: int = 0
+	for room: Room in _rooms.get_rooms(level):
+		if _is_usable_bedroom(room) and cleanliness.is_dirty(room.id):
+			count += 1
+	return count
 
 
 ## Huéspedes que esperan algo en ese nivel (llegando, en cola, en check-in o sin habitación).
@@ -324,6 +339,10 @@ func _on_rooms_changed(_room: Room) -> void:
 	_reachable_dirty = true
 
 
+func _on_room_removed_for_cleanliness(room: Room) -> void:
+	cleanliness.forget(room.id)
+
+
 func _mark_reachable_dirty() -> void:
 	_reachable_dirty = true
 
@@ -371,7 +390,7 @@ func _try_assign_room(guest: Guest) -> bool:
 	var best: Room = null
 	var best_cost: float = INF
 	for room: Room in _rooms.get_rooms(guest.level):
-		if not _is_usable_bedroom(room) or not occupancy.is_free(room.id):
+		if not _is_usable_bedroom(room) or not occupancy.is_free(room.id) or cleanliness.is_dirty(room.id):
 			continue
 		for cell: Vector2i in room.cells:
 			if costs.has(cell) and float(costs[cell]) < best_cost:
@@ -404,6 +423,7 @@ func _try_assign_room(guest: Guest) -> bool:
 ## otra, con la paciencia renovada.
 func _revoke_room(guest: Guest) -> void:
 	guest_room_lost.emit(guest) # antes de soltar la habitación: quien escuche aún la ve asignada
+	_dirty_if_stayed(guest)
 	occupancy.release_guest(guest.id)
 	guest.room_id = 0
 	guest.waited_minutes = 0.0
@@ -446,6 +466,7 @@ func _start_leaving(guest: Guest, unhappy: bool) -> void:
 	if not unhappy:
 		guest.stay_completed = true
 		guest_stay_completed.emit(guest)
+	_dirty_if_stayed(guest)
 	occupancy.release_guest(guest.id)
 	guest.room_id = 0
 	_set_state(guest, Guest.State.LEAVING)
@@ -458,6 +479,13 @@ func _start_leaving(guest: Guest, unhappy: bool) -> void:
 		exit = valid[0]
 	if not _send(guest, exit):
 		_despawn(guest)
+
+
+## Si el huésped estuvo alojado en su dormitorio (no de camino ni esperando), lo deja sucio. Se llama
+## justo antes de soltarlo, con el estado todavía en STAYING.
+func _dirty_if_stayed(guest: Guest) -> void:
+	if dirties_rooms and guest.state == Guest.State.STAYING and _rooms.get_room(guest.room_id) != null:
+		cleanliness.mark_dirty(guest.room_id)
 
 
 func _despawn(guest: Guest) -> void:

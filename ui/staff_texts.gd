@@ -4,6 +4,7 @@ extends RefCounted
 ## Funciones puras, para el panel del agente, el de la habitación y la etiqueta de estado.
 
 const RECEPTIONIST_TYPE: StringName = &"receptionist"
+const CLEANER_TYPE: StringName = &"cleaner"
 ## Días que se miran hacia delante al buscar el próximo cambio de turno.
 const SEARCH_DAYS: int = 7
 
@@ -11,6 +12,7 @@ const SEARCH_DAYS: int = 7
 ## Qué hace el empleado ahora. Los textos de tareas distintas del mostrador son genéricos.
 static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
 	var is_desk: bool = member.job_kind == Job.Kind.DESK
+	var is_clean: bool = member.job_kind == Job.Kind.CLEAN
 	match member.state:
 		StaffMember.State.OFF_DUTY:
 			if registry.is_on_shift(member):
@@ -25,8 +27,15 @@ static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
 		StaffMember.State.IDLE:
 			return "Sin tarea"
 		StaffMember.State.GOING_TO_JOB:
+			if is_clean:
+				return "Va a limpiar la habitación %d" % member.job_ref
 			return "Va al mostrador" if is_desk else "Va a su tarea"
 		StaffMember.State.WORKING:
+			if is_clean:
+				# `work_minutes` son los minutos trabajados: faltan los que quedan hasta CLEAN_MINUTES,
+				# redondeados hacia arriba y sin bajar de 0.
+				var left: int = maxi(ceili(StaffRegistry.CLEAN_MINUTES - member.work_minutes), 0)
+				return "Limpiando la habitación %d (%d min)" % [member.job_ref, left]
 			return "Atendiendo el mostrador" if is_desk else "Trabajando"
 		StaffMember.State.CARRYING:
 			return "Lleva piezas al almacén"
@@ -78,4 +87,13 @@ static func coverage_warning(state: GameState) -> String:
 static func coverage_warning_of(staff: StaffRegistry) -> String:
 	if staff.count_on_duty(RECEPTIONIST_TYPE) == 0:
 		return "Ahora no hay recepcionista en turno"
+	return ""
+
+
+## Aviso de que hay dormitorios sucios y ninguna limpiadora en turno, o "". Solo con personal exigido.
+static func cleaning_warning(state: GameState, level: int) -> String:
+	if not state.staff_rules.staff_required:
+		return ""
+	if state.guests.count_dirty_bedrooms(level) > 0 and state.staff.count_on_duty(CLEANER_TYPE) == 0:
+		return "Sin limpieza en turno"
 	return ""

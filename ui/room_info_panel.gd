@@ -1,7 +1,7 @@
 class_name RoomInfoPanel
 extends PanelContainer
 ## Panel con el tipo, el tamaño y los requisitos de la habitación bajo el cursor y, si es un
-## dormitorio, quién lo ocupa. Solo lee el RoomRegistry y la ocupación; no captura el ratón para
+## dormitorio, quién lo ocupa y si está limpio. Solo lee el RoomRegistry y la ocupación; no captura el ratón para
 ## no estorbar a la construcción.
 
 const PANEL_WIDTH: float = 330.0
@@ -10,14 +10,17 @@ const MARGIN: float = 8.0
 var _registry: RoomRegistry
 var _occupancy: RoomOccupancy
 var _staff: StaffRegistry
+var _cleanliness: RoomCleanliness
 var _label: RichTextLabel
 var _shown_room: Room = null
 
 
-func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistry) -> void:
+func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistry,
+		cleanliness: RoomCleanliness) -> void:
 	_registry = registry
 	_occupancy = occupancy
 	_staff = staff
+	_cleanliness = cleanliness
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Anclado abajo a la izquierda; al crecer el contenido el panel sube.
 	anchor_top = 1.0
@@ -36,6 +39,7 @@ func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistr
 	add_child(_label)
 	visible = false
 	occupancy.occupancy_changed.connect(_on_occupancy_changed)
+	cleanliness.cleanliness_changed.connect(_on_occupancy_changed)
 
 
 ## Muestra la información de una habitación (null oculta el panel).
@@ -49,6 +53,7 @@ func show_room(room: Room) -> void:
 	var text: String = RoomTexts.panel_bbcode(room, type, status)
 	if room.type_id == GuestRegistry.BEDROOM_TYPE:
 		text += "\n" + RoomTexts.occupancy_line(_occupancy.occupant_of(room.id))
+		text += "\n" + RoomTexts.cleanliness_line(_cleanliness.is_dirty(room.id))
 	if room.type_id == GuestRegistry.RECEPTION_TYPE:
 		var receptionist: StaffMember = _staff.receptionist_at(room.id)
 		text += "\n" + ("Atendida por %s" % receptionist.name if receptionist != null else "Sin recepcionista")

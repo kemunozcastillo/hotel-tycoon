@@ -28,6 +28,7 @@ func _initialize() -> void:
 	await _check_agents()
 	await _check_guests()
 	await _check_staff()
+	await _check_cleaning()
 	await _check_wall_modes()
 	await _check_economy()
 	await _check_inventory()
@@ -642,7 +643,8 @@ func _check_guests() -> void:
 	_check(state.guests.get_guest_count() == 0 and state.guests.total_left_happy == 1, "termina su estancia, vuelve a la calle y se va contento")
 	_check(layer.get_view(guest.agent_id) == null and not agent_panel.visible, "su vista y su panel desaparecen")
 	# De madrugada el recepcionista ya se fue: el resumen añade el aviso de cobertura.
-	_check(status.text.begins_with("Huéspedes 0  ·  En espera 0  ·  Dormitorios libres 2/2"), "los dormitorios vuelven a estar libres: '%s'" % status.text)
+	# Con personal exigido, el dormitorio que dejó queda sucio (nadie lo limpia) y no cuenta como libre.
+	_check(status.text.begins_with("Huéspedes 0  ·  En espera 0  ·  Dormitorios libres 1/2  ·  1 sucio"), "el dormitorio usado queda sucio: '%s'" % status.text)
 
 	# Limpieza.
 	controller.set_tool(BuildController.Tool.NONE)
@@ -727,7 +729,8 @@ func _check_staff() -> void:
 	_check(notice.visible and notice.text == "Horario rechazado: el domingo pasaría de 10 h", "con un aviso: '%s'" % notice.text)
 	_save_args(26)
 	await _click_button(editor.get_copy_button())
-	_check(member.schedule.hours_on(6) == 10, "copiar el domingo a todos supera las 48 h: no cambia nada")
+	_check(member.schedule.hours_per_week() == 42 and member.schedule.hours_on(0) == 0, "copiar el domingo a todos supera las 48 h: no cambia nada (%d h/sem)" % member.schedule.hours_per_week())
+	_check(notice.visible and notice.text.contains("48 h"), "y avisa del límite de 48 h: '%s'" % notice.text)
 	await _frames(1)
 	_check(panel.get_plain_text().contains("Fuera de turno (entra el Dom a las 00:00)") and panel.get_plain_text().contains("42 h/sem"), "el panel refleja el horario nuevo: '%s'" % panel.get_plain_text())
 	await _click_button(editor.get_close_button())
@@ -783,8 +786,14 @@ func _check_staff() -> void:
 	_check(fire_button.text == "¿Seguro?" and state.staff.get_member(member.id) != null, "el primer clic en Despedir pide confirmación")
 	await _click_button(fire_button)
 	_check(state.staff.get_member(member.id) == null and panel.get_fire_button(member.id) == null, "el segundo lo despide")
+	# Con el editor de horario abierto, P cierra también el editor.
+	var other: StaffMember = state.staff.hire(&"receptionist")
+	await _frames(2)
+	await _click_button(panel.get_schedule_button(other.id))
+	_check(editor.is_open(), "el editor de horario se vuelve a abrir")
 	await _press_key(KEY_P)
-	_check(not panel.is_open() and not editor.is_open(), "P cierra el panel")
+	_check(not panel.is_open() and not editor.is_open(), "P cierra el panel y el editor")
+	state.staff.fire(other.id)
 
 	# Limpieza.
 	for placed in state.agents.get_agents():
@@ -810,6 +819,105 @@ func _drag_cells(editor: ScheduleEditor, weekday: int, hours: Array) -> void:
 		last = editor.get_cell_rect(weekday, int(hours[i])).get_center()
 		await _send_mouse_motion(last)
 	await _send_mouse_button(MOUSE_BUTTON_LEFT, false, last)
+
+
+func _check_cleaning() -> void:
+	print("== limpieza")
+	var state: GameState = _main.state
+	var camera: IsoCamera = _main.camera
+	var panel: StaffPanel = _main.staff_panel
+	var room_panel: RoomInfoPanel = _main.room_info_panel
+	var status: HotelStatusLabel = _main.hotel_status_label
+	var reception_rect := Rect2i(Vector2i(12, 26), Vector2i(4, 3))
+	var bedroom_rect := Rect2i(Vector2i(12, 21), Vector2i(3, 2))
+	state.spawner.enabled = false
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	# Lunes a las 9: la limpiadora contratada está en turno (08:00-16:00).
+	state.clock.total_minutes = 9 * 60.0
+	state.staff.sync_clock()
+	state.build.build_room(reception_rect, 0)
+	state.build.place_door(Edge.from_side(Vector2i(13, 28), Edge.Side.SOUTH), 0)
+	state.build.build_room(bedroom_rect, 0)
+	state.build.place_door(Edge.from_side(Vector2i(13, 22), Edge.Side.SOUTH), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(reception_rect.position, 0).id, GuestRegistry.RECEPTION_TYPE)
+	var bedroom: Room = state.rooms.get_room_at(bedroom_rect.position, 0)
+	state.rooms.set_room_type(bedroom.id, GuestRegistry.BEDROOM_TYPE)
+	camera.position = IsoProjection.grid_to_world(Vector2(13, 25))
+	await _frames(4)
+	var cell_over_bedroom: Vector2 = Vector2(bedroom_rect.position) + Vector2(1.5, 1.0)
+
+	# Un dormitorio limpio no avisa de nada.
+	await _move_mouse_to_grid(cell_over_bedroom)
+	await _frames(2)
+	_check(room_panel.get_plain_text().contains("Limpio") and not status.text.contains("sucio"), "un dormitorio limpio: '%s'" % room_panel.get_plain_text())
+
+	# Se ensucia: el panel lo dice y la etiqueta avisa de que no hay limpieza en turno.
+	state.guests.cleanliness.mark_dirty(bedroom.id)
+	await _frames(3)
+	_check(room_panel.get_plain_text().contains("Sucio (esperando limpieza)"), "al pasar el cursor, el dormitorio sale sucio: '%s'" % room_panel.get_plain_text())
+	_check(status.text.contains("1 sucio") and status.text.contains("Sin limpieza en turno"), "la etiqueta avisa de 1 sucio sin limpieza: '%s'" % status.text)
+
+	# Contratar a una limpiadora desde el panel.
+	await _press_key(KEY_P)
+	_check(panel.is_open(), "P abre el panel de personal")
+	var hire_button: Button = panel.get_hire_button(&"cleaner")
+	_check(hire_button != null and hire_button.text == "Contratar (40 €, 5 €/h)", "fila de la limpiadora: '%s'" % (hire_button.text if hire_button != null else ""))
+	await _click_button(hire_button)
+	var cleaners: Array[StaffMember] = []
+	for member: StaffMember in state.staff.get_members():
+		if member.type_id == &"cleaner":
+			cleaners.append(member)
+	_check(cleaners.size() == 1, "un clic contrata a una limpiadora")
+	if cleaners.is_empty():
+		return
+	var cleaner: StaffMember = cleaners[0]
+
+	# Llega, va a la cama del dormitorio sucio y empieza a limpiar.
+	state.clock.set_speed(GameClock.Speed.X3)
+	var working: bool = await _wait_until(func() -> bool: return cleaner.state == StaffMember.State.WORKING, 3000)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(2)
+	_check(working and cleaner.job_kind == Job.Kind.CLEAN and cleaner.job_ref == bedroom.id, "la limpiadora llega y limpia el dormitorio (estado %d)" % cleaner.state)
+	_check(panel.get_plain_text().contains("Limpiando la habitación %d (" % bedroom.id), "el panel lo muestra: '%s'" % panel.get_plain_text())
+	_check(state.guests.cleanliness.is_dirty(bedroom.id) and not status.text.contains("Sin limpieza en turno"), "sigue sucio, pero ya no avisa de falta de limpieza: '%s'" % status.text)
+	await _send_mouse_motion(Vector2(40.0, 400.0))
+	await _move_mouse_to_grid(cell_over_bedroom)
+	await _frames(3)
+	_check(room_panel.get_plain_text().contains("Sucio (esperando limpieza)"), "mientras limpia, el panel sigue diciendo sucio")
+	_save_args(27)
+
+	# El cubo se ve junto a sus pies mientras limpia.
+	var body: Agent = state.agents.get_agent(cleaner.agent_id)
+	var image: Image = root.get_texture().get_image()
+	var feet: Vector2 = _screen_of_grid(body.position)
+	var bucket_pixel: Color = image.get_pixelv(Vector2i(feet + Vector2(8.5, -3.0) * camera.zoom.x))
+	_check(_close(bucket_pixel, AgentView.BUCKET_COLOR), "el cubo se dibuja junto a la limpiadora (%s)" % str(bucket_pixel))
+
+	# Pasan los 20 minutos y queda limpio.
+	state.clock.set_speed(GameClock.Speed.X3)
+	var clean: bool = await _wait_until(func() -> bool: return not state.guests.cleanliness.is_dirty(bedroom.id), 3000)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(2)
+	_check(clean, "tras 20 min de juego el dormitorio queda limpio")
+	await _move_mouse_to_grid(cell_over_bedroom + Vector2(0.3, 0.0))
+	await _frames(2)
+	_check(room_panel.get_plain_text().contains("Limpio") and not room_panel.get_plain_text().contains("Sucio"), "el panel dice Limpio: '%s'" % room_panel.get_plain_text())
+	_check(not status.text.contains("sucio") and not status.text.contains("Sin limpieza"), "y la etiqueta ya no avisa: '%s'" % status.text)
+	_check(cleaner.state == StaffMember.State.IDLE and not cleaner.has_job(), "la limpiadora queda libre")
+
+	# Limpieza.
+	await _press_key(KEY_P)
+	state.staff.fire(cleaner.id)
+	for placed in state.agents.get_agents():
+		state.agents.remove(placed.id)
+	state.build.demolish_room(reception_rect, 0)
+	state.build.demolish_room(bedroom_rect, 0)
+	state.ledger.record(Ledger.Category.SALE, 10000000, "fondos de prueba")
+	state.clock.total_minutes = GameClock.START_MINUTES
+	state.staff.sync_clock()
+	state.clock.set_speed(GameClock.Speed.X1)
+	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
+	await _frames(3)
 
 
 func _check_wall_modes() -> void:

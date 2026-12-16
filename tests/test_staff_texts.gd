@@ -49,7 +49,7 @@ func test_generic_texts_for_other_jobs() -> void:
 	var state := _hotel()
 	var member: StaffMember = _member(state)
 	member.state = StaffMember.State.GOING_TO_JOB
-	member.job_kind = Job.Kind.CLEAN
+	member.job_kind = Job.Kind.HAUL
 	assert_eq(StaffTexts.state_text(member, state.staff), "Va a su tarea")
 	member.state = StaffMember.State.WORKING
 	assert_eq(StaffTexts.state_text(member, state.staff), "Trabajando")
@@ -113,3 +113,35 @@ func test_coverage_warning() -> void:
 	var member: StaffMember = _member(state)
 	assert_true(member != null)
 	assert_eq(StaffTexts.coverage_warning(state), "")
+
+
+func test_cleaning_texts_name_the_room_and_the_minutes_left() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	member.job_kind = Job.Kind.CLEAN
+	member.job_ref = 7
+	member.state = StaffMember.State.GOING_TO_JOB
+	assert_eq(StaffTexts.state_text(member, state.staff), "Va a limpiar la habitación 7")
+	member.state = StaffMember.State.WORKING
+	member.work_minutes = 0.0
+	assert_eq(StaffTexts.state_text(member, state.staff), "Limpiando la habitación 7 (20 min)")
+	member.work_minutes = 7.5
+	assert_eq(StaffTexts.state_text(member, state.staff), "Limpiando la habitación 7 (13 min)", "redondea hacia arriba")
+	member.work_minutes = 19.9
+	assert_eq(StaffTexts.state_text(member, state.staff), "Limpiando la habitación 7 (1 min)")
+	member.work_minutes = 25.0
+	assert_eq(StaffTexts.state_text(member, state.staff), "Limpiando la habitación 7 (0 min)", "nunca negativo")
+
+
+func test_cleaning_uncovered_warning() -> void:
+	var state := _hotel()
+	assert_eq(StaffTexts.cleaning_warning(state, 0), "", "sin sucios no avisa")
+	var room_id: int = HotelFixture.bedroom(state, 0).id
+	state.guests.cleanliness.mark_dirty(room_id)
+	assert_eq(StaffTexts.cleaning_warning(state, 0), "Sin limpieza en turno")
+	state.staff.hire(&"cleaner")
+	_set_clock(state, 0, 9, 0)
+	state.tick(0.1)
+	var cleaner: StaffMember = state.staff.get_members().back()
+	assert_true(state.staff.count_on_duty(&"cleaner") > 0 or cleaner.state != StaffMember.State.OFF_DUTY)
+	assert_eq(StaffTexts.cleaning_warning(state, 0), "", "con limpiadora en turno no avisa")

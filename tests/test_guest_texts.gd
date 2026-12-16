@@ -65,6 +65,19 @@ func test_hotel_summary_asks_for_what_is_missing_first() -> void:
 			"Huéspedes 5  ·  En espera 2  ·  Dormitorios libres 1/4")
 
 
+func test_hotel_summary_shows_dirty_bedrooms_and_the_cleaning_warning() -> void:
+	assert_eq(GuestTexts.hotel_summary(5, 2, 1, 4, true, true, true, 2),
+			"Huéspedes 5  ·  En espera 2  ·  Dormitorios libres 1/4  ·  2 sucios")
+	assert_eq(GuestTexts.hotel_summary(5, 2, 1, 4, true, true, true, 1),
+			"Huéspedes 5  ·  En espera 2  ·  Dormitorios libres 1/4  ·  1 sucio")
+	assert_eq(GuestTexts.hotel_summary(5, 2, 1, 4, true, true, true, 0), "Huéspedes 5  ·  En espera 2  ·  Dormitorios libres 1/4")
+
+
+func test_room_cleanliness_line() -> void:
+	assert_eq(RoomTexts.cleanliness_line(false), "Limpio")
+	assert_eq(RoomTexts.cleanliness_line(true), "Sucio (esperando limpieza)")
+
+
 func test_hotel_summary_matches_a_real_state() -> void:
 	var state := HotelFixture.build(3)
 	var bedrooms: Vector2i = state.guests.count_bedrooms(0)

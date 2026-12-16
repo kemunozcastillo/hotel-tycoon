@@ -60,6 +60,8 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	# Con personal exigido, el check-in necesita a alguien en el mostrador.
 	if staff_rules.staff_required:
 		guests.desk_staffed = staff.is_desk_staffed
+	# Con personal exigido, un dormitorio usado queda sucio hasta que alguien lo limpie.
+	guests.dirties_rooms = staff_rules.staff_required
 	if rules.limited_storage:
 		inventory.capacity_provider = storage.get_capacity
 

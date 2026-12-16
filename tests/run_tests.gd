@@ -17,6 +17,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_entrance_points.gd",
 	"res://tests/test_guest_lifecycle.gd",
 	"res://tests/test_room_assignment.gd",
+	"res://tests/test_room_cleanliness.gd",
 	"res://tests/test_guest_spawner.gd",
 	"res://tests/test_guest_texts.gd",
 	"res://tests/test_staff_texts.gd",
@@ -52,6 +53,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_job_board.gd",
 	"res://tests/test_staff_registry.gd",
 	"res://tests/test_reception_staffing.gd",
+	"res://tests/test_cleaning.gd",
 	"res://tests/test_wages.gd",
 ]
 

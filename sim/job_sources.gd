@@ -1,16 +1,20 @@
 class_name JobSources
 extends RefCounted
-## Crea y quita las tareas del tablón a partir del estado del hotel. Hoy solo los mostradores: una
-## tarea `DESK` por cada recepción operativa, en su `GuestRegistry.far_cell`, con prioridad 1 si
-## tiene huéspedes esperando a ser atendidos y 0 si no (los mostradores van por demanda).
+## Crea y quita las tareas del tablón a partir del estado del hotel:
+## - Mostradores: una tarea `DESK` por cada recepción operativa, en su `GuestRegistry.far_cell`, con
+##   prioridad 1 si tiene huéspedes esperando a ser atendidos y 0 si no (van por demanda).
+## - Limpieza: una tarea `CLEAN` por cada dormitorio operativo sucio, en su cama (la misma
+##   `far_cell` a la que va el huésped). Un dormitorio sucio que pierde el tipo o deja de estar
+##   operativo sigue sucio, pero su tarea desaparece hasta que vuelve a ser un dormitorio operativo.
 ##
-## Es perezoso: las señales de las habitaciones y de los huéspedes, y los cambios del mapa
-## (`grid.revision`), solo lo marcan como sucio; `StaffRegistry.tick` llama a `sync` cuando lo está.
-## Las recepciones se recorren por id, así que el resultado no depende del orden de las señales.
+## Es perezoso: las señales de las habitaciones, de los huéspedes y de la limpieza, y los cambios del
+## mapa (`grid.revision`), solo lo marcan como sucio; `StaffRegistry.tick` llama a `sync` cuando lo
+## está. Las habitaciones se recorren por id, así que el resultado no depende del orden de las señales.
 
 var _jobs: JobBoard
 var _rooms: RoomRegistry
 var _guests: GuestRegistry
+var _cleanliness: RoomCleanliness
 var _grid: GridMap2D
 var _dirty: bool = true
 var _seen_revision: int = -1
@@ -20,6 +24,7 @@ func _init(jobs: JobBoard, rooms: RoomRegistry, guests: GuestRegistry, grid: Gri
 	_jobs = jobs
 	_rooms = rooms
 	_guests = guests
+	_cleanliness = guests.cleanliness
 	_grid = grid
 	rooms.room_created.connect(_on_room_signal)
 	rooms.room_changed.connect(_on_room_signal)
@@ -28,6 +33,7 @@ func _init(jobs: JobBoard, rooms: RoomRegistry, guests: GuestRegistry, grid: Gri
 	guests.guest_arrived.connect(_on_guest_signal)
 	guests.guest_state_changed.connect(_on_guest_signal)
 	guests.guest_left.connect(_on_guest_signal)
+	_cleanliness.cleanliness_changed.connect(mark_dirty)
 
 
 ## Pide recalcular las tareas en el próximo `sync`.
@@ -40,24 +46,39 @@ func is_dirty() -> bool:
 	return _dirty or _seen_revision != _grid.revision
 
 
-## Deja en el tablón exactamente una tarea `DESK` por recepción operativa del nivel, en su
-## mostrador y con la prioridad según su cola. Quita las de recepciones que ya no lo son.
+## Deja en el tablón exactamente una tarea `DESK` por recepción operativa del nivel (en su
+## mostrador y con la prioridad según su cola) y una `CLEAN` por dormitorio operativo sucio (en su
+## cama). Quita las que ya no corresponden.
 func sync(level: int) -> void:
 	_rooms.refresh() # antes de limpiar la marca: el recálculo puede emitir señales
 	_dirty = false
 	_seen_revision = _grid.revision
 	var receptions: Dictionary = {} # id -> Room
+	var dirty_bedrooms: Dictionary = {} # id -> Room
 	for room: Room in _rooms.get_rooms(level): # ordenadas por id
-		if room.type_id == GuestRegistry.RECEPTION_TYPE and _rooms.get_status(room).is_operational():
-			receptions[room.id] = room
-	for job: Job in _jobs.get_jobs(Job.Kind.DESK): # ordenadas por ref_id
-		if job.level == level and not receptions.has(job.ref_id):
-			_jobs.remove_ref(Job.Kind.DESK, job.ref_id)
-	for room: Room in _rooms.get_rooms(level):
-		if not receptions.has(room.id):
-			continue
-		var job: Job = _jobs.add(Job.Kind.DESK, level, room.id, GuestRegistry.far_cell(room))
-		_jobs.set_priority(job, 1 if _guests.get_line_length(room.id) > 0 else 0)
+		if room.type_id == GuestRegistry.RECEPTION_TYPE:
+			if _rooms.get_status(room).is_operational():
+				receptions[room.id] = room
+		elif room.type_id == GuestRegistry.BEDROOM_TYPE and _cleanliness.is_dirty(room.id):
+			if _rooms.get_status(room).is_operational():
+				dirty_bedrooms[room.id] = room
+	for job: Job in _sync_kind(Job.Kind.DESK, level, receptions):
+		_jobs.set_priority(job, 1 if _guests.get_line_length(job.ref_id) > 0 else 0)
+	_sync_kind(Job.Kind.CLEAN, level, dirty_bedrooms)
+
+
+## Deja en el tablón una tarea de esa clase por cada habitación de `wanted` (id -> Room), en su
+## `far_cell`, y quita las del nivel que no están. Devuelve las tareas, por id de habitación.
+func _sync_kind(kind: Job.Kind, level: int, wanted: Dictionary) -> Array[Job]:
+	for job: Job in _jobs.get_jobs(kind): # ordenadas por ref_id
+		if job.level == level and not wanted.has(job.ref_id):
+			_jobs.remove_ref(kind, job.ref_id)
+	var result: Array[Job] = []
+	var ids: Array = wanted.keys()
+	ids.sort()
+	for id: int in ids:
+		result.append(_jobs.add(kind, level, id, GuestRegistry.far_cell(wanted[id] as Room)))
+	return result
 
 
 func _on_room_signal(_room: Room) -> void:

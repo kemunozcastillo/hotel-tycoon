@@ -4,6 +4,9 @@ extends TestCase
 
 const TEST_DIR: String = "user://test_saves"
 const RECEPTIONIST: StringName = &"receptionist"
+const CLEANER: StringName = &"cleaner"
+## Estancia máxima en el escenario con limpiadora: corta, para que haya dormitorios sucios.
+const SHORT_STAY_MINUTES: float = 15.0
 ## Reflejo de la recepción del hotel de prueba ((8,2), 4x3, puerta al oeste de (8,3)) respecto a la
 ## fila de la entrada (y = 7): su mostrador queda a la misma distancia de la entrada.
 const MIRROR_RECEPTION_RECT: Rect2i = Rect2i(Vector2i(8, 10), Vector2i(4, 3))
@@ -33,9 +36,10 @@ func _busy_hotel(seed_value: int = 5, with_staff: bool = true) -> GameState:
 
 
 ## Hotel con personal exigido, dos recepciones a la misma distancia de la entrada (la del hotel de
-## prueba y su reflejo al otro lado de la fila de la entrada), tres dormitorios y dos recepcionistas
-## con horarios distintos: la primera trabaja de 08 a 11 el lunes y el segundo de 08 a 16. Se juega
-## hasta las 10:30, así que el turno de la primera acaba en la partida cargada.
+## prueba y su reflejo al otro lado de la fila de la entrada), tres dormitorios, dos recepcionistas
+## con horarios distintos (la primera trabaja de 08 a 11 el lunes y el segundo de 08 a 16) y una
+## limpiadora. Las estancias se acortan (`_shorten_stays`) para que haya dormitorios sucios que
+## limpiar. Se juega hasta las 10:30, así que el turno de la primera acaba en la partida cargada.
 func _staffed_hotel(seed_value: int = 7) -> GameState:
 	var state := HotelFixture.build(0, seed_value, true, _rules(), HotelFixture.staffed_rules())
 	state.build.build_room(MIRROR_RECEPTION_RECT, 0)
@@ -50,8 +54,19 @@ func _staffed_hotel(seed_value: int = 7) -> GameState:
 	var early: StaffMember = state.staff.hire(RECEPTIONIST)
 	state.staff.hire(RECEPTIONIST)
 	assert_true(state.staff.set_hours(early.id, 0, 11, 16, false), "la primera trabaja de 08 a 11")
-	HotelFixture.run(state, 150.0)
+	state.staff.hire(CLEANER)
+	for i in range(1500): # 150 minutos
+		state.tick(0.1)
+		_shorten_stays(state)
 	return state
+
+
+## Acorta a `SHORT_STAY_MINUTES` lo que les queda a los huéspedes alojados. Se aplica igual a la
+## partida original y a la cargada, así que no rompe el determinismo.
+func _shorten_stays(state: GameState) -> void:
+	for guest: Guest in state.guests.get_guests():
+		if guest.state == Guest.State.STAYING and guest.timer_minutes > SHORT_STAY_MINUTES:
+			guest.timer_minutes = SHORT_STAY_MINUTES
 
 
 func _text(state: GameState) -> String:
@@ -136,26 +151,41 @@ func test_a_loaded_game_continues_exactly_like_the_original() -> void:
 func test_a_loaded_game_with_staff_continues_exactly_like_the_original() -> void:
 	var state := _staffed_hotel()
 	var members: Array[StaffMember] = state.staff.get_members()
-	assert_eq(members.size(), 2)
-	for member: StaffMember in members:
-		assert_true(member.has_job(), "%s tiene un mostrador" % member.name)
+	assert_eq(members.size(), 3)
+	var cleaner: StaffMember = members[2]
+	for member: StaffMember in members.slice(0, 2):
+		assert_true(member.has_job() and member.job_kind == Job.Kind.DESK, "%s tiene un mostrador" % member.name)
 	assert_true(members[0].job_ref != members[1].job_ref, "uno en cada recepción")
 	assert_true(state.guests.total_checked_in >= 1, "los recepcionistas ya han atendido a alguien")
+	assert_true(state.guests.total_left_happy >= 1, "alguien ha terminado ya su estancia")
+	assert_true(cleaner.job_kind == Job.Kind.CLEAN and cleaner.state == StaffMember.State.WORKING,
+			"la limpiadora está limpiando al guardar (estado %d)" % cleaner.state)
+	assert_true(cleaner.work_minutes > 0.0, "con la limpieza a medias")
 	var loaded: GameState = _reload(state)
 	assert_true(_text(loaded) == _text(state), "recién cargada: " + _diff(_text(state), _text(loaded)))
 	assert_true(loaded.staff_rules.staff_required, "la partida cargada sigue exigiendo personal")
+	assert_eq(loaded.guests.cleanliness.get_dirty_ids(), state.guests.cleanliness.get_dirty_ids())
 	for member: StaffMember in members:
 		var job: Job = state.jobs.reserved_job_of(member.id)
 		var twin: Job = loaded.jobs.reserved_job_of(member.id)
 		assert_true(twin != null, "%s vuelve a tener su tarea reservada" % member.name)
 		if twin != null:
 			assert_eq([twin.kind, twin.ref_id, twin.cell, twin.priority], [job.kind, job.ref_id, job.cell, job.priority])
-		assert_eq(loaded.staff.is_desk_staffed(member.job_ref), state.staff.is_desk_staffed(member.job_ref))
+		if member.job_kind == Job.Kind.DESK:
+			assert_eq(loaded.staff.is_desk_staffed(member.job_ref), state.staff.is_desk_staffed(member.job_ref))
+	var cleaned: int = 0
 	for step in range(60):
+		var dirty_before: Array[int] = state.guests.cleanliness.get_dirty_ids()
 		state.tick(2.5)
 		loaded.tick(2.5)
+		_shorten_stays(state)
+		_shorten_stays(loaded)
+		for room_id: int in dirty_before:
+			if not state.guests.cleanliness.is_dirty(room_id):
+				cleaned += 1
 		if step % 10 == 9:
 			assert_true(_text(loaded) == _text(state), "paso %d: siguen idénticas: %s" % [step, _diff(_text(state), _text(loaded))])
+	assert_true(cleaned >= 2, "la limpiadora sigue limpiando en la partida cargada (%d)" % cleaned)
 	assert_eq(loaded.staff.get_member(members[0].id).state, StaffMember.State.OFF_DUTY, "su turno acabó a las 11")
 	assert_true(loaded.staff.get_member(members[1].id).has_job(), "el otro sigue en un mostrador")
 	assert_eq(loaded.ledger.balance, state.ledger.balance)
@@ -304,6 +334,59 @@ func test_a_version_2_game_loads_with_no_staff() -> void:
 	assert_eq(loaded.ledger.balance, balance - 50, "se puede contratar")
 
 
+## Los dormitorios sucios se guardan tal cual y, al cargar, el tablón vuelve a tener su tarea de
+## limpieza, reservada por la limpiadora que iba a ella.
+func test_dirty_rooms_are_saved_and_their_jobs_rebuilt() -> void:
+	var state := HotelFixture.build(2, 1, false, _rules(), HotelFixture.staffed_rules())
+	var room_id: int = HotelFixture.bedroom(state, 1).id
+	state.guests.cleanliness.mark_dirty(room_id)
+	var cleaner: StaffMember = state.staff.hire(CLEANER)
+	assert_true(HotelFixture.run_until(state,
+			func() -> bool: return cleaner.state == StaffMember.State.GOING_TO_JOB, 5.0) >= 0.0)
+	var data: Dictionary = SaveGame.serialize(state)
+	assert_eq(data["cleanliness"], {"dirty": [room_id]})
+	var loaded: GameState = _reload(state)
+	assert_true(loaded.guests.cleanliness.is_dirty(room_id), "sigue sucio")
+	var job: Job = loaded.jobs.find(Job.Kind.CLEAN, room_id)
+	assert_true(job != null and job.reserved_by == cleaner.id, "su tarea vuelve a ser de la limpiadora")
+	HotelFixture.run(state, 40.0)
+	HotelFixture.run(loaded, 40.0)
+	assert_false(loaded.guests.cleanliness.is_dirty(room_id), "y lo limpia")
+	assert_true(_text(loaded) == _text(state), "tras 40 min: " + _diff(_text(state), _text(loaded)))
+
+
+## Una marca de suciedad guardada justo antes de un tick (el tablón aún no tiene su tarea) da la
+## misma partida al seguir.
+func test_a_room_dirtied_just_before_saving_continues_identically() -> void:
+	var state := HotelFixture.build(2, 1, false, _rules(), HotelFixture.staffed_rules())
+	var cleaner: StaffMember = state.staff.hire(CLEANER)
+	HotelFixture.run(state, 5.0)
+	assert_eq(cleaner.state, StaffMember.State.IDLE, "sin nada que limpiar")
+	state.guests.cleanliness.mark_dirty(HotelFixture.bedroom(state, 0).id)
+	var loaded: GameState = _reload(state)
+	state.tick(0.1)
+	loaded.tick(0.1)
+	assert_eq(cleaner.state, StaffMember.State.GOING_TO_JOB, "la original va a limpiar")
+	assert_true(_text(loaded) == _text(state), "tras un tick: " + _diff(_text(state), _text(loaded)))
+	HotelFixture.run(state, 30.0)
+	HotelFixture.run(loaded, 30.0)
+	assert_true(_text(loaded) == _text(state), "tras 30 min: " + _diff(_text(state), _text(loaded)))
+
+
+func test_a_dirty_room_that_no_longer_exists_is_dropped_with_a_warning() -> void:
+	var state := HotelFixture.build(1, 1, false, _rules(), HotelFixture.staffed_rules())
+	var room_id: int = HotelFixture.bedroom(state, 0).id
+	state.guests.cleanliness.mark_dirty(room_id)
+	var data: Dictionary = JSON.parse_string(_text(state))
+	((data["cleanliness"] as Dictionary)["dirty"] as Array).append(999)
+	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules(), null, state.staff_rules)
+	assert_true(result.is_ok(), str(result.errors))
+	if not result.is_ok():
+		return
+	assert_eq(result.state.guests.cleanliness.get_dirty_ids(), [room_id] as Array[int])
+	assert_true(result.warnings.size() == 1 and result.warnings[0].contains("999"), str(result.warnings))
+
+
 # --- Archivos rotos ----------------------------------------------------------------------------------
 
 func _expect_rejected(data: Dictionary, why: String) -> void:
@@ -381,6 +464,62 @@ func test_broken_sections_are_rejected() -> void:
 	broken = good.duplicate(true)
 	broken.erase("piles")
 	_expect_rejected(broken, "falta la sección de montones")
+	broken = good.duplicate(true)
+	(broken["cleanliness"] as Dictionary).erase("dirty")
+	_expect_rejected(broken, "faltan los dormitorios sucios")
+	broken = good.duplicate(true)
+	(broken["cleanliness"] as Dictionary)["dirty"] = [0]
+	_expect_rejected(broken, "un id de habitación imposible")
+	broken = good.duplicate(true)
+	var room_id: int = (((broken["rooms"] as Dictionary)["rooms"] as Array)[0] as Dictionary)["id"]
+	(broken["cleanliness"] as Dictionary)["dirty"] = [room_id, room_id]
+	_expect_rejected(broken, "un dormitorio sucio repetido")
+
+
+## Rechaza la partida y comprueba que uno de los errores menciona `needle`.
+func _expect_rejected_with(data: Dictionary, needle: String, why: String) -> void:
+	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules())
+	assert_false(result.is_ok(), "se rechaza: %s" % why)
+	var found: bool = false
+	for error: String in result.errors:
+		found = found or error.contains(needle)
+	assert_true(found, "%s: %s" % [why, str(result.errors)])
+
+
+func test_a_member_off_duty_or_leaving_with_a_job_is_rejected() -> void:
+	var good: Dictionary = JSON.parse_string(_text(_busy_hotel()))
+	assert_eq(int(_first_member(good)["job_kind"]), Job.Kind.DESK, "la recepcionista tiene su mostrador")
+	var broken: Dictionary = good.duplicate(true)
+	var member: Dictionary = _first_member(broken)
+	member["state"] = StaffMember.State.OFF_DUTY
+	member["agent_id"] = 0
+	_expect_rejected_with(broken, "no puede tener tarea", "fuera de turno con tarea")
+	broken = good.duplicate(true)
+	_first_member(broken)["state"] = StaffMember.State.LEAVING
+	_expect_rejected_with(broken, "no puede tener tarea", "saliendo con tarea")
+
+
+func test_wages_accrued_past_the_clock_are_rejected() -> void:
+	var good: Dictionary = JSON.parse_string(_text(_busy_hotel()))
+	var hours: int = int((good["staff"] as Dictionary)["last_hour_index"])
+	var broken: Dictionary = good.duplicate(true)
+	(broken["staff"] as Dictionary)["last_hour_index"] = hours + 1
+	_expect_rejected_with(broken, "last_hour_index", "horas devengadas que aún no han llegado")
+
+
+func test_migrate_pads_only_the_old_ledger_days() -> void:
+	var state := _busy_hotel(5, false)
+	var good: Dictionary = JSON.parse_string(_text(state))
+	good.erase("staff")
+	good.erase("cleanliness")
+	good.erase("piles")
+	good["version"] = 2
+	for size: int in [5, 7]:
+		var broken: Dictionary = good.duplicate(true)
+		var days: Dictionary = (broken["ledger"] as Dictionary)["days"]
+		for key: String in days.keys():
+			(days[key] as Array).resize(size)
+		_expect_rejected_with(broken, "totales", "días del libro con %d totales" % size)
 
 
 func _first_member(data: Dictionary) -> Dictionary:

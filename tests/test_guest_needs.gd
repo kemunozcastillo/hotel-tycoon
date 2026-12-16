@@ -220,3 +220,42 @@ func test_needs_are_off_with_disabled_rules() -> void:
 		HotelFixture.run(state, 10.0)
 		assert_eq(guest.bath_phase, Guest.BathPhase.NONE)
 		assert_eq(_cell_of(state, guest), rest)
+
+
+func test_the_guest_who_waited_longest_gets_the_bath_first() -> void:
+	var state := _hotel(3)
+	var bath: Room = HotelFixture.add_public_bath(state, NEAR_BATH_RECT)
+	var early_id := _staying(state) # el de id más bajo: tendrá ganas el último
+	var patient := _staying(state)
+	var user := _staying(state)
+	_urge(user)
+	assert_true(_run_until(state, _phase_is(user, Guest.BathPhase.TOILET), 30.0))
+	_urge(patient)
+	HotelFixture.run(state, 2.0)
+	_urge(early_id)
+	HotelFixture.run(state, 0.5)
+	assert_eq(patient.bath_phase, Guest.BathPhase.WAITING)
+	assert_eq(early_id.bath_phase, Guest.BathPhase.WAITING)
+	assert_true(patient.urge_minutes > early_id.urge_minutes, "el paciente lleva más con ganas")
+	assert_true(_run_until(state, func() -> bool: return state.guests.needs.bath_user(bath.id) != user.id \
+			and state.guests.needs.bath_user(bath.id) != 0, 30.0))
+	assert_eq(state.guests.needs.bath_user(bath.id), patient.id, "entra primero quien lleva más tiempo esperando")
+
+
+func test_the_wait_reason_is_known_right_after_loading() -> void:
+	var state := _hotel(2)
+	HotelFixture.add_public_bath(state, NEAR_BATH_RECT)
+	var a := _staying(state)
+	var b := _staying(state)
+	_urge(a)
+	_urge(b)
+	HotelFixture.run(state, 1.0)
+	var waiting: Guest = a if a.bath_phase == Guest.BathPhase.WAITING else b
+	assert_eq(state.guests.wait_reason(waiting), GuestRegistry.WaitReason.BATHROOMS_BUSY)
+	var data: Dictionary = SaveGame.parse_text(SaveGame.to_text(SaveGame.serialize(state)), [] as Array[String])
+	var loaded: GameState = SaveGame.restore(data, EconomyRules.without_costs(), null, null, null, state.guest_rules).state
+	var copy: Guest = loaded.guests.get_guest(waiting.id)
+	assert_eq(loaded.guests.wait_reason(copy), GuestRegistry.WaitReason.BATHROOMS_BUSY, "sin esperar al primer paso")
+	assert_eq(loaded.guests.count_bath_waiting(0), Vector2i(0, 1))
+	assert_eq(SaveGame.to_text(SaveGame.serialize(loaded)), SaveGame.to_text(SaveGame.serialize(state)),
+			"preguntarlo no cambia la partida")

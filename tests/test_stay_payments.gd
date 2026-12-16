@@ -246,3 +246,14 @@ func test_leaving_early_keeps_the_deposit() -> void:
 	state.agents.remove(guest.agent_id)
 	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), 0, "quien se va antes no recupera el anticipo")
 	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 0)
+
+
+func test_the_complaint_rounds_down_what_is_paid() -> void:
+	var state := HotelFixture.build(1, 1, false, _rules(), null, _guest_rules())
+	var guest: Guest = state.guests.arrive(0)
+	_stage(state, guest, Guest.State.STAYING)
+	guest.stay_price = guest.deposit_paid + 23 # queda un resto impar
+	guest.rooms_lost = 2
+	guest.timer_minutes = 1.0
+	_stage(state, guest, Guest.State.LEAVING)
+	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 11, "paga la mitad de 23 redondeada hacia abajo")

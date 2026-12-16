@@ -208,7 +208,9 @@ Referencias de género: Project Hospital y Prison Architect.
   salir de STAYING** (limpieza, ocupación, economía y la vista siguen igual; la estancia sigue
   contando): al tumbarse sortea `urge_minutes_left`; con ganas, busca el baño libre más cercano con
   inodoro y lavabo alcanzables (un Dijkstra; en WAITING solo se repite cuando cambia el mapa, las
-  habitaciones o una reserva), lo **reserva** (un baño, una persona, aunque tenga varios inodoros) y va
+  habitaciones o una reserva). Las búsquedas de cada paso se hacen al final de `GuestRegistry.tick`
+  (`needs.assign_pending`), **primero quien lleva más tiempo con ganas**: un baño que queda libre es
+  para el que más ha esperado. Encuentra uno, lo **reserva** (un baño, una persona, aunque tenga varios inodoros) y va
   al inodoro (`toilet_use_cell`), luego al lavabo (`sink_use_cell`), lo suelta, sortea las próximas
   ganas y `GuestRegistry._keep_in_bed` lo devuelve a la cama. Sin baño libre espera en la cama
   (WAITING) y anota «tuvo que esperar al baño» si había alguno alcanzable pero ocupado. Si el baño
@@ -216,7 +218,8 @@ Referencias de género: Project Hospital y Prison Architect.
   `give_up_minutes` se va antes de tiempo (`left_early`: enfadado, deja nota, ensucia el dormitorio,
   no paga el resto y **no se le devuelve el anticipo**). Perder la habitación, irse o desaparecer
   sueltan la reserva y olvidan las ganas (`needs.release`). `bath_user(baño)` y
-  `GuestRegistry.count_bath_waiting(nivel)` (sin baño / ocupados) para la interfaz. Con necesidades,
+  `GuestRegistry.count_bath_waiting(nivel)` (sin baño / ocupados) para la interfaz; `waiting_reason`
+  lo averigua sin reservar nada si aún no lo sabe (recién cargada la partida). Con necesidades,
   un dormitorio con baño privado suma `private_bath_bonus` (15 €, `room_types.json`) al precio.
 - **Notas y reputación** (`GuestReview`, `Reputation`, `sim/`): al irse (`_start_leaving`, **antes**
   de pagar y de soltar la habitación) cada huésped deja una nota de 0 a 10 (`GuestReview.evaluate`,
@@ -684,7 +687,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   cama, usan inodoro y lavabo y vuelven); un baño al que solo se entra desde un dormitorio es su
   **baño propio** (+15 € al precio y +1 a la nota). El panel de un dormitorio dice «Baño propio: sí
   (+15 €)» o «no»; el de un baño, si es privado, compartido o entre dormitorios y quién lo usa. El
-  resumen avisa de «Faltan baños: N huéspedes sin poder ir» y «Baños ocupados: N esperando». Junto al
+  resumen avisa de «Sin baños: los huéspedes alojados necesitarán uno» (hay dormitorios y ningún baño
+  operativo), «Faltan baños: N huéspedes sin poder ir» y «Baños ocupados: N esperando». Junto al
   saldo, «Reputación 7,4 [O]» (rojo por debajo de 4, verde desde 7; «(inicial)» sin notas): al
   pulsarla o con la tecla `O` se abre el panel de opiniones (reputación, cómo afecta a las
   llegadas, lo que más pesa y las últimas notas con sus motivos). El panel de un huésped dice qué

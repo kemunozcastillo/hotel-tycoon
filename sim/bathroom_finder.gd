@@ -38,6 +38,14 @@ static func is_operational_bath(room: Room, rooms: RoomRegistry) -> bool:
 	return room != null and room.type_id == BATHROOM_TYPE and rooms.get_status(room).is_operational()
 
 
+## true si en ese nivel hay algún baño operativo.
+static func has_operational_bath(rooms: RoomRegistry, level: int) -> bool:
+	for room: Room in rooms.get_rooms(level):
+		if is_operational_bath(room, rooms):
+			return true
+	return false
+
+
 ## Los dormitorios a los que da alguna puerta del baño, sin repetir y por id.
 static func bedrooms_of(bath: Room, rooms: RoomRegistry) -> Array[Room]:
 	var by_id: Dictionary = {}

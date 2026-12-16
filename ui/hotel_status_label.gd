@@ -37,7 +37,9 @@ func _refresh() -> void:
 	if not cleaning.is_empty():
 		new_text += "\n" + cleaning
 	var bath_waiting: Vector2i = _state.guests.count_bath_waiting(_level)
-	var baths: String = GuestTexts.bath_warning(bath_waiting.x, bath_waiting.y)
+	var no_baths: bool = _state.guest_rules.needs_enabled and bedrooms.y > 0 \
+			and not BathroomFinder.has_operational_bath(_state.rooms, _level)
+	var baths: String = GuestTexts.bath_warning(bath_waiting.x, bath_waiting.y, no_baths)
 	if not baths.is_empty():
 		new_text += "\n" + baths
 	var piles: String = StaffTexts.piles_waiting_text_of(_state, _level)

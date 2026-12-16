@@ -93,6 +93,8 @@ func test_guest_texts_explain_bath_waits() -> void:
 	assert_eq(GuestTexts.bath_warning(1, 0), "Faltan baños: 1 huésped sin poder ir")
 	assert_eq(GuestTexts.bath_warning(2, 3), "Faltan baños: 2 huéspedes sin poder ir\nBaños ocupados: 3 esperando")
 	assert_eq(GuestTexts.bath_warning(0, 1), "Baños ocupados: 1 esperando")
+	assert_eq(GuestTexts.bath_warning(0, 0, true), "Sin baños: los huéspedes alojados necesitarán uno")
+	assert_eq(GuestTexts.bath_warning(2, 0, true), "Faltan baños: 2 huéspedes sin poder ir", "si ya hay quien espera, basta ese aviso")
 	guest.bath_phase = Guest.BathPhase.TOILET
 	var text: String = GuestTexts.describe(guest, GuestRegistry.WaitReason.NONE, _result(8))
 	assert_true(text.contains("En el baño"), text)
@@ -100,6 +102,22 @@ func test_guest_texts_explain_bath_waits() -> void:
 	guest.review = _result(3)
 	guest.state = Guest.State.LEAVING
 	assert_true(GuestTexts.describe(guest, GuestRegistry.WaitReason.NONE, guest.review).contains("Nota: 3"))
+
+
+func test_the_status_label_warns_of_a_hotel_without_baths() -> void:
+	var state := HotelFixture.build(1, 1, false, null, null, GuestRules.load_file(GuestRules.DEFAULT_PATH, false))
+	var label := HotelStatusLabel.new()
+	label.setup(state, 0)
+	assert_true(label.text.contains("Sin baños"), label.text)
+	HotelFixture.add_public_bath(state)
+	label._process(0.0)
+	assert_false(label.text.contains("Sin baños"), label.text)
+	label.free()
+	var without_needs := HotelFixture.build(1)
+	var quiet := HotelStatusLabel.new()
+	quiet.setup(without_needs, 0)
+	assert_false(quiet.text.contains("baño"), "sin necesidades no avisa: " + quiet.text)
+	quiet.free()
 
 
 func test_room_texts_for_baths() -> void:
@@ -136,6 +154,13 @@ func test_reputation_button_and_panel() -> void:
 	assert_true(text.contains("Se fue sin habitación ×1 (−6)"), text)
 	assert_true(text.contains("Huésped 4 · 9"), text)
 	assert_true(text.contains("3 notas de las últimas 20 · 3 en total"), text)
+	var single := Reputation.new(GuestRules.new(), GameClock.new())
+	single.add(1, _result(8))
+	var one_panel := ReputationPanel.new()
+	one_panel.setup(single)
+	one_panel.set_open(true)
+	assert_true(one_panel.get_plain_text().contains("1 nota de las últimas 20 · 1 en total"), one_panel.get_plain_text())
+	one_panel.free()
 	assert_true(text.contains("Llegan huéspedes como siempre"), text)
 	panel.toggle()
 	assert_false(panel.visible)

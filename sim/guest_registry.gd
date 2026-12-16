@@ -456,6 +456,7 @@ func tick(game_minutes: float) -> void:
 			Guest.State.LEAVING:
 				if _is_at_target(guest, agent) or guest.blocked_minutes >= BLOCKED_PATIENCE_MINUTES:
 					_despawn(guest)
+	needs.assign_pending()
 	_start_next_check_ins()
 	_assign_waiting_guests()
 	_flush_lines()

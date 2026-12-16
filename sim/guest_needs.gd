@@ -5,7 +5,9 @@ extends RefCounted
 ##
 ## Ciclo: tumbado en su cama, cada 2-3 h de estancia le entran ganas. Busca entre los baños que puede
 ## usar (BathroomFinder.usable_baths_for: su privado o los compartidos) el libre más cercano con
-## inodoro y lavabo alcanzables, lo reserva (un baño, una persona) y va al inodoro (GOING). Lo usa
+## inodoro y lavabo alcanzables, lo reserva (un baño, una persona) y va al inodoro (GOING). Las
+## búsquedas de cada paso se hacen al final (`assign_pending`), primero quien lleva más tiempo con
+## ganas: un baño que queda libre es para el que más ha esperado. Lo usa
 ## unos minutos (TOILET), se le quitan las ganas, va al lavabo y se lava las manos (SINK), suelta el
 ## baño y vuelve a la cama (de eso se encarga GuestRegistry). Si no hay baño libre o alcanzable
 ## espera en la cama (WAITING) y se reintenta cuando cambia el mapa, las habitaciones o una reserva.
@@ -45,6 +47,15 @@ var _version: int = 0
 var _seen_revision: int = -1
 var _searched: Dictionary = {} # id del huésped -> versión de su última búsqueda sin éxito
 var _checked: Dictionary = {} # id del huésped -> versión de la última comprobación de su baño
+var _pending: Array[Guest] = [] # los que buscarán baño al final de este paso
+
+
+## Lo que encuentra una búsqueda de baño (sin reservar nada).
+class Probe extends RefCounted:
+	## El baño libre más cercano que puede usar y al que llega (null si no hay).
+	var best: Room = null
+	## Si llega a alguno de los baños que puede usar (libre o no).
+	var any_reachable: bool = false
 
 
 func _init(grid: GridMap2D, agents: AgentRegistry, rooms: RoomRegistry, p_rules: GuestRules, send: Callable) -> void:
@@ -71,11 +82,20 @@ func bath_user(bath_id: int) -> int:
 	return int(_bath_users.get(bath_id, 0))
 
 
-## Por qué espera con ganas el huésped (NONE si no espera).
+## Por qué espera con ganas el huésped (NONE si no espera). Si todavía no lo sabe (recién cargada la
+## partida), lo averigua sin reservar nada.
 func waiting_reason(guest: Guest) -> Waiting:
 	if guest.bath_phase != Guest.BathPhase.WAITING:
 		return Waiting.NONE
-	return _reasons.get(guest.id, Waiting.NO_BATHROOM) as Waiting
+	if not _reasons.has(guest.id):
+		var agent: Agent = _agents.get_agent(guest.agent_id)
+		if agent == null:
+			return Waiting.NONE
+		var probe: Probe = _probe(guest, agent)
+		if probe.best != null:
+			return Waiting.NONE # hay uno libre: lo cogerá en el próximo paso
+		_reasons[guest.id] = Waiting.BUSY if probe.any_reachable else Waiting.NO_BATHROOM
+	return _reasons[guest.id] as Waiting
 
 
 ## El huésped acaba de tumbarse en su dormitorio: si no tiene ganas pendientes, sortea cuándo le
@@ -99,6 +119,7 @@ func release(guest: Guest) -> void:
 	_reasons.erase(guest.id)
 	_searched.erase(guest.id)
 	_checked.erase(guest.id)
+	_pending.erase(guest)
 
 
 ## Avanza las ganas y la visita al baño de un huésped alojado.
@@ -126,7 +147,10 @@ func tick_guest(guest: Guest, agent: Agent, game_minutes: float) -> Outcome:
 	match guest.bath_phase:
 		Guest.BathPhase.NONE, Guest.BathPhase.WAITING:
 			if guest.urge_minutes >= 0.0:
-				_try_start_trip(guest, agent)
+				# Busca al final del paso (`assign_pending`), en orden de espera.
+				guest.bath_phase = Guest.BathPhase.WAITING
+				if int(_searched.get(guest.id, -1)) != _version and not _pending.has(guest):
+					_pending.append(guest)
 		Guest.BathPhase.GOING:
 			guest.bath_trip_minutes += game_minutes
 			if not _keep_target(guest, agent, BathroomFinder.TOILET_FURNITURE):
@@ -154,31 +178,31 @@ func tick_guest(guest: Guest, agent: Agent, game_minutes: float) -> Outcome:
 	return Outcome.STAY
 
 
+## Hace las búsquedas de baño pendientes de este paso, primero quien lleva más tiempo con ganas (a
+## igualdad, el de id más bajo). Lo llama GuestRegistry después de avanzar a todos los huéspedes.
+func assign_pending() -> void:
+	if _pending.is_empty():
+		return
+	var pending: Array[Guest] = _pending.duplicate()
+	_pending.clear()
+	pending.sort_custom(func(a: Guest, b: Guest) -> bool:
+		return a.urge_minutes > b.urge_minutes or (a.urge_minutes == b.urge_minutes and a.id < b.id))
+	for guest: Guest in pending:
+		if guest.state != Guest.State.STAYING or guest.bath_phase != Guest.BathPhase.WAITING or guest.urge_minutes < 0.0:
+			continue
+		var agent: Agent = _agents.get_agent(guest.agent_id)
+		if agent != null:
+			_try_start_trip(guest, agent)
+
+
 # --- Visita al baño ------------------------------------------------------------------------------
 
 ## Busca el baño libre más cercano que pueda usar y al que pueda llegar (inodoro y lavabo), lo
 ## reserva y va al inodoro. Si no hay, espera (WAITING) y anota si fue porque estaban ocupados.
 func _try_start_trip(guest: Guest, agent: Agent) -> void:
-	if guest.bath_phase == Guest.BathPhase.WAITING and int(_searched.get(guest.id, -1)) == _version:
-		return
-	var bedroom: Room = _rooms.get_room(guest.room_id)
-	var baths: Array[Room] = BathroomFinder.usable_baths_for(bedroom, _rooms) if bedroom != null else ([] as Array[Room])
-	var best: Room = null
-	var best_cost: float = INF
-	var any_reachable: bool = false
-	if not baths.is_empty():
-		var costs: Dictionary = Pathfinder.reachable_costs(_grid, guest.level, agent.get_cell())
-		for bath: Room in baths:
-			var toilet: Vector2i = BathroomFinder.toilet_use_cell(bath, _grid)
-			var sink: Vector2i = BathroomFinder.sink_use_cell(bath, _grid)
-			if not costs.has(toilet) or not costs.has(sink):
-				continue
-			any_reachable = true
-			if bath_user(bath.id) != 0 and bath_user(bath.id) != guest.id:
-				continue
-			if float(costs[toilet]) < best_cost:
-				best_cost = costs[toilet]
-				best = bath
+	var probe: Probe = _probe(guest, agent)
+	var best: Room = probe.best
+	var any_reachable: bool = probe.any_reachable
 	if best != null:
 		_bath_users[best.id] = guest.id
 		guest.bath_room_id = best.id
@@ -198,6 +222,30 @@ func _try_start_trip(guest: Guest, agent: Agent) -> void:
 	else:
 		_reasons[guest.id] = Waiting.NO_BATHROOM
 	_searched[guest.id] = _version
+
+
+## Busca, sin reservar nada, el baño libre más cercano que puede usar el huésped y al que llega (con
+## inodoro y lavabo alcanzables), y si llega a alguno.
+func _probe(guest: Guest, agent: Agent) -> Probe:
+	var probe := Probe.new()
+	var bedroom: Room = _rooms.get_room(guest.room_id)
+	var baths: Array[Room] = BathroomFinder.usable_baths_for(bedroom, _rooms) if bedroom != null else ([] as Array[Room])
+	if baths.is_empty():
+		return probe
+	var costs: Dictionary = Pathfinder.reachable_costs(_grid, guest.level, agent.get_cell())
+	var best_cost: float = INF
+	for bath: Room in baths:
+		var toilet: Vector2i = BathroomFinder.toilet_use_cell(bath, _grid)
+		var sink: Vector2i = BathroomFinder.sink_use_cell(bath, _grid)
+		if not costs.has(toilet) or not costs.has(sink):
+			continue
+		probe.any_reachable = true
+		if bath_user(bath.id) != 0 and bath_user(bath.id) != guest.id:
+			continue
+		if float(costs[toilet]) < best_cost:
+			best_cost = costs[toilet]
+			probe.best = bath
+	return probe
 
 
 ## Del inodoro al lavabo. Sin lavabo al que ir, termina la visita.
@@ -293,6 +341,7 @@ func rebuild_reservations(guests: Array[Guest], reader: SaveReader) -> void:
 	_reasons.clear()
 	_searched.clear()
 	_checked.clear()
+	_pending.clear()
 	_version += 1
 	for guest: Guest in guests:
 		var where: String = "huéspedes: el huésped %d" % guest.id

@@ -70,10 +70,11 @@ func _refresh() -> void:
 	text += "%s\n" % ReviewTexts.reputation_text(_reputation.get_value(), _reputation.is_initial())
 	text += "%s\n" % ReviewTexts.arrivals_text(_reputation.arrival_factor())
 	if entries.is_empty():
-		text += "\nTodavía no hay opiniones: los huéspedes la dan al irse."
+		text += "\nTodavía no hay opiniones: los huéspedes las dan al irse."
 		_label.text = text
 		return
-	text += "%d notas de las últimas %d · %d en total\n" % [entries.size(), _window(), _reputation.total_reviews]
+	text += "%d %s de las últimas %d · %d en total\n" % [entries.size(), "nota" if entries.size() == 1 else "notas",
+			_window(), _reputation.total_reviews]
 	var summary: Array[Dictionary] = _reputation.motive_summary()
 	if not summary.is_empty():
 		text += "\n[b]Lo que más pesa:[/b]\n"

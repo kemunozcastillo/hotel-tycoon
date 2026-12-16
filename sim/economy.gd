@@ -139,9 +139,10 @@ func _on_stay_completed(guest: Guest) -> void:
 	var note: String = "Liquidación del huésped %d" % guest.id
 	if _guest_rules.complaints_enabled and guest.review != null \
 			and guest.review.score <= _guest_rules.complaint_max_score:
-		# Queja: paga menos del resto.
-		var discount: int = rest * _guest_rules.complaint_discount_percent / 100
-		rest -= discount
+		# Queja: paga menos del resto (lo que paga, redondeado hacia abajo).
+		var paid: int = rest * (100 - _guest_rules.complaint_discount_percent) / 100
+		var discount: int = rest - paid
+		rest = paid
 		note += " (queja: −%d €)" % discount
 	_ledger.record(Ledger.Category.STAY_FINAL, rest, note)
 

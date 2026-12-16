@@ -95,9 +95,12 @@ static func hotel_summary(guest_count: int, waiting: int, free_bedrooms: int, to
 
 
 ## Aviso de los huéspedes alojados que esperan con ganas de ir al baño: `no_bath` sin ningún baño
-## al que llegar y `busy` con los baños ocupados. "" si no hay ninguno.
-static func bath_warning(no_bath: int, busy: int) -> String:
+## al que llegar y `busy` con los baños ocupados. Con `no_baths_at_all` (hay dormitorios y ningún baño
+## operativo) avisa aunque todavía nadie tenga ganas. "" si no hay nada que decir.
+static func bath_warning(no_bath: int, busy: int, no_baths_at_all: bool = false) -> String:
 	var lines := PackedStringArray()
+	if no_baths_at_all and no_bath == 0:
+		lines.append("Sin baños: los huéspedes alojados necesitarán uno")
 	if no_bath > 0:
 		lines.append("Faltan baños: %d %s sin poder ir" % [no_bath, "huésped" if no_bath == 1 else "huéspedes"])
 	if busy > 0:

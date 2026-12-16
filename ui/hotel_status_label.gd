@@ -36,6 +36,10 @@ func _refresh() -> void:
 	var cleaning: String = StaffTexts.cleaning_warning(_state, _level)
 	if not cleaning.is_empty():
 		new_text += "\n" + cleaning
+	var bath_waiting: Vector2i = _state.guests.count_bath_waiting(_level)
+	var baths: String = GuestTexts.bath_warning(bath_waiting.x, bath_waiting.y)
+	if not baths.is_empty():
+		new_text += "\n" + baths
 	var piles: String = StaffTexts.piles_waiting_text_of(_state, _level)
 	if not piles.is_empty():
 		new_text += "\n" + piles

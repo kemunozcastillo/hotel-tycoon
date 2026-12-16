@@ -54,11 +54,12 @@ func get_plain_text() -> String:
 ## `reason` es por qué espera el huésped (`GuestRegistry.wait_reason`).
 static func describe(agent: Agent, guest: Guest = null, member: StaffMember = null,
 		staff: StaffRegistry = null, rules: StaffRules = null,
-		reason: GuestRegistry.WaitReason = GuestRegistry.WaitReason.NONE) -> String:
+		reason: GuestRegistry.WaitReason = GuestRegistry.WaitReason.NONE,
+		review: GuestReview.Result = null) -> String:
 	if member != null and staff != null and rules != null:
 		return StaffTexts.describe(member, staff, rules) + "\nSe gestiona en el panel de personal (P)"
 	if guest != null:
-		return GuestTexts.describe(guest, reason) + "\nClic der.: enviarlo a una celda   Supr: eliminarlo"
+		return GuestTexts.describe(guest, reason, review) + "\nClic der.: enviarlo a una celda   Supr: eliminarlo"
 	var text: String = "Agente %d\n" % agent.id
 	match agent.state:
 		Agent.State.WALKING:
@@ -91,7 +92,10 @@ func _refresh() -> void:
 	var guest: Guest = _guests.get_guest_by_agent(agent.id)
 	var reason: GuestRegistry.WaitReason = _guests.wait_reason(guest) if guest != null \
 			else GuestRegistry.WaitReason.NONE
-	var new_text: String = describe(agent, guest, _staff.get_member_by_agent(agent.id), _staff, _rules, reason)
+	var review: GuestReview.Result = null
+	if guest != null:
+		review = guest.review if guest.review != null else _guests.preview_review(guest)
+	var new_text: String = describe(agent, guest, _staff.get_member_by_agent(agent.id), _staff, _rules, reason, review)
 	# Un empleado despedido que aún sale andando: no se puede mover ni eliminar.
 	if _staff.is_staff_agent(agent.id) and _staff.get_member_by_agent(agent.id) == null:
 		new_text = "Agente %d\nEmpleado despedido: se va del hotel" % agent.id

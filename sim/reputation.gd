@@ -64,6 +64,11 @@ func get_value() -> float:
 	return total / float(_entries.size() + empty_slots)
 
 
+## Cuántas notas cuentan para la media.
+func window_size() -> int:
+	return _rules.reputation_window
+
+
 ## true si todavía no hay ninguna nota.
 func is_initial() -> bool:
 	return _entries.is_empty()

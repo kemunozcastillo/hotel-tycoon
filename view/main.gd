@@ -31,6 +31,8 @@ var clock_label: ClockLabel
 var hotel_status_label: HotelStatusLabel
 var wall_mode_bar: WallModeBar
 var money_button: MoneyButton
+var reputation_button: ReputationButton
+var reputation_panel: ReputationPanel
 var staff_button: Button
 var staff_panel: StaffPanel
 var schedule_editor: ScheduleEditor
@@ -114,7 +116,7 @@ func _build() -> void:
 	room_info_panel = RoomInfoPanel.new()
 	hud.add_child(room_info_panel)
 	room_info_panel.setup(state.rooms, state.guests.occupancy, state.staff, state.guests.cleanliness,
-			state.grid)
+			state.grid, state.guests.needs, state.guest_rules)
 
 	agent_info_panel = AgentInfoPanel.new()
 	hud.add_child(agent_info_panel)
@@ -162,6 +164,9 @@ func _build() -> void:
 	staff_button.focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
 	staff_button.tooltip_text = "Contratar, despedir y horarios (P)"
 	money_row.add_child(staff_button)
+	reputation_button = ReputationButton.new()
+	money_row.add_child(reputation_button)
+	reputation_button.setup(state.reputation)
 	money_button = MoneyButton.new()
 	money_row.add_child(money_button)
 	money_button.setup(state.ledger, state.clock)
@@ -170,6 +175,11 @@ func _build() -> void:
 	hud.add_child(finance_panel)
 	finance_panel.setup(state.ledger, state.clock)
 	money_button.pressed.connect(finance_panel.toggle)
+
+	reputation_panel = ReputationPanel.new()
+	hud.add_child(reputation_panel)
+	reputation_panel.setup(state.reputation)
+	reputation_button.pressed.connect(reputation_panel.toggle)
 
 	notice_label = NoticeLabel.new()
 	hud.add_child(notice_label)
@@ -239,7 +249,7 @@ func save_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
 ## la vista. Se conservan la cámara y el modo de paredes. Devuelve true si cargó.
 func load_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
 	var result: SaveGame.LoadResult = SaveGame.load_slot(slot, state.rules, state.room_types, save_directory,
-			state.staff_rules)
+			state.staff_rules, null, state.guest_rules)
 	if not result.is_ok():
 		notice_label.show_notice("No se pudo cargar: %s" % result.errors[0], 5.0)
 		return false
@@ -306,7 +316,8 @@ func _refresh_hovered_room() -> void:
 
 
 ## Atajos: Espacio pausa/reanuda el reloj; 1, 2 y 3 eligen la velocidad; C cambia el modo de
-## visualización de las paredes; F abre y cierra las finanzas; I el inventario; P el personal;
+## visualización de las paredes; F abre y cierra las finanzas; I el inventario; P el personal; O las
+## opiniones de los huéspedes;
 ## V alterna entre vender y guardar lo que se quita; F5 guarda la partida en su ranura, F9 la carga
 ## y Mayús+F9 carga el autoguardado. Esc (cuando no cancela nada de la construcción) lo atiende
 ## PauseMenu.
@@ -328,6 +339,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			inventory_panel.toggle()
 		KEY_P:
 			toggle_staff_panel()
+		KEY_O:
+			reputation_panel.toggle()
 		KEY_V:
 			if not key.ctrl_pressed:
 				state.inventory.removal_mode = (Inventory.RemovalMode.STORE

@@ -12,13 +12,20 @@ var _occupancy: RoomOccupancy
 var _staff: StaffRegistry
 var _cleanliness: RoomCleanliness
 var _grid: GridMap2D
+var _needs: GuestNeeds
+var _guest_rules: GuestRules
 var _label: RichTextLabel
 var _shown_room: Room = null
 
 
+## Con `needs` y `guest_rules` (las necesidades de los huéspedes), un dormitorio dice si tiene baño
+## propio y un baño qué clase de baño es y quién lo usa.
 func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistry,
-		cleanliness: RoomCleanliness, grid: GridMap2D = null) -> void:
+		cleanliness: RoomCleanliness, grid: GridMap2D = null, needs: GuestNeeds = null,
+		guest_rules: GuestRules = null) -> void:
 	_grid = grid
+	_needs = needs
+	_guest_rules = guest_rules
 	_registry = registry
 	_occupancy = occupancy
 	_staff = staff
@@ -43,6 +50,8 @@ func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistr
 	occupancy.occupancy_changed.connect(_on_occupancy_changed)
 	cleanliness.cleanliness_changed.connect(_on_occupancy_changed)
 	staff.staff_state_changed.connect(_on_staff_state_changed)
+	if needs != null:
+		needs.bath_reservations_changed.connect(_on_occupancy_changed)
 
 
 ## Muestra la información de una habitación (null oculta el panel).
@@ -59,12 +68,24 @@ func show_room(room: Room) -> void:
 	if room.type_id == GuestRegistry.BEDROOM_TYPE:
 		text += "\n" + RoomTexts.occupancy_line(_occupancy.occupant_of(room.id))
 		text += "\n" + RoomTexts.cleanliness_line(_cleanliness.is_dirty(room.id))
+		if _shows_baths() and type != null:
+			text += "\n" + RoomTexts.private_bath_line(BathroomFinder.private_bath_of(room, _registry) != null,
+					type.private_bath_bonus)
+	if room.type_id == BathroomFinder.BATHROOM_TYPE and _shows_baths():
+		var kind_line: String = RoomTexts.bath_kind_line(BathroomFinder.kind_of(room, _registry))
+		if not kind_line.is_empty():
+			text += "\n" + kind_line + " · " + RoomTexts.bath_use_line(_needs.bath_user(room.id))
 	if room.type_id == GuestRegistry.RECEPTION_TYPE:
 		var receptionist: StaffMember = _staff.receptionist_at(room.id)
 		text += "\n" + RoomTexts.desk_line(receptionist.name if receptionist != null else "",
 				_staff.is_desk_staffed(room.id))
 	_label.text = text
 	visible = true
+
+
+## true si los huéspedes usan los baños (hay necesidades).
+func _shows_baths() -> bool:
+	return _needs != null and _guest_rules != null and _guest_rules.needs_enabled
 
 
 ## Texto actual sin formato (para comprobaciones).

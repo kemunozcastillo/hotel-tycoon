@@ -102,6 +102,32 @@ static func desk_line(receptionist_name: String, staffed: bool) -> String:
 	return "%s va al mostrador" % receptionist_name
 
 
+## Línea de un dormitorio sobre su baño propio (con lo que suma al precio, si suma algo).
+static func private_bath_line(has_private_bath: bool, bonus: int) -> String:
+	if not has_private_bath:
+		return "Baño propio: no"
+	if bonus > 0:
+		return "Baño propio: sí (+%s)" % MoneyTexts.format(bonus)
+	return "Baño propio: sí"
+
+
+## Qué clase de baño es ("" si no es un baño operativo).
+static func bath_kind_line(kind: BathroomFinder.Kind) -> String:
+	match kind:
+		BathroomFinder.Kind.PRIVATE:
+			return "Privado del dormitorio"
+		BathroomFinder.Kind.PUBLIC:
+			return "Compartido"
+		BathroomFinder.Kind.BETWEEN_BEDROOMS:
+			return "Entre dormitorios"
+	return ""
+
+
+## Quién usa el baño ahora.
+static func bath_use_line(user_id: int) -> String:
+	return "Libre" if user_id == 0 else "En uso por el huésped %d" % user_id
+
+
 ## Línea de limpieza de un dormitorio.
 static func cleanliness_line(dirty: bool) -> String:
 	return "Sucio (esperando limpieza)" if dirty else "Limpio"

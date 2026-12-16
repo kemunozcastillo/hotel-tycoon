@@ -26,12 +26,19 @@ static func state_text(guest: Guest) -> String:
 
 
 ## Texto del panel de un agente que es un huésped, con una línea más que explica por qué espera
-## (`GuestRegistry.wait_reason`) si hay algo que explicar.
-static func describe(guest: Guest, reason: GuestRegistry.WaitReason = GuestRegistry.WaitReason.NONE) -> String:
+## (`GuestRegistry.wait_reason`) si hay algo que explicar, otra con su visita al baño si está en ella
+## y otra con su nota (`review`: la prevista, o la que dejó si ya la tiene en `guest.review`).
+static func describe(guest: Guest, reason: GuestRegistry.WaitReason = GuestRegistry.WaitReason.NONE,
+		review: GuestReview.Result = null) -> String:
 	var text: String = "Huésped %d\n%s" % [guest.id, state_text(guest)]
+	var bath: String = ReviewTexts.bath_phase_text(guest)
+	if not bath.is_empty():
+		text += "\n" + bath
 	var why: String = wait_reason_text(guest, reason)
 	if not why.is_empty():
 		text += "\n" + why
+	if review != null:
+		text += "\n" + ReviewTexts.preview_text(review, guest.review != null)
 	return text
 
 
@@ -54,6 +61,10 @@ static func wait_reason_text(guest: Guest, reason: GuestRegistry.WaitReason) -> 
 			return "Los dormitorios libres están sucios: hace falta limpieza"
 		GuestRegistry.WaitReason.UNREACHABLE:
 			return "No puede llegar a ningún dormitorio libre"
+		GuestRegistry.WaitReason.NO_BATHROOM:
+			return "Tiene ganas de ir al baño: no hay ningún baño al que llegar"
+		GuestRegistry.WaitReason.BATHROOMS_BUSY:
+			return "Tiene ganas de ir al baño: los baños están ocupados"
 	return ""
 
 
@@ -81,6 +92,17 @@ static func hotel_summary(guest_count: int, waiting: int, free_bedrooms: int, to
 	if dirty_bedrooms > 0:
 		summary += "  ·  %d %s" % [dirty_bedrooms, "sucio" if dirty_bedrooms == 1 else "sucios"]
 	return summary
+
+
+## Aviso de los huéspedes alojados que esperan con ganas de ir al baño: `no_bath` sin ningún baño
+## al que llegar y `busy` con los baños ocupados. "" si no hay ninguno.
+static func bath_warning(no_bath: int, busy: int) -> String:
+	var lines := PackedStringArray()
+	if no_bath > 0:
+		lines.append("Faltan baños: %d %s sin poder ir" % [no_bath, "huésped" if no_bath == 1 else "huéspedes"])
+	if busy > 0:
+		lines.append("Baños ocupados: %d esperando" % busy)
+	return "\n".join(lines)
 
 
 ## Aviso de las piezas que esperan en montones a que el operario las lleve al almacén, o "". Dice

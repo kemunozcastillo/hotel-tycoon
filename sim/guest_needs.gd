@@ -14,6 +14,9 @@ extends RefCounted
 ## Lo que cuenta para su nota: esperar a que quede libre un baño, tardar mucho en llegar y pasar
 ## mucho tiempo con ganas; con ganas durante `give_up_minutes` se marcha antes de tiempo.
 
+## Se reservó o se soltó un baño (para refrescar el panel de la habitación).
+signal bath_reservations_changed
+
 enum Outcome {
 	STAY, ## Sigue alojado.
 	GIVE_UP, ## Lleva demasiado tiempo sin poder ir al baño: se va.
@@ -179,6 +182,7 @@ func _try_start_trip(guest: Guest, agent: Agent) -> void:
 	if best != null:
 		_bath_users[best.id] = guest.id
 		guest.bath_room_id = best.id
+		bath_reservations_changed.emit()
 		if _send.call(guest, BathroomFinder.toilet_use_cell(best, _grid)):
 			guest.bath_phase = Guest.BathPhase.GOING
 			guest.bath_trip_minutes = 0.0
@@ -265,6 +269,7 @@ func _unreserve(guest: Guest) -> void:
 	if guest.bath_room_id != 0 and bath_user(guest.bath_room_id) == guest.id:
 		_bath_users.erase(guest.bath_room_id)
 		_version += 1 # otro huésped puede usarlo ya
+		bath_reservations_changed.emit()
 	guest.bath_room_id = 0
 
 

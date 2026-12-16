@@ -11,9 +11,9 @@ extends RefCounted
 ##   rombo de la celda en su centro (con relleno transparente debajo), para que el tile quede
 ##   alineado sin tocar `texture_origin`.
 ##
-## Los paneles son paralelogramos con lados verticales, así que se dibujan rellenando columnas
-## de píxeles (fill_rect), no probando cada píxel contra un polígono: con 48 tiles lo segundo
-## tardaría del orden de un segundo al arrancar.
+## Las paredes las dibuja WallPainter, con volumen, rellenando columnas de píxeles (fill_rect) y no
+## probando cada píxel contra un polígono: con 48 tiles lo segundo tardaría del orden de un segundo
+## al arrancar. Los colores salen del estilo activo (ArtStyle).
 
 const GROUND_SOURCE_ID: int = 0
 const WALL_SOURCE_ID: int = 1
@@ -27,21 +27,10 @@ const WALL_HEIGHT: int = WallStyle.FULL_PIXELS
 ## Desplazamiento del punto de ordenación por Y de los tiles de pared (hacia el punto medio de
 ## sus aristas, que está 8 px por encima del centro de la celda).
 const WALL_Y_SORT_ORIGIN: int = -8
-const WALL_TEXTURE_SIZE: Vector2i = Vector2i(64, 32 + 2 * WALL_HEIGHT)
-# Puerta: el hueco ocupa de DOOR_START a DOOR_END del largo de la arista y DOOR_HEIGHT de alto.
-const DOOR_START: float = 0.22
-const DOOR_END: float = 0.78
-const DOOR_HEIGHT: int = 36
-const DOOR_FRAME_THICKNESS: float = 0.05
-# Grosor de la franja oscura de la base y de la franja clara de arriba, en píxeles.
-const BASE_STRIP: int = 2
-const CAP_STRIP: int = 3
-
-const WALL_FACE_X: Color = Color(0.88, 0.86, 0.82)
-const WALL_FACE_Y: Color = Color(0.72, 0.70, 0.67)
-const WALL_CAP: Color = Color(0.97, 0.96, 0.94)
-const WALL_BASE: Color = Color(0.40, 0.37, 0.35)
-const DOOR_FRAME: Color = Color(0.45, 0.30, 0.18)
+## Margen a cada lado del rombo en los tiles de pared: la pared X se alarga un grosor más allá de
+## su vértice derecho (ver WallPainter). El rombo queda centrado, así que el tile sigue alineado.
+const WALL_MARGIN: int = 8
+const WALL_TEXTURE_SIZE: Vector2i = Vector2i(64 + 2 * WALL_MARGIN, 32 + 2 * WALL_HEIGHT)
 
 ## Estados visuales de una arista: 0 = nada; 1..3 = pared FULL/LOW/FLAT; 4..6 = puerta FULL/LOW/FLAT.
 const EDGE_STATE_COUNT: int = 7
@@ -57,7 +46,7 @@ static func build(terrain: TerrainCatalog = null) -> TileSet:
 	tile_set.tile_layout = TileSet.TILE_LAYOUT_DIAMOND_DOWN
 	tile_set.tile_size = IsoProjection.TILE_SIZE
 	tile_set.add_source(_build_ground_source(style), GROUND_SOURCE_ID)
-	tile_set.add_source(_build_wall_source(), WALL_SOURCE_ID)
+	tile_set.add_source(_build_wall_source(style), WALL_SOURCE_ID)
 	if terrain != null and terrain.count() > 1:
 		tile_set.add_source(_build_terrain_source(terrain, style), TERRAIN_SOURCE_ID)
 	return tile_set
@@ -122,7 +111,7 @@ static func _build_terrain_source(terrain: TerrainCatalog, style: ArtStyle) -> T
 	return source
 
 
-static func _build_wall_source() -> TileSetAtlasSource:
+static func _build_wall_source(style: ArtStyle) -> TileSetAtlasSource:
 	var size: Vector2i = WALL_TEXTURE_SIZE
 	var combos: int = EDGE_STATE_COUNT * EDGE_STATE_COUNT
 	var image: Image = Image.create_empty(size.x * combos, size.y, false, Image.FORMAT_RGBA8)
@@ -131,8 +120,11 @@ static func _build_wall_source() -> TileSetAtlasSource:
 			var index: int = state_x * EDGE_STATE_COUNT + state_y
 			if index == 0:
 				continue
-			_draw_edge_panel(image, index * size.x, Edge.Axis.X, state_x)
-			_draw_edge_panel(image, index * size.x, Edge.Axis.Y, state_y)
+			# Rombo de la celda centrado en la textura: su vértice superior queda en
+			# (margen + 32, mitad - 16). Primero la arista X y luego la Y.
+			var top := Vector2(index * size.x + WALL_MARGIN + 32, size.y * 0.5 - 16.0)
+			WallPainter.draw_edge(image, top, Edge.Axis.X, state_x, state_y != 0, style)
+			WallPainter.draw_edge(image, top, Edge.Axis.Y, state_y, state_x != 0, style)
 	var source: TileSetAtlasSource = _make_source(image, size)
 	for index in range(1, combos):
 		var coords := Vector2i(index, 0)
@@ -149,73 +141,3 @@ static func _make_source(image: Image, region_size: Vector2i) -> TileSetAtlasSou
 	source.texture = ImageTexture.create_from_image(image)
 	source.texture_region_size = region_size
 	return source
-
-
-## Dibuja lo que hay sobre la arista norte (X) u oeste (Y) del rombo situado en el centro del
-## tile, según su estado visual (ver edge_state).
-static func _draw_edge_panel(image: Image, offset_x: int, axis: Edge.Axis, state: int) -> void:
-	if state == 0:
-		return
-	var is_door: bool = state > HEIGHT_COUNT
-	var height_px: int = WallStyle.pixels(((state - 1) % HEIGHT_COUNT) as WallStyle.Height)
-	# Rombo de la celda centrado verticalmente en la textura: su vértice superior queda en
-	# (32, mitad - 16). La arista va de ese vértice al derecho (eje X) o al izquierdo (eje Y).
-	var top: Vector2 = Vector2(offset_x + 32, WALL_TEXTURE_SIZE.y * 0.5 - 16.0)
-	var end: Vector2 = top + (Vector2(32, 16) if axis == Edge.Axis.X else Vector2(-32, 16))
-	var face: Color = WALL_FACE_X if axis == Edge.Axis.X else WALL_FACE_Y
-	if is_door:
-		_draw_door(image, top, end, face, height_px)
-	else:
-		_fill_band(image, top, end, 0.0, 1.0, 0, height_px, face)
-		_fill_band(image, top, end, 0.0, 1.0, maxi(height_px - CAP_STRIP, 0), height_px, WALL_CAP)
-		_fill_band(image, top, end, 0.0, 1.0, 0, mini(BASE_STRIP, height_px), WALL_BASE)
-
-
-## Pared con un hueco de puerta. Si la pared es más alta que la puerta (FULL) queda un dintel; si
-## no (LOW, FLAT), solo dos jambas y el hueco entero. En FLAT el hueco lleva una franja de madera
-## para que se vea dónde está la puerta.
-static func _draw_door(image: Image, top: Vector2, end: Vector2, face: Color, height_px: int) -> void:
-	var has_lintel: bool = DOOR_HEIGHT < height_px
-	var door_top: int = mini(DOOR_HEIGHT, height_px)
-	var cap_from: int = maxi(height_px - CAP_STRIP, 0)
-	var base_to: int = mini(BASE_STRIP, height_px)
-
-	# Jambas (a cada lado del hueco) y dintel (encima).
-	_fill_band(image, top, end, 0.0, DOOR_START, 0, height_px, face)
-	_fill_band(image, top, end, DOOR_END, 1.0, 0, height_px, face)
-	if has_lintel:
-		_fill_band(image, top, end, DOOR_START, DOOR_END, DOOR_HEIGHT, height_px, face)
-		_fill_band(image, top, end, 0.0, 1.0, cap_from, height_px, WALL_CAP)
-	else:
-		_fill_band(image, top, end, 0.0, DOOR_START, cap_from, height_px, WALL_CAP)
-		_fill_band(image, top, end, DOOR_END, 1.0, cap_from, height_px, WALL_CAP)
-	_fill_band(image, top, end, 0.0, DOOR_START, 0, base_to, WALL_BASE)
-	_fill_band(image, top, end, DOOR_END, 1.0, 0, base_to, WALL_BASE)
-
-	# Marco de madera alrededor del hueco.
-	_fill_band(image, top, end, DOOR_START, DOOR_START + DOOR_FRAME_THICKNESS, 0, door_top, DOOR_FRAME)
-	_fill_band(image, top, end, DOOR_END - DOOR_FRAME_THICKNESS, DOOR_END, 0, door_top, DOOR_FRAME)
-	if has_lintel:
-		_fill_band(image, top, end, DOOR_START, DOOR_END, DOOR_HEIGHT - 4, DOOR_HEIGHT, DOOR_FRAME)
-	if height_px == WallStyle.FLAT_PIXELS:
-		_fill_band(image, top, end, DOOR_START, DOOR_END, 0, BASE_STRIP, DOOR_FRAME)
-
-
-## Rellena una franja de la cara de una pared: desde la fracción `t0` hasta `t1` del largo de la
-## arista (que va de `top` a `end`) y desde `from_px` hasta `to_px` píxeles sobre su base. Un
-## píxel se pinta si su centro cae dentro de la franja. Se rellena por columnas.
-static func _fill_band(image: Image, top: Vector2, end: Vector2, t0: float, t1: float,
-		from_px: int, to_px: int, color: Color) -> void:
-	if to_px <= from_px or t1 <= t0:
-		return
-	var slope: float = (end.y - top.y) / (end.x - top.x)
-	var x_a: float = top.x + (end.x - top.x) * t0
-	var x_b: float = top.x + (end.x - top.x) * t1
-	var x_first: int = ceili(minf(x_a, x_b) - 0.5)
-	var x_last: int = floori(maxf(x_a, x_b) - 0.5)
-	for x in range(x_first, x_last + 1):
-		var base_y: float = top.y + (x + 0.5 - top.x) * slope
-		var y_first: int = ceili(base_y - to_px - 0.5)
-		var y_last: int = floori(base_y - from_px - 0.5)
-		if y_last >= y_first:
-			image.fill_rect(Rect2i(x, y_first, 1, y_last - y_first + 1), color)

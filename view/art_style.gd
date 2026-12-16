@@ -71,6 +71,17 @@ func floor_index_for(room_type_id: StringName) -> int:
 	return 0
 
 
+## Todos los colores que puede tener la cara visible de una pared del eje X (cara, zócalo, moldura,
+## base y remate): lo que se ve de una pared delante de algo.
+func wall_colors_x() -> Array[Color]:
+	return [wall_face_x, wall_wainscot_x, wood_light, wall_base, wall_cap]
+
+
+## Lo mismo para la pared del eje Y.
+func wall_colors_y() -> Array[Color]:
+	return [wall_face_y, wall_wainscot_y, wood_light, wall_base, wall_cap]
+
+
 ## Estilo «clásico cálido»: tarima de roble en los pasillos, moqueta granate en los dormitorios,
 ## baldosa crema en los baños, parqué en la recepción y hormigón en el almacén; paredes crema con
 ## zócalo de madera.

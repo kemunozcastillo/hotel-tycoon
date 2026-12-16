@@ -512,7 +512,7 @@ func _check_agents() -> void:
 	var behind_pixel: Color = _pixel_at_body(screenshot, behind)
 	var front_pixel: Color = _pixel_at_body(screenshot, front)
 	_check(_close(front_pixel, AgentView.body_color_of(front)), "el agente delante de la pared se ve (%s)" % str(front_pixel))
-	_check(_close(behind_pixel, TilesetFactory.WALL_FACE_X), "el agente detrás de la pared queda tapado por ella (%s)" % str(behind_pixel))
+	_check(_close_any(behind_pixel, ArtStyle.current().wall_colors_x()), "el agente detrás de la pared queda tapado por ella (%s)" % str(behind_pixel))
 	_save_args(9)
 
 	# Y al revés, con la pared del lado oeste (eje Y): detrás es "oeste", delante es "este".
@@ -526,7 +526,7 @@ func _check_agents() -> void:
 	await _frames(4)
 	screenshot = root.get_texture().get_image()
 	_check(_close(_pixel_at_body(screenshot, front), AgentView.body_color_of(front)), "pared del eje Y: el agente delante se ve")
-	_check(_close(_pixel_at_body(screenshot, behind), TilesetFactory.WALL_FACE_Y), "pared del eje Y: el agente detrás queda tapado (%s)" % str(_pixel_at_body(screenshot, behind)))
+	_check(_close_any(_pixel_at_body(screenshot, behind), ArtStyle.current().wall_colors_y()), "pared del eje Y: el agente detrás queda tapado (%s)" % str(_pixel_at_body(screenshot, behind)))
 	_save_args(10)
 
 	# Limpieza.
@@ -1124,7 +1124,7 @@ func _check_wall_modes() -> void:
 		var image: Image = root.get_texture().get_image()
 		var pixel: Color = _pixel_at_body(image, agent)
 		if mode == WallViewMode.Mode.UP:
-			_check(_close(pixel, TilesetFactory.WALL_FACE_X), "Arriba: la pared sur tapa al agente (%s)" % str(pixel))
+			_check(_close_any(pixel, ArtStyle.current().wall_colors_x()), "Arriba: la pared sur tapa al agente (%s)" % str(pixel))
 		else:
 			_check(_close(pixel, AgentView.body_color_of(agent)), "%s: se ve al agente (%s)" % [WallViewMode.label(mode), str(pixel)])
 		_save_args(screenshot_index)
@@ -1531,6 +1531,14 @@ func _pixel_at_body(screenshot: Image, agent: Agent) -> Color:
 
 func _close(a: Color, b: Color) -> bool:
 	return absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b) < 0.12
+
+
+## Si el color se parece a alguno de la lista (p. ej. las bandas de la cara de una pared).
+func _close_any(a: Color, colors: Array[Color]) -> bool:
+	for color: Color in colors:
+		if _close(a, color):
+			return true
+	return false
 
 
 func _click_button(button: Button) -> void:

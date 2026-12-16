@@ -95,3 +95,25 @@ func test_a_busy_hotel_with_automatic_arrivals_stays_consistent() -> void:
 	assert_true(state.guests.total_arrived > 20, "llegadas (%d)" % state.guests.total_arrived)
 	assert_true(state.guests.total_checked_in > 5, "alojados (%d)" % state.guests.total_checked_in)
 	assert_true(state.guests.total_left_happy > 0, "estancias completas (%d)" % state.guests.total_left_happy)
+
+
+# --- Reputación -----------------------------------------------------------------------------------
+
+func test_initial_reputation_keeps_the_arrival_sequence() -> void:
+	var before: Array[float] = _arrival_times(HotelFixture.build(2, 77, true, null, null, GuestRules.disabled()), 3000)
+	var with_reputation: Array[float] = _arrival_times(
+			HotelFixture.build(2, 77, true, null, null, GuestRules.load_default()), 3000)
+	assert_true(before.size() > 3)
+	assert_eq(with_reputation, before, "con la reputación inicial llegan igual que antes")
+
+
+func test_bad_reputation_slows_arrivals() -> void:
+	var neutral := HotelFixture.build(2, 5, true, null, null, GuestRules.disabled())
+	var bad := HotelFixture.build(2, 5, true, null, null, GuestRules.load_default())
+	var awful := GuestReview.Result.new() # nota 0
+	for i in range(20):
+		bad.reputation.add(i + 1, awful)
+	neutral.spawner.set_seed(9)
+	bad.spawner.set_seed(9)
+	assert_near(bad.spawner.get_minutes_until_next(), neutral.spawner.get_minutes_until_next() * 3.0,
+			"con un 0, el triple de espera", 0.001)

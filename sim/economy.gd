@@ -26,12 +26,13 @@ var _catalog: RoomTypeCatalog
 var _grid: GridMap2D
 var _clock: GameClock
 var _piles: PiecePiles
+var _guest_rules: GuestRules
 var _last_day: int = 1
 
 
 func _init(rules: EconomyRules, ledger: Ledger, inventory: Inventory, rooms: RoomRegistry,
 		catalog: RoomTypeCatalog, grid: GridMap2D, guests: GuestRegistry, clock: GameClock,
-		piles: PiecePiles = null) -> void:
+		piles: PiecePiles = null, guest_rules: GuestRules = null) -> void:
 	_rules = rules
 	_ledger = ledger
 	_inventory = inventory
@@ -40,6 +41,7 @@ func _init(rules: EconomyRules, ledger: Ledger, inventory: Inventory, rooms: Roo
 	_grid = grid
 	_clock = clock
 	_piles = piles
+	_guest_rules = guest_rules if guest_rules != null else GuestRules.disabled()
 	_last_day = clock.get_day()
 	guests.guest_checked_in.connect(_on_guest_checked_in)
 	guests.guest_stay_completed.connect(_on_stay_completed)
@@ -48,7 +50,8 @@ func _init(rules: EconomyRules, ledger: Ledger, inventory: Inventory, rooms: Roo
 
 
 ## Precio de una estancia en esa habitación: el del tipo más un extra por cada celda por encima del
-## mínimo y el de su categoría de confort. 0 si la habitación no tiene tipo o no se alquila.
+## mínimo, el de su categoría de confort y, con las necesidades de los huéspedes activas, el de su
+## baño privado. 0 si la habitación no tiene tipo o no se alquila.
 func stay_price_of(room: Room) -> int:
 	var type: RoomType = _catalog.get_type(room.type_id)
 	if type == null:
@@ -58,6 +61,9 @@ func stay_price_of(room: Room) -> int:
 	var level: RoomType.ComfortLevel = type.comfort_level_for(RoomFurniture.comfort(room, _grid))
 	if level != null:
 		price += level.stay_bonus
+	if _guest_rules.needs_enabled and type.private_bath_bonus > 0 \
+			and BathroomFinder.private_bath_of(room, _rooms) != null:
+		price += type.private_bath_bonus
 	return price
 
 
@@ -129,7 +135,15 @@ func _on_guest_checked_in(guest: Guest) -> void:
 func _on_stay_completed(guest: Guest) -> void:
 	if not _rules.charges_enabled or (guest.deposit_paid <= 0 and guest.stay_price <= 0):
 		return
-	_ledger.record(Ledger.Category.STAY_FINAL, guest.stay_price - guest.deposit_paid, "Liquidación del huésped %d" % guest.id)
+	var rest: int = guest.stay_price - guest.deposit_paid
+	var note: String = "Liquidación del huésped %d" % guest.id
+	if _guest_rules.complaints_enabled and guest.review != null \
+			and guest.review.score <= _guest_rules.complaint_max_score:
+		# Queja: paga menos del resto.
+		var discount: int = rest * _guest_rules.complaint_discount_percent / 100
+		rest -= discount
+		note += " (queja: −%d €)" % discount
+	_ledger.record(Ledger.Category.STAY_FINAL, rest, note)
 
 
 func _on_room_lost(guest: Guest) -> void:
@@ -140,9 +154,10 @@ func _on_guest_left(guest: Guest) -> void:
 	_refund_deposit(guest)
 
 
-## Devuelve el anticipo si la estancia no llegó a completarse. No hace nada si ya se devolvió.
+## Devuelve el anticipo si la estancia no llegó a completarse. No hace nada si ya se devolvió, ni si
+## se fue antes de tiempo por no poder ir al baño (se queda el anticipo por lo que sí disfrutó).
 func _refund_deposit(guest: Guest) -> void:
-	if guest.deposit_paid <= 0 or guest.stay_completed:
+	if guest.deposit_paid <= 0 or guest.stay_completed or guest.left_early:
 		return
 	_ledger.record(Ledger.Category.DEPOSIT_REFUND, -guest.deposit_paid, "Devolución del anticipo del huésped %d" % guest.id)
 	guest.deposit_paid = 0

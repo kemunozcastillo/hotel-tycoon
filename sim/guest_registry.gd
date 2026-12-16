@@ -54,6 +54,8 @@ enum WaitReason {
 
 ## Llegó un huésped nuevo.
 signal guest_arrived(guest: Guest)
+## El huésped dejó su nota al irse (`guest.review`).
+signal guest_reviewed(guest: Guest)
 ## Un huésped cambió de estado.
 signal guest_state_changed(guest: Guest)
 ## A un huésped se le asignó dormitorio (acaba de terminar el check-in o recuperó uno).
@@ -67,6 +69,8 @@ signal guest_room_lost(guest: Guest)
 signal guest_left(guest: Guest)
 
 var rng := RandomNumberGenerator.new()
+## Reglas de necesidades y notas (las fija GameState; por defecto, sin efectos).
+var rules: GuestRules = GuestRules.disabled()
 ## Gancho `Callable(id_de_recepción) -> bool`: si esa recepción tiene a alguien en el mostrador. Sin
 ## él (vacío) siempre está atendida. Un check-in solo empieza con la recepción atendida y su cuenta
 ## atrás solo avanza mientras lo está; la paciencia del huésped cuenta siempre.
@@ -472,6 +476,8 @@ func _mark_bed_checked(guest: Guest, cell: Vector2i) -> void:
 ## Suma tiempo de espera y, si se acaba la paciencia, el huésped se marcha enfadado.
 func _wait(guest: Guest, game_minutes: float) -> void:
 	guest.waited_minutes += game_minutes
+	if not guest.first_room_assigned:
+		guest.wait_total_minutes += game_minutes
 	if guest.waited_minutes >= PATIENCE_MINUTES:
 		_start_leaving(guest, true)
 
@@ -570,6 +576,7 @@ func _try_assign_room(guest: Guest) -> bool:
 		guest.room_id = 0
 		return false
 	total_checked_in += 1
+	guest.first_room_assigned = true
 	_set_state(guest, Guest.State.GOING_TO_ROOM)
 	guest_checked_in.emit(guest)
 	return true
@@ -579,6 +586,7 @@ func _try_assign_room(guest: Guest) -> bool:
 ## otra, con la paciencia renovada.
 func _revoke_room(guest: Guest) -> void:
 	guest_room_lost.emit(guest) # antes de soltar la habitación: quien escuche aún la ve asignada
+	guest.rooms_lost += 1
 	_dirty_if_stayed(guest)
 	occupancy.release_guest(guest.id)
 	guest.room_id = 0
@@ -623,9 +631,14 @@ func _is_at_desk(guest: Guest, reception_id: int) -> bool:
 # --- Salida --------------------------------------------------------------------------------
 
 ## El huésped se va por la entrada por la que llegó (o por otra válida). Sin ninguna válida, o sin
-## camino hasta ella, desaparece en el sitio.
-func _start_leaving(guest: Guest, unhappy: bool) -> void:
+## camino hasta ella, desaparece en el sitio. Antes deja su nota (con su dormitorio aún asignado, y
+## antes de pagar: la economía la mira para el descuento por queja). Con `early` se va antes de
+## tiempo por no poder ir al baño.
+func _start_leaving(guest: Guest, unhappy: bool, early: bool = false) -> void:
 	guest.left_unhappy = unhappy
+	guest.left_early = early
+	guest.review = GuestReview.evaluate(guest, _review_context(guest), rules)
+	guest_reviewed.emit(guest)
 	if not unhappy:
 		guest.stay_completed = true
 		guest_stay_completed.emit(guest)
@@ -642,6 +655,15 @@ func _start_leaving(guest: Guest, unhappy: bool) -> void:
 		exit = valid[0]
 	if not _send(guest, exit):
 		_despawn(guest)
+
+
+## La nota que dejaría el huésped si se fuera ahora (no guarda nada).
+func preview_review(guest: Guest) -> GuestReview.Result:
+	return GuestReview.evaluate(guest, _review_context(guest), rules)
+
+
+func _review_context(guest: Guest) -> GuestReview.Context:
+	return GuestReview.context_for(_rooms.get_room(guest.room_id), _rooms, _grid, rules)
 
 
 ## Si el huésped estuvo alojado en su dormitorio (no de camino ni esperando), lo deja sucio. Se llama

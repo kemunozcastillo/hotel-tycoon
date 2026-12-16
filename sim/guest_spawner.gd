@@ -9,6 +9,9 @@ const MAX_INTERVAL_MINUTES: float = 45.0
 
 ## Si es false no llega nadie (útil para pruebas y para pausar la demanda).
 var enabled: bool = true
+## Por cuánto se multiplica cada intervalo sorteado (`Callable() -> float`; vacío = 1). Lo conecta
+## GameState a la reputación: con buena fama llegan más a menudo.
+var interval_factor: Callable
 var rng := RandomNumberGenerator.new()
 
 var _guests: GuestRegistry
@@ -44,7 +47,8 @@ func tick(game_minutes: float) -> void:
 
 
 func _schedule_next() -> void:
-	_minutes_left = rng.randf_range(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES)
+	var factor: float = 1.0 if interval_factor.is_null() else float(interval_factor.call())
+	_minutes_left = rng.randf_range(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES) * factor
 
 
 # --- Guardado -----------------------------------------------------------------------------------

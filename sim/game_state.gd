@@ -28,6 +28,10 @@ var staff_rules: StaffRules
 var jobs: JobBoard
 var job_sources: JobSources
 var staff: StaffRegistry
+## Reglas de necesidades, notas y reputación de los huéspedes.
+var guest_rules: GuestRules
+## La reputación del hotel (media de las últimas notas de los huéspedes).
+var reputation: Reputation
 
 
 ## `catalog` permite probar con otros tipos; por defecto se carga data/room_types.json.
@@ -37,9 +41,13 @@ var staff: StaffRegistry
 ## `new_hotel_game` o la partida cargada.
 ## `staff_rules` son las reglas del personal; por defecto no se exige personal
 ## (StaffRules.not_required()) y el juego pasa StaffRules.load_default().
+## `p_guest_rules` son las reglas de los huéspedes; por defecto no tienen efectos (sin ganas de ir al
+## baño, sin cambiar las llegadas ni descuentos: GuestRules.disabled()) y el juego pasa
+## GuestRules.load_default().
 func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = null,
 		economy_rules: EconomyRules = null, terrain_catalog: TerrainCatalog = null,
-		p_staff_rules: StaffRules = null, furniture_catalog: FurnitureCatalog = null) -> void:
+		p_staff_rules: StaffRules = null, furniture_catalog: FurnitureCatalog = null,
+		p_guest_rules: GuestRules = null) -> void:
 	furniture = furniture_catalog if furniture_catalog != null else FurnitureCatalog.load_default()
 	grid = GridMap2D.new(map_size, terrain_catalog if terrain_catalog != null else TerrainCatalog.load_default(), furniture)
 	clock = GameClock.new()
@@ -57,9 +65,14 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	agents = AgentRegistry.new(grid)
 	wander = WanderBehavior.new(grid, agents)
 	entrances = EntrancePoints.new(grid)
+	guest_rules = p_guest_rules if p_guest_rules != null else GuestRules.disabled()
 	guests = GuestRegistry.new(grid, agents, rooms, entrances)
+	guests.rules = guest_rules
+	reputation = Reputation.new(guest_rules, clock)
+	guests.guest_reviewed.connect(reputation.add_review_of)
 	spawner = GuestSpawner.new(guests)
-	economy = Economy.new(rules, ledger, inventory, rooms, room_types, grid, guests, clock, piles)
+	spawner.interval_factor = reputation.arrival_factor
+	economy = Economy.new(rules, ledger, inventory, rooms, room_types, grid, guests, clock, piles, guest_rules)
 	storage = StorageCapacity.new(rooms, room_types, grid)
 	staff_rules = p_staff_rules if p_staff_rules != null else StaffRules.not_required()
 	jobs = JobBoard.new()
@@ -88,11 +101,13 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 
 ## Una partida nueva del juego real: mapa de tamaño normal con el exterior trazado (calle, acera y
 ## césped) y los puntos de llegada de los huéspedes en los extremos de la acera. Por defecto usa las
-## reglas de economía y de personal de data/.
-static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: StaffRules = null) -> GameState:
+## reglas de economía, de personal y de huéspedes de data/.
+static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: StaffRules = null,
+		p_guest_rules: GuestRules = null) -> GameState:
 	var state := GameState.new(DEFAULT_MAP_SIZE, null,
 			economy_rules if economy_rules != null else EconomyRules.load_default(), null,
-			p_staff_rules if p_staff_rules != null else StaffRules.load_default())
+			p_staff_rules if p_staff_rules != null else StaffRules.load_default(), null,
+			p_guest_rules if p_guest_rules != null else GuestRules.load_default())
 	TerrainGenerator.apply_default_layout(state.grid, 0)
 	for cell: Vector2i in TerrainGenerator.arrival_cells(state.grid.size):
 		state.entrances.add(cell, 0)

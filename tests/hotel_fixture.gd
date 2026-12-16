@@ -28,10 +28,12 @@ static func bedroom_rect(index: int) -> Rect2i:
 ## Las llegadas automáticas están desactivadas por defecto: cada test llama a `guests.arrive` a su
 ## ritmo. Con `auto_arrivals` se activan. Con `economy_rules` el hotel se construye con esas reglas
 ## (por defecto no cuesta nada, así que el saldo empieza en 0 y no se mueve al construir). Con
-## `staff_rules` se usan esas reglas de personal (por defecto no se exige personal).
+## `staff_rules` se usan esas reglas de personal (por defecto no se exige personal). Con
+## `guest_rules`, las de los huéspedes (por defecto sin efectos: GuestRules.disabled()).
 static func build(bedroom_count: int = 2, seed_value: int = 1, auto_arrivals: bool = false,
-		economy_rules: EconomyRules = null, staff_rules: StaffRules = null) -> GameState:
-	var state := GameState.new(MAP_SIZE, null, economy_rules, null, staff_rules)
+		economy_rules: EconomyRules = null, staff_rules: StaffRules = null,
+		guest_rules: GuestRules = null) -> GameState:
+	var state := GameState.new(MAP_SIZE, null, economy_rules, null, staff_rules, null, guest_rules)
 	state.build.fill_rect_floor(Rect2i(Vector2i.ZERO, MAP_SIZE), 0)
 	state.build.build_room(RECEPTION_RECT, 0)
 	state.build.place_door(Edge.from_side(Vector2i(8, 3), Edge.Side.WEST), 0)

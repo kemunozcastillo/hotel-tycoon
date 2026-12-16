@@ -191,3 +191,58 @@ func _assert_stay_money_matches(state: GameState, step: int) -> void:
 		else:
 			expected += guest.deposit_paid
 	assert_eq(_stay_money(state), expected, "paso %d: el dinero de estancias no cuadra" % step)
+
+
+# --- Valoraciones: queja, baño privado y salida antes de tiempo -----------------------------------
+
+## Reglas de huéspedes con queja pero sin ganas de ir al baño.
+func _guest_rules(complaints: bool = true) -> GuestRules:
+	var rules := GuestRules.new()
+	rules.needs_enabled = false
+	rules.complaints_enabled = complaints
+	return rules
+
+
+func test_a_complaint_halves_the_final_payment() -> void:
+	var state := HotelFixture.build(1, 1, false, _rules(), null, _guest_rules())
+	var guest: Guest = state.guests.arrive(0)
+	_stage(state, guest, Guest.State.STAYING)
+	guest.rooms_lost = 2 # nota 7 - 4 = 3: se queja
+	guest.timer_minutes = 1.0
+	_stage(state, guest, Guest.State.LEAVING)
+	assert_eq(guest.review.score, 3)
+	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 10, "la mitad de los 20 que quedaban")
+	var found: bool = false
+	for transaction: Dictionary in state.ledger.get_recent(10):
+		if transaction["category"] == Ledger.Category.STAY_FINAL:
+			found = String(transaction["note"]).contains("queja")
+	assert_true(found, "el movimiento dice que hubo queja")
+
+
+func test_complaints_off_pay_in_full() -> void:
+	var state := HotelFixture.build(1, 1, false, _rules(), null, _guest_rules(false))
+	var guest: Guest = state.guests.arrive(0)
+	_stage(state, guest, Guest.State.STAYING)
+	guest.rooms_lost = 2
+	guest.timer_minutes = 1.0
+	_stage(state, guest, Guest.State.LEAVING)
+	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 20)
+
+
+func test_a_private_bath_raises_the_price_only_with_needs() -> void:
+	var with_needs := HotelFixture.build(1, 1, false, _rules(), null, GuestRules.load_default())
+	assert_true(HotelFixture.add_private_bath(with_needs, 0) != null)
+	assert_eq(with_needs.economy.stay_price_of(HotelFixture.bedroom(with_needs, 0)), 55, "40 + 15 del baño propio")
+	var without := HotelFixture.build(1, 1, false, _rules(), null, GuestRules.disabled())
+	assert_true(HotelFixture.add_private_bath(without, 0) != null)
+	assert_eq(without.economy.stay_price_of(HotelFixture.bedroom(without, 0)), 40)
+
+
+func test_leaving_early_keeps_the_deposit() -> void:
+	var state := HotelFixture.build(1, 1, false, _rules(), null, _guest_rules())
+	var guest: Guest = state.guests.arrive(0)
+	_stage(state, guest, Guest.State.STAYING)
+	guest.left_early = true
+	state.agents.remove(guest.agent_id)
+	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), 0, "quien se va antes no recupera el anticipo")
+	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 0)

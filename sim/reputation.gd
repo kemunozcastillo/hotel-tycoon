@@ -43,6 +43,12 @@ func add(guest_id: int, result: GuestReview.Result) -> void:
 	reputation_changed.emit()
 
 
+## Anota la nota que acaba de dejar un huésped (se conecta a `GuestRegistry.guest_reviewed`).
+func add_review_of(guest: Guest) -> void:
+	if guest.review != null:
+		add(guest.id, guest.review)
+
+
 ## Las notas de la ventana, la más reciente primero.
 func get_entries() -> Array[Entry]:
 	return _entries.duplicate()

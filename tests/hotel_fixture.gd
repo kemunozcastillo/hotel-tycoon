@@ -14,6 +14,11 @@ const MAP_SIZE: Vector2i = Vector2i(30, 14)
 const ENTRANCE: Vector2i = Vector2i(1, 7)
 const RECEPTION_RECT: Rect2i = Rect2i(Vector2i(8, 2), Vector2i(4, 3))
 const DESK_ORIGIN: Vector2i = Vector2i(10, 3)
+## Baño privado del dormitorio 0: debajo de él (filas 11-12), con la puerta en la arista norte de
+## (4,11), que da al punto de uso de la cama (4,10). Para otro dormitorio, desplazado 5 en x.
+const PRIVATE_BATH_RECT: Rect2i = Rect2i(Vector2i(3, 11), Vector2i(3, 2))
+## Baño público: en el vestíbulo, al este de la recepción, con la puerta al oeste de (14,2).
+const PUBLIC_BATH_RECT: Rect2i = Rect2i(Vector2i(14, 2), Vector2i(3, 2))
 
 
 static func bedroom_rect(index: int) -> Rect2i:
@@ -107,6 +112,29 @@ static func _all_usable(state: GameState, room: Room) -> bool:
 		if not RoomFurniture.is_usable(item, reachable, state.grid):
 			return false
 	return true
+
+
+## Construye y amuebla el baño privado del dormitorio `bedroom_index` (debajo de él, con una sola
+## puerta que da al dormitorio). Devuelve el baño, o null si no se pudo amueblar.
+static func add_private_bath(state: GameState, bedroom_index: int = 0) -> Room:
+	var rect := Rect2i(PRIVATE_BATH_RECT.position + Vector2i(5 * bedroom_index, 0), PRIVATE_BATH_RECT.size)
+	return _add_bath(state, rect, Edge.from_side(rect.position + Vector2i(1, 0), Edge.Side.NORTH))
+
+
+## Construye y amuebla un baño público (puerta al oeste de su esquina, que da al vestíbulo).
+## Devuelve el baño, o null si no se pudo amueblar.
+static func add_public_bath(state: GameState, rect: Rect2i = PUBLIC_BATH_RECT) -> Room:
+	return _add_bath(state, rect, Edge.from_side(rect.position, Edge.Side.WEST))
+
+
+static func _add_bath(state: GameState, rect: Rect2i, door: Edge) -> Room:
+	state.build.build_room(rect, 0)
+	state.build.place_door(door, 0)
+	var bath: Room = state.rooms.get_room_at(rect.position, 0)
+	state.rooms.set_room_type(bath.id, BathroomFinder.BATHROOM_TYPE)
+	if not furnish(state, bath):
+		return null
+	return state.rooms.get_room_at(rect.position, 0)
 
 
 ## Las reglas de personal del juego real (data/staff_types.json: se exige personal).

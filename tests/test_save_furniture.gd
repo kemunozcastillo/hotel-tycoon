@@ -96,7 +96,7 @@ func _diff(a: String, b: String) -> String:
 func test_round_trip_keeps_furniture_and_ids() -> void:
 	var state := _furnished_hotel()
 	var data: Dictionary = SaveGame.serialize(state)
-	assert_eq(data["version"], 4)
+	assert_eq(data["version"], SaveGame.VERSION)
 	assert_eq(data["piece_palette"], state.piece_kinds.palette())
 	var level: Dictionary = ((data["grid"] as Dictionary)["levels"] as Dictionary)["0"]
 	assert_eq((level["furniture"] as Array).size(), 4, "mostrador, dos camas y el sofá")

@@ -16,6 +16,9 @@ var furniture_id: StringName = &""
 var furniture_name: String = ""
 var furniture_feminine: bool = false
 var present: int = 0
+## Solo en REQUIRED_FURNITURE incumplido: algún mueble de ese tipo tiene el lado del cliente
+## alcanzable pero no la celda del empleado (un mostrador al que no se llega por detrás).
+var staff_side_blocked: bool = false
 
 
 func _init(p_kind: Kind, p_passed: bool, p_actual: int, p_required: int) -> void:

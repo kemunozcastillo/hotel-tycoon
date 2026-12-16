@@ -359,3 +359,37 @@ func test_queue_stays_put_when_desk_disappears() -> void:
 	assert_eq(second.target_cell, DESK_GUEST_CELL, "la cola se recoloca: el siguiente va al mostrador")
 	assert_true(HotelFixture.run_until(state, func() -> bool: return second.state == Guest.State.CHECKING_IN, 20.0) > 0.0,
 			"y hace su check-in")
+
+
+func test_guest_follows_his_bed_when_it_changes_while_he_walks() -> void:
+	var state := HotelFixture.build(1)
+	var guest: Guest = state.guests.arrive(0)
+	assert_true(HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.GOING_TO_ROOM) > 0.0)
+	assert_eq(guest.target_cell, BED_USE_CELL)
+	# Se cambia la cama por otra que tapa el punto de uso al que iba: ya no se puede llegar a él.
+	var bed: PlacedFurniture = state.grid.get_furniture_at(BED_REST_CELL, 0)
+	assert_true(state.build.remove_furniture(bed.id))
+	assert_true(state.build.place_furniture(GuestRegistry.BED_FURNITURE, Vector2i(4, 9), 2, 0), "cama nueva en (4,9)-(4,10)")
+	HotelFixture.run(state, 0.1)
+	var agent: Agent = state.agents.get_agent(guest.agent_id)
+	assert_eq(guest.state, Guest.State.GOING_TO_ROOM, "sigue yendo a su dormitorio")
+	assert_eq(guest.target_cell, Vector2i(3, 9), "va al punto de uso de la cama nueva")
+	assert_true(agent.state != Agent.State.BLOCKED, "no se queda bloqueado")
+	assert_true(HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.STAYING, 20.0) > 0.0)
+	assert_eq(agent.get_cell(), Vector2i(4, 9), "se tumba en la cama nueva")
+
+
+func test_staying_guest_moved_away_goes_back_to_bed() -> void:
+	var state := HotelFixture.build(1)
+	var guest: Guest = state.guests.arrive(0)
+	assert_true(HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.STAYING) > 0.0)
+	var agent: Agent = state.agents.get_agent(guest.agent_id)
+	HotelFixture.run(state, 1.0)
+	assert_eq(agent.get_cell(), BED_REST_CELL)
+	# Sin cambiar el mapa, alguien lo saca de la cama (la herramienta de desarrollo).
+	assert_true(state.agents.set_destination(agent.id, Vector2i(3, 10)))
+	assert_true(HotelFixture.run_until(state, func() -> bool: return agent.get_cell() != BED_REST_CELL, 5.0) > 0.0)
+	var elapsed: float = HotelFixture.run_until(state, func() -> bool:
+		return agent.get_cell() == BED_REST_CELL and agent.state == Agent.State.IDLE, 10.0)
+	assert_true(elapsed > 0.0, "vuelve a tumbarse en su cama")
+	assert_eq(guest.state, Guest.State.STAYING)

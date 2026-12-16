@@ -4,7 +4,10 @@ extends RefCounted
 ##
 ## Solo se generan comprobaciones para los requisitos que el tipo define (un máximo de 0 o un
 ## lado mínimo de 0 significan "sin requisito"). Orden fijo: área mínima, área máxima, lado
-## corto, puertas y suelo.
+## corto, puertas y suelo; después, una por cada mueble exigido (`required_furniture`, por id en
+## orden alfabético), que cumple si hay al menos tantos muebles utilizables de ese tipo (ver
+## RoomFurniture.is_usable) y anota cuántos hay y si alguno falla solo por su lado del empleado.
+## RoomRegistry.get_status guarda el resultado mientras no cambien el mapa ni el tipo.
 
 
 ## Sin `grid` no se ve ningún mueble (cuentan 0).
@@ -27,8 +30,8 @@ static func evaluate(room: Room, type: RoomType, grid: GridMap2D = null) -> Room
 	var ids: Array = type.required_furniture.keys()
 	# Alfabético por texto: ordenar StringName directamente no sigue el abecedario.
 	ids.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
-	# Se llama cada fotograma y por huésped en cada tick: los muebles de la habitación y sus celdas
-	# alcanzables se calculan una sola vez para todos los requisitos.
+	# Los muebles de la habitación y sus celdas alcanzables se calculan una sola vez para todos los
+	# requisitos.
 	var items: Array[PlacedFurniture] = []
 	var reachable: Dictionary = {}
 	if grid != null and not ids.is_empty():
@@ -54,5 +57,7 @@ static func evaluate(room: Room, type: RoomType, grid: GridMap2D = null) -> Room
 		check.furniture_name = label
 		check.furniture_feminine = feminine
 		check.present = present
+		check.staff_side_blocked = not check.passed and grid != null \
+				and RoomFurniture.staff_side_blocked_in(items, reachable, grid, furniture_id)
 		status.checks.append(check)
 	return status

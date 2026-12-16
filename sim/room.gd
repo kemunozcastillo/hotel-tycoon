@@ -17,6 +17,13 @@ var has_complete_floor: bool = true
 ## habitación mantenga su id; el detector nunca lo rellena.
 var type_id: StringName = &""
 
+## Caché de `RoomFurniture.first_open_spot` (id del tipo de mueble -> RoomFurniture.Spot). Solo vale
+## para el mapa y la revisión anotados: cualquier cambio del mapa la invalida. Es un dato derivado:
+## no se guarda ni cuenta en `is_same_as`, y solo la toca RoomFurniture.
+var furniture_spots: Dictionary = {}
+var furniture_spots_grid: int = 0
+var furniture_spots_revision: int = -1
+
 var _cell_set: Dictionary = {}
 
 

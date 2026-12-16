@@ -36,6 +36,8 @@ static func problem_text(check: RoomCheck) -> String:
 			var furniture_label: String = check.furniture_name.to_lower()
 			if check.present == 0:
 				return "Falta %s" % furniture_label
+			if check.staff_side_blocked:
+				return "%s: no se llega detrás" % check.furniture_name
 			if check.furniture_feminine:
 				return "No se llega a la %s" % furniture_label
 			return "No se llega al %s" % furniture_label
@@ -60,7 +62,10 @@ static func requirement_text(check: RoomCheck) -> String:
 				return "Suelo completo (falta 1 celda)"
 			return "Suelo completo (faltan %d celdas)" % check.actual
 		RoomCheck.Kind.REQUIRED_FURNITURE:
-			return "%s: %d/%d" % [check.furniture_name, check.actual, check.required]
+			var text: String = "%s: %d/%d" % [check.furniture_name, check.actual, check.required]
+			if check.staff_side_blocked:
+				text += " (no se llega detrás)"
+			return text
 	return ""
 
 

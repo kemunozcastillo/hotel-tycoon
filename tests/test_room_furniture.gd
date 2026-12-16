@@ -145,3 +145,135 @@ func test_open_use_cells_and_counts_from_a_precomputed_list() -> void:
 	reachable = RoomFurniture.reachable_cells(room, state.grid)
 	assert_eq(RoomFurniture.open_use_cells(items[0], reachable, state.grid), [Vector2i(4, 9)] as Array[Vector2i])
 	assert_eq(RoomFurniture.count_in(items, {}, state.grid, &"bed"), Vector2i(1, 0), "sin nada alcanzable no se usa")
+
+
+func test_desk_reachable_only_from_the_front_says_no_se_llega_detras() -> void:
+	var state := _state()
+	var room: Room = _room(state, Rect2i(8, 2, 4, 3), Vector2i(8, 3), Edge.Side.WEST, &"reception")
+	# Mostrador en (10,3)-(11,3): cliente en (10,4) y empleado en (10,2), encerrado entre dos plantas.
+	assert_true(state.build.place_furniture(&"desk", Vector2i(10, 3), 0, 0))
+	assert_true(state.build.place_furniture(&"plant", Vector2i(9, 2), 0, 0))
+	assert_true(state.build.place_furniture(&"plant", Vector2i(11, 2), 0, 0))
+	var check: RoomCheck = _furniture_check(state, room)
+	assert_eq(check.present, 1)
+	assert_eq(check.actual, 0)
+	assert_false(check.passed)
+	assert_true(check.staff_side_blocked, "se llega delante pero no detrás")
+	assert_eq(RoomTexts.problem_text(check), "Mostrador: no se llega detrás")
+	assert_eq(RoomTexts.requirement_text(check), "Mostrador: 0/1 (no se llega detrás)")
+
+
+func test_desk_unreachable_from_the_front_keeps_the_generic_text() -> void:
+	var state := _state()
+	var room: Room = _room(state, Rect2i(2, 2, 2, 3), Vector2i(2, 2), Edge.Side.NORTH, &"reception")
+	assert_true(state.build.place_furniture(&"desk", Vector2i(2, 3), 0, 0))
+	var check: RoomCheck = _furniture_check(state, room)
+	assert_false(check.passed)
+	assert_false(check.staff_side_blocked, "detrás se llega; lo que falla es el lado del cliente")
+	assert_eq(RoomTexts.problem_text(check), "No se llega al mostrador")
+	assert_eq(RoomTexts.requirement_text(check), "Mostrador: 0/1")
+
+
+## Resumen comparable de un estado: tipo, resultado y valores de cada comprobación.
+func _summary(status: RoomStatus) -> String:
+	var parts: Array[String] = []
+	for check: RoomCheck in status.checks:
+		parts.append("%d:%s:%d/%d:%d:%s" % [check.kind, check.passed, check.actual, check.required, check.present,
+				check.staff_side_blocked])
+	return ",".join(parts)
+
+
+## El estado guardado coincide con calcularlo de nuevo.
+func _assert_fresh(state: GameState, room_id: int, where: String) -> RoomStatus:
+	var room: Room = state.rooms.get_room(room_id)
+	var status: RoomStatus = state.rooms.get_status(room)
+	var fresh: RoomStatus = RoomValidator.evaluate(room, state.rooms.get_type_of(room), state.grid)
+	assert_eq(_summary(status), _summary(fresh), where)
+	return status
+
+
+func test_status_is_cached_until_the_map_or_the_type_changes() -> void:
+	var state := _state()
+	var id: int = _room(state, Rect2i(8, 2, 4, 3), Vector2i(8, 3), Edge.Side.WEST, &"reception").id
+	var empty: RoomStatus = _assert_fresh(state, id, "sin mostrador")
+	assert_false(empty.is_operational())
+	assert_true(state.rooms.get_status(state.rooms.get_room(id)) == empty, "sin cambios, el mismo objeto")
+
+	# Poner un mueble.
+	assert_true(state.build.place_furniture(&"desk", Vector2i(10, 3), 0, 0))
+	var with_desk: RoomStatus = _assert_fresh(state, id, "con mostrador")
+	assert_true(with_desk != empty, "un mueble nuevo lo recalcula")
+	assert_true(with_desk.is_operational())
+	assert_true(state.rooms.get_status(state.rooms.get_room(id)) == with_desk)
+
+	# Quitarlo.
+	var desk: PlacedFurniture = state.grid.get_furniture_at(Vector2i(10, 3), 0)
+	assert_true(state.build.remove_furniture(desk.id))
+	var removed: RoomStatus = _assert_fresh(state, id, "sin el mostrador")
+	assert_true(removed != with_desk, "quitar un mueble lo recalcula")
+	assert_false(removed.is_operational())
+
+	# Una pared entre el mostrador y su punto de uso (la habitación no cambia de forma).
+	assert_true(state.build.place_furniture(&"desk", Vector2i(10, 3), 0, 0))
+	var again: RoomStatus = _assert_fresh(state, id, "otra vez con mostrador")
+	assert_true(again.is_operational())
+	assert_true(state.build.place_wall(Edge.between(Vector2i(10, 3), Vector2i(10, 4)), 0))
+	var walled: RoomStatus = _assert_fresh(state, id, "con la pared")
+	assert_true(walled != again, "una pared lo recalcula")
+	assert_false(walled.is_operational())
+
+	# Cambiar el tipo no sube la revisión del mapa, pero el estado es otro.
+	var revision: int = state.grid.revision
+	assert_true(state.rooms.set_room_type(id, &"bedroom"))
+	assert_eq(state.grid.revision, revision)
+	var as_bedroom: RoomStatus = _assert_fresh(state, id, "como dormitorio")
+	assert_true(as_bedroom != walled, "otro tipo, otro estado")
+	assert_eq(as_bedroom.get_first_failed().furniture_id, &"bed")
+	assert_true(state.rooms.set_room_type(id, &"reception"))
+	assert_true(_assert_fresh(state, id, "otra vez recepción") != as_bedroom)
+	assert_true(state.rooms.set_room_type(id, &""))
+	assert_true(state.rooms.get_status(state.rooms.get_room(id)) == null, "sin tipo no hay estado")
+
+
+func test_status_of_a_new_room_object_is_not_reused() -> void:
+	var state := _state()
+	var room: Room = _room(state, Rect2i(8, 2, 4, 3), Vector2i(8, 3), Edge.Side.WEST, &"reception")
+	var before: RoomStatus = state.rooms.get_status(room)
+	assert_eq(before.checks[1].kind, RoomCheck.Kind.MIN_DOORS)
+	assert_eq(before.checks[1].actual, 1)
+	# Otra puerta crea otro objeto Room con el mismo id.
+	assert_true(state.build.place_door(Edge.from_side(Vector2i(11, 3), Edge.Side.EAST), 0))
+	var changed: Room = state.rooms.get_room(room.id)
+	assert_true(changed != room)
+	var after: RoomStatus = _assert_fresh(state, room.id, "con dos puertas")
+	assert_true(after != before)
+	assert_eq(after.checks[1].actual, 2)
+
+
+func test_open_spot_is_cached_until_the_map_changes() -> void:
+	var state: GameState = HotelFixture.build(1)
+	var room: Room = HotelFixture.bedroom(state, 0)
+	var spot: RoomFurniture.Spot = RoomFurniture.first_open_spot(room, state.grid, &"bed")
+	assert_eq(spot.cell, Vector2i(4, 9))
+	assert_true(spot.item != null and spot.usable == spot.item)
+	assert_true(RoomFurniture.first_open_spot(room, state.grid, &"bed") == spot, "sin cambios, el mismo")
+	assert_eq(RoomFurniture.first_open_spot(room, state.grid, &"desk").cell, RoomFurniture.NO_CELL)
+	# Una pared entre la cama y su primer punto de uso: queda el otro.
+	assert_true(state.build.place_wall(Edge.between(Vector2i(4, 9), Vector2i(5, 9)), 0))
+	var moved: RoomFurniture.Spot = RoomFurniture.first_open_spot(state.rooms.get_room(room.id), state.grid, &"bed")
+	assert_true(moved != spot)
+	assert_eq(moved.cell, Vector2i(4, 10))
+	assert_eq(GuestRegistry.bed_use_cell(state.rooms.get_room(room.id), state.grid), Vector2i(4, 10))
+	assert_eq(GuestRegistry.bed_rest_cell(state.rooms.get_room(room.id), state.grid), Vector2i(5, 10))
+
+
+func test_furniture_in_only_looks_at_the_room() -> void:
+	var state := _state()
+	var room: Room = _room(state, Rect2i(3, 9, 3, 3), Vector2i(3, 9), Edge.Side.NORTH, &"bedroom")
+	assert_true(state.build.place_furniture(&"bed", Vector2i(5, 9), 2, 0))
+	assert_true(state.build.place_furniture(&"plant", Vector2i(3, 11), 0, 0))
+	assert_true(state.build.place_furniture(&"plant", Vector2i(20, 3), 0, 0), "fuera de la habitación")
+	var items: Array[PlacedFurniture] = RoomFurniture.furniture_in(room, state.grid)
+	assert_eq(items.size(), 2, "la cama (dos celdas) cuenta una vez y la planta de fuera no")
+	assert_true(items[0].id < items[1].id, "por id")
+	assert_eq(items[0].type.id, &"bed")

@@ -185,8 +185,8 @@ comprobaciones de hoy, una por cada mueble exigido (`RoomCheck.Kind.REQUIRED_FUR
 del mueble): cumple si hay al menos tantos muebles **utilizables** de ese tipo. Utilizable = al
 menos un punto de uso (y el del empleado, si tiene) es pisable y **se llega a él desde una puerta
 de la habitación andando por dentro de ella** (una búsqueda en anchura sobre las celdas de la
-habitación, que tiene como mucho unas decenas de celdas; se calcula al pedir el estado, como hoy, sin
-caché). Así un mostrador que parte en dos una recepción de 2x3, o una cama encerrada entre muebles,
+habitación, que tiene como mucho unas decenas de celdas; se calcula al pedir el estado; la implementación
+lo guarda mientras no cambien el mapa ni el tipo, sin cambiar el resultado). Así un mostrador que parte en dos una recepción de 2x3, o una cama encerrada entre muebles,
 no cuenta, y el panel lo explica: «Cama: 0/1», «Cama: no se llega a ella», «Mostrador: no se llega
 detrás». *Decisión del constructor*, por el anti-objetivo de habitaciones que parecen bien
 amuebladas y no funcionan. La colocación no lo impide (sería difícil de explicar); lo dice el panel.

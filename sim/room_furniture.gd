@@ -4,16 +4,75 @@ extends RefCounted
 ## a sus puntos de uso andando por dentro de la habitación desde una puerta) y su confort total.
 
 
-## Muebles de la habitación (los que tienen su primera celda dentro), ordenados por id.
+## Celda de `Spot` cuando no hay ningún mueble utilizable del tipo pedido.
+const NO_CELL: Vector2i = Vector2i(-1, -1)
+
+
+## Los muebles utilizables de un tipo en una habitación, resumidos: el primero (menor id) y el primero
+## con un punto de uso abierto, con ese punto. Se comparte desde la caché: no modificarlo.
+class Spot extends RefCounted:
+	## El primer mueble utilizable, o null.
+	var usable: PlacedFurniture = null
+	## El primer mueble utilizable con un punto de uso abierto, o null.
+	var item: PlacedFurniture = null
+	## El primer punto de uso abierto de `item`, o NO_CELL.
+	var cell: Vector2i = RoomFurniture.NO_CELL
+
+
+## Muebles de la habitación (los que tienen su primera celda dentro), ordenados por id. Mira solo
+## las celdas de la habitación, no todo el mapa.
 static func furniture_in(room: Room, grid: GridMap2D) -> Array[PlacedFurniture]:
 	var result: Array[PlacedFurniture] = []
 	if not grid.has_level(room.level):
 		return result
-	for item: PlacedFurniture in grid.get_furniture_list(room.level):
+	var seen: Dictionary = {}
+	for cell: Vector2i in room.cells:
+		var item: PlacedFurniture = grid.get_furniture_at(cell, room.level)
+		if item == null or seen.has(item.id):
+			continue
+		seen[item.id] = true
 		if room.contains(item.cells()[0]):
 			result.append(item)
 	result.sort_custom(func(a: PlacedFurniture, b: PlacedFurniture) -> bool: return a.id < b.id)
 	return result
+
+
+## El primer mueble utilizable de ese tipo (menor id) y el primero con un punto de uso abierto. Se consulta
+## en cada tick por huésped y por mostrador, así que se guarda en la propia habitación mientras el
+## mapa no cambie (`GridMap2D.revision`); el resultado es el mismo que calcularlo cada vez.
+static func first_open_spot(room: Room, grid: GridMap2D, type_id: StringName) -> Spot:
+	var grid_id: int = grid.get_instance_id()
+	if room.furniture_spots_grid != grid_id or room.furniture_spots_revision != grid.revision:
+		room.furniture_spots = {}
+		room.furniture_spots_grid = grid_id
+		room.furniture_spots_revision = grid.revision
+	var spot: Spot = room.furniture_spots.get(type_id) as Spot
+	if spot == null:
+		spot = _find_open_spot(room, grid, type_id)
+		room.furniture_spots[type_id] = spot
+	return spot
+
+
+static func _find_open_spot(room: Room, grid: GridMap2D, type_id: StringName) -> Spot:
+	var spot := Spot.new()
+	var reachable: Dictionary = {}
+	var computed: bool = false
+	for item: PlacedFurniture in furniture_in(room, grid):
+		if item.type.id != type_id:
+			continue
+		if not computed:
+			reachable = reachable_cells(room, grid)
+			computed = true
+		if not is_usable(item, reachable, grid):
+			continue
+		if spot.usable == null:
+			spot.usable = item
+		var cells: Array[Vector2i] = open_use_cells(item, reachable, grid)
+		if not cells.is_empty():
+			spot.item = item
+			spot.cell = cells[0]
+			return spot
+	return spot
 
 
 ## Celdas de la habitación a las que se llega andando sin salir de ella, desde la celda interior de
@@ -82,6 +141,20 @@ static func count_in(items: Array[PlacedFurniture], reachable: Dictionary, grid:
 		if is_usable(item, reachable, grid):
 			usable += 1
 	return Vector2i(present, usable)
+
+
+## true si algún mueble de ese tipo en `items` no se puede usar solo porque no se llega a la celda
+## de su empleado: sus puntos de uso (si tiene) están abiertos y la celda del empleado no.
+static func staff_side_blocked_in(items: Array[PlacedFurniture], reachable: Dictionary, grid: GridMap2D,
+		type_id: StringName) -> bool:
+	for item: PlacedFurniture in items:
+		if item.type.id != type_id or not item.has_staff_cell():
+			continue
+		if _spot_is_open(item.staff_cell(), item.cells(), reachable, grid, item.level):
+			continue
+		if item.type.use_spots.is_empty() or not open_use_cells(item, reachable, grid).is_empty():
+			return true
+	return false
 
 
 static func _spot_is_open(cell: Vector2i, footprint: Array[Vector2i], reachable: Dictionary,

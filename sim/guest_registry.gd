@@ -100,6 +100,19 @@ var _reachable_value: bool = false
 var _reachable_level: int = 0
 var _reachable_revision: int = -1
 var _reachable_dirty: bool = true
+# id del huésped -> BedCheck: la última comprobación de su cama que lo encontró todo en orden (no es
+# estado de la partida: sin ella se comprueba de nuevo y sale lo mismo).
+var _bed_checks: Dictionary = {}
+
+
+## Una comprobación de la cama que no pedía hacer nada: en qué estado y dormitorio estaba el
+## huésped, con qué revisión del mapa y en qué celda (su agente si estaba alojado, su objetivo si iba
+## al dormitorio). Mientras todo siga igual, el resultado sería el mismo y no se repite.
+class BedCheck extends RefCounted:
+	var state: Guest.State
+	var room_id: int
+	var revision: int
+	var cell: Vector2i
 
 
 func _init(grid: GridMap2D, agents: AgentRegistry, rooms: RoomRegistry, entrances: EntrancePoints) -> void:
@@ -251,55 +264,36 @@ func get_waiting_count(level: int) -> int:
 
 
 ## Celda del recepcionista: la del empleado del primer mostrador utilizable de la recepción
-## (`NO_CELL` si no hay ninguno). Ningún huésped hace cola en ella.
+## (`NO_CELL` si no hay ninguno). Ningún huésped hace cola en ella. Estas cuatro consultas usan
+## `RoomFurniture.first_open_spot`, que no se recalcula mientras el mapa no cambie.
 static func desk_staff_cell(room: Room, grid: GridMap2D) -> Vector2i:
-	var desk: PlacedFurniture = RoomFurniture.first_usable(room, grid, DESK_FURNITURE)
+	var desk: PlacedFurniture = RoomFurniture.first_open_spot(room, grid, DESK_FURNITURE).usable
 	return desk.staff_cell() if desk != null and desk.has_staff_cell() else NO_CELL
 
 
 ## Celda del check-in: el primer punto de uso alcanzable del primer mostrador utilizable (`NO_CELL`
 ## si no hay ninguno). Es el primer puesto de la cola.
 static func desk_guest_cell(room: Room, grid: GridMap2D) -> Vector2i:
-	return _first_open_spot(room, grid, DESK_FURNITURE)[1]
+	return RoomFurniture.first_open_spot(room, grid, DESK_FURNITURE).cell
 
 
 ## Adónde va el huésped en su dormitorio (y la limpiadora): el primer punto de uso alcanzable de la
 ## primera cama utilizable (`NO_CELL` si no hay ninguna).
 static func bed_use_cell(room: Room, grid: GridMap2D) -> Vector2i:
-	return _first_open_spot(room, grid, BED_FURNITURE)[1]
+	return RoomFurniture.first_open_spot(room, grid, BED_FURNITURE).cell
 
 
 ## Dónde se tumba el huésped: la celda de la cama de `bed_use_cell` que linda con ese punto de uso
 ## (`NO_CELL` si no hay cama utilizable).
 static func bed_rest_cell(room: Room, grid: GridMap2D) -> Vector2i:
-	var spot: Array = _first_open_spot(room, grid, BED_FURNITURE)
-	var bed: PlacedFurniture = spot[0] as PlacedFurniture
-	if bed == null:
+	var spot: RoomFurniture.Spot = RoomFurniture.first_open_spot(room, grid, BED_FURNITURE)
+	if spot.item == null:
 		return NO_CELL
-	var use: Vector2i = spot[1]
-	var footprint: Array[Vector2i] = bed.cells()
+	var footprint: Array[Vector2i] = spot.item.cells()
 	for step: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
-		if footprint.has(use + step):
-			return use + step
+		if footprint.has(spot.cell + step):
+			return spot.cell + step
 	return footprint[0]
-
-
-## [mueble, celda]: el primer mueble utilizable de ese tipo (menor id) y su primer punto de uso
-## alcanzable, o [null, NO_CELL].
-static func _first_open_spot(room: Room, grid: GridMap2D, type_id: StringName) -> Array:
-	var reachable: Dictionary = {}
-	var computed: bool = false
-	for item: PlacedFurniture in RoomFurniture.furniture_in(room, grid):
-		if item.type.id != type_id:
-			continue
-		if not computed:
-			reachable = RoomFurniture.reachable_cells(room, grid)
-			computed = true
-		if RoomFurniture.is_usable(item, reachable, grid):
-			var cells: Array[Vector2i] = RoomFurniture.open_use_cells(item, reachable, grid)
-			if not cells.is_empty():
-				return [item, cells[0]]
-	return [null, NO_CELL]
 
 
 ## Huéspedes que esperan ser atendidos en esa recepción: llegando, en cola o en check-in (no
@@ -399,6 +393,8 @@ func tick(game_minutes: float) -> void:
 			Guest.State.GOING_TO_ROOM:
 				if not _room_is_valid(guest) or guest.blocked_minutes >= BLOCKED_PATIENCE_MINUTES:
 					_revoke_room(guest)
+				elif not _follow_bed(guest):
+					_revoke_room(guest)
 				elif _is_at_target(guest, agent):
 					var room: Room = _rooms.get_room(guest.room_id)
 					var use: Vector2i = bed_use_cell(room, _grid)
@@ -429,16 +425,48 @@ func tick(game_minutes: float) -> void:
 ## es en la que está (la quitaron o dejó de poder usarse y queda otra), se levanta y va a su punto de
 ## uso; al llegar se tumba. La estancia sigue contando mientras tanto.
 func _keep_in_bed(guest: Guest, agent: Agent) -> void:
+	var cell: Vector2i = agent.get_cell()
+	if _bed_checked(guest, cell):
+		return
 	var room: Room = _rooms.get_room(guest.room_id)
 	var rest: Vector2i = bed_rest_cell(room, _grid)
-	var cell: Vector2i = agent.get_cell()
 	if cell == rest:
+		_mark_bed_checked(guest, cell)
 		return
 	var use: Vector2i = bed_use_cell(room, _grid)
 	if agent.state == Agent.State.IDLE and cell == use:
 		_agents.place(agent.id, rest)
 	elif not (guest.has_target and guest.target_cell == use and agent.has_destination and agent.destination == use):
 		_send(guest, use)
+
+
+## Un huésped que va a su dormitorio va al punto de uso de su cama: si cambia por el camino (pusieron
+## o quitaron un mueble), va al nuevo en vez de quedarse bloqueado. Devuelve false si no hay camino.
+func _follow_bed(guest: Guest) -> bool:
+	if _bed_checked(guest, guest.target_cell):
+		return true
+	var use: Vector2i = bed_use_cell(_rooms.get_room(guest.room_id), _grid)
+	if use != NO_CELL and use != guest.target_cell and not _send(guest, use):
+		return false
+	_mark_bed_checked(guest, guest.target_cell)
+	return true
+
+
+## true si la cama del huésped ya se comprobó en este estado y dormitorio, con esta revisión del mapa
+## y esta celda.
+func _bed_checked(guest: Guest, cell: Vector2i) -> bool:
+	var check: BedCheck = _bed_checks.get(guest.id) as BedCheck
+	return check != null and check.state == guest.state and check.room_id == guest.room_id \
+			and check.revision == _grid.revision and check.cell == cell
+
+
+func _mark_bed_checked(guest: Guest, cell: Vector2i) -> void:
+	var check := BedCheck.new()
+	check.state = guest.state
+	check.room_id = guest.room_id
+	check.revision = _grid.revision
+	check.cell = cell
+	_bed_checks[guest.id] = check
 
 
 ## Suma tiempo de espera y, si se acaba la paciencia, el huésped se marcha enfadado.
@@ -638,6 +666,7 @@ func _despawn(guest: Guest) -> void:
 ## Quita al huésped de los registros (sin tocar su agente).
 func _forget(guest: Guest) -> void:
 	_guests.erase(guest.id)
+	_bed_checks.erase(guest.id)
 	_by_agent.erase(guest.agent_id)
 	occupancy.release_guest(guest.id)
 	_dirty_lines[guest.reception_room_id] = true
@@ -783,6 +812,7 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 	_guests.clear()
 	_by_agent.clear()
 	_dirty_lines.clear()
+	_bed_checks.clear()
 	var rows: Array = reader.read_array(data, "guests", "huéspedes")
 	for i in range(rows.size()):
 		var where: String = "huéspedes.guests[%d]" % i

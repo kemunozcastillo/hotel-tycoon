@@ -28,6 +28,15 @@ var _rooms: Dictionary = {} # id -> Room
 var _dirty_levels: Dictionary = {} # level -> true
 var _next_id: int = 1
 var _furniture_cells: Dictionary = {} # level -> {celda: true} tocadas por muebles desde el último refresh
+var _status_cache: Dictionary = {} # id -> CachedStatus (ver get_status)
+
+
+## Un estado ya calculado y para qué lo era: el objeto Room, la revisión del mapa y el tipo.
+class CachedStatus extends RefCounted:
+	var room: Room
+	var revision: int
+	var type_id: StringName
+	var status: RoomStatus
 
 
 func _init(grid: GridMap2D, catalog: RoomTypeCatalog) -> void:
@@ -87,12 +96,26 @@ func get_type_of(room: Room) -> RoomType:
 	return _catalog.get_type(room.type_id)
 
 
-## Estado de la habitación frente a los requisitos de su tipo, o null si no tiene tipo.
+## Estado de la habitación frente a los requisitos de su tipo, o null si no tiene tipo. Se pide
+## muchas veces por fotograma y por tick, así que se guarda por id y solo se recalcula si cambia el
+## objeto Room (las celdas, puertas o suelo), la revisión del mapa (suelo, paredes, terreno, muebles)
+## o el tipo. Siempre da lo mismo que `RoomValidator.evaluate`; el objeto se comparte: no
+## modificarlo. No se guarda en la partida.
 func get_status(room: Room) -> RoomStatus:
 	var type: RoomType = get_type_of(room)
 	if type == null:
 		return null
-	return RoomValidator.evaluate(room, type, _grid)
+	var cached: CachedStatus = _status_cache.get(room.id) as CachedStatus
+	if cached != null and cached.room == room and cached.revision == _grid.revision \
+			and cached.type_id == room.type_id:
+		return cached.status
+	cached = CachedStatus.new()
+	cached.room = room
+	cached.revision = _grid.revision
+	cached.type_id = room.type_id
+	cached.status = RoomValidator.evaluate(room, type, _grid)
+	_status_cache[room.id] = cached
+	return cached.status
 
 
 ## Recalcula los niveles modificados y emite las señales (primero removed, luego changed y
@@ -202,6 +225,7 @@ func _refresh_level(level: int, removed: Array[Room], changed: Array[Room], crea
 		if not used_old.has(old_id):
 			removed.append(old_rooms[old_id])
 			_rooms.erase(old_id)
+			_status_cache.erase(old_id)
 
 
 ## Más solape primero; en empate, el id viejo menor y luego el índice nuevo menor (determinista).
@@ -240,6 +264,7 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 	var assigned: Dictionary = {} # índice detectado -> true
 	var used_ids: Dictionary = {}
 	_rooms.clear()
+	_status_cache.clear()
 	for i in range(rows.size()):
 		var where: String = "habitaciones.rooms[%d]" % i
 		var row: Dictionary = reader.as_dict(rows[i], where)

@@ -119,6 +119,9 @@ func test_furniture_requirement_texts() -> void:
 	desk.furniture_name = "Mostrador"
 	desk.present = 1
 	assert_eq(RoomTexts.problem_text(desk), "No se llega al mostrador")
+	desk.staff_side_blocked = true
+	assert_eq(RoomTexts.problem_text(desk), "Mostrador: no se llega detrás", "delante sí, detrás no")
+	assert_eq(RoomTexts.requirement_text(desk), "Mostrador: 0/1 (no se llega detrás)")
 	var ok := RoomCheck.new(RoomCheck.Kind.REQUIRED_FURNITURE, true, 1, 1)
 	ok.furniture_name = "Cama"
 	ok.present = 1

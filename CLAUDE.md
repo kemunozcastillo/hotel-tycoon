@@ -78,7 +78,8 @@ Referencias de género: Project Hospital y Prison Architect.
   (x, y) de un marco ancho x alto pasa a (alto - 1 - y, x) y el marco a alto x ancho;
   `FurnitureType.footprint / use_cells / staff_cell(origen, giro)` dan las celdas ya giradas (la
   huella empieza en el origen, la celda bajo el cursor). Un `PlacedFurniture` tiene id estable,
-  tipo, nivel, origen y giro. **En el mapa**: `GridMap2D` guarda los muebles por nivel
+  tipo, nivel, origen y giro, y es inmutable: calcula sus celdas una vez al crearse y `cells()` /
+  `use_cells()` devuelven sus propias listas (no modificarlas). **En el mapa**: `GridMap2D` guarda los muebles por nivel
   (`LevelLayer`: celda → id) con `get_furniture_at / get_furniture_by_id / get_furniture_list` y
   los cambios crudos `add_furniture / remove_furniture` (solo `BuildCommands` y los tests); emite
   `furniture_changed(mueble, nivel)` y sube `revision`. `is_walkable` es false en una celda con un
@@ -115,9 +116,17 @@ Referencias de género: Project Hospital y Prison Architect.
   `REQUIRED_FURNITURE` por mueble exigido (ordenados por id): cumple si hay tantos
   **utilizables**, es decir, con un punto de uso (y el del empleado, si tiene) pisable al que se
   llega **desde una puerta andando por dentro de la habitación** (`RoomFurniture.reachable_cells`,
-  búsqueda en anchura sin caché). Un mostrador que parte la recepción en dos o una cama encerrada
-  entre muebles no cuentan: el panel dice «Cama: 0/1» y la etiqueta «Falta cama» o «No se llega a
-  la cama». Los requisitos de muebles **se aplican siempre** (no son opcionales como el personal).
+  búsqueda en anchura; `RoomFurniture.furniture_in` mira solo las celdas de la habitación). Un
+  mostrador que parte la recepción en dos o una cama encerrada entre muebles no cuentan: el panel
+  dice «Cama: 0/1» y la etiqueta «Falta cama» o «No se llega a la cama»; un mostrador al que se llega
+  por delante pero no por detrás (`RoomCheck.staff_side_blocked`), «Mostrador: no se llega detrás».
+  **Cachés** (no se guardan y nunca cambian un resultado): `RoomRegistry.get_status` guarda el
+  `RoomStatus` por id y lo recalcula solo si cambia el objeto `Room`, `GridMap2D.revision` (suelo,
+  paredes, terreno, muebles) o el tipo (no modificar el estado devuelto);
+  `RoomFurniture.first_open_spot` (lo que usan las cuatro consultas de mostrador y cama de abajo) se
+  guarda en la propia `Room` para una revisión del mapa; y `GuestRegistry` no repite la comprobación
+  de la cama de un huésped (`_keep_in_bed`, `_follow_bed`) mientras no cambien su estado, la revisión
+  y su celda. Los requisitos de muebles **se aplican siempre** (no son opcionales como el personal).
   El confort de una habitación es la suma del de sus muebles (`RoomFurniture.comfort`, utilizables
   o no); `Economy.stay_price_of` suma el `stay_bonus` del nivel más alto alcanzado y el precio queda
   fijado al asignar el dormitorio. `RoomRegistry` escucha `furniture_changed` y emite `room_changed`
@@ -130,8 +139,9 @@ Referencias de género: Project Hospital y Prison Architect.
   la más lejana (nunca en el puesto del recepcionista); `bed_use_cell`, el punto de uso libre de la
   primera cama utilizable (adónde va el huésped y donde limpia la limpiadora); y `bed_rest_cell`, la
   celda de la cama junto a ese punto: el huésped alojado se tumba ahí (una celda no pisable; al irse
-  sale desde ella) y la vista lo dibuja tumbado. El huésped está ligado a la habitación, no a una
-  cama: si su cama desaparece o deja de poder usarse y queda otra, se levanta y va a ella; si no
+  sale desde ella) y la vista lo dibuja tumbado. Si el punto de uso cambia mientras va hacia él
+  (otra cama, un mueble o una pared), va al nuevo en vez de quedarse bloqueado. El huésped está ligado
+  a la habitación, no a una cama: si su cama desaparece o deja de poder usarse y queda otra, se levanta y va a ella; si no
   queda ninguna, el dormitorio deja de ser operativo y la pierde como siempre. Una recepción sin
   mostrador utilizable no es operativa: su cola no se recoloca (esperan y la paciencia corre).
 - **Pathfinder** (`sim/pathfinder.gd`): A* de 8 direcciones sobre `is_walkable` y paredes. Un
@@ -231,7 +241,9 @@ Referencias de género: Project Hospital y Prison Architect.
   sucia; sin tipo sigue sucio pero sin tarea. Solo se limpian dormitorios.
 - **Montones y operario** (`PiecePiles`): con personal exigido, quitar en modo «Guardar» deja la
   pieza en un **montón** (pieza de suelo en su celda; de pared o puerta, en la celda pisable de su
-  arista; un mueble, en su celda origen) y no en el inventario, y no se puede reutilizar para construir hasta llegar al almacén.
+  arista, y si ninguna de las dos se pisa (muebles a ambos lados) se vende; un mueble, en su celda
+  origen; `BuildCommands.quote` lo decide antes del presupuesto con el mapa como lo dejan las
+  operaciones anteriores de la orden, así que el presupuesto y la ejecución coinciden) y no en el inventario, y no se puede reutilizar para construir hasta llegar al almacén.
   **Los montones ya ocupan sitio**: la capacidad libre es la de los almacenes menos inventario,
   montones y piezas en manos de operarios (`Inventory.in_transit_provider`, lo conecta `GameState`),
   así que `BuildQuote` y `execute` siguen igual por dentro. El operario reserva un montón alcanzable,
@@ -528,9 +540,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - Hay un solo nivel visible (0). `GridMap2D` y `LevelView` ya reciben el nivel como parámetro.
 - **Rendimiento** (hoy va bien en 32x32). Ya resuelto: `PiecePiles.total_items_on` lleva la cuenta
   por nivel y `StaffRegistry` no calcula rutas si no hay ninguna tarea libre de la clase del
-  empleado (`JobBoard.has_free`). Pendiente, para mapas grandes o muchos empleados:
-  `RoomRegistry.get_status` reevalúa `RoomValidator` en cada llamada (la etiqueta de estado lo pide
-  varias veces por habitación en cada fotograma; un caché lo invalidarían el mapa y los muebles);
+  empleado (`JobBoard.has_free`); el estado de las habitaciones y las celdas de mostrador y cama
+  van con caché (ver «Requisitos y confort»). Pendiente, para mapas grandes o muchos empleados:
   `HotelStatusLabel`, `AgentInfoPanel` y `StaffPanel` se rehacen en cada fotograma (bastaría unas
   veces por segundo); `PilesLayer` se rehace entero con cada `piles_changed` (un derribo grande son
   N señales y N repasos: convendría agruparlas una vez por fotograma, cuidando que las

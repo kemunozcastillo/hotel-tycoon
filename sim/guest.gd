@@ -13,6 +13,16 @@ enum State {
 	LEAVING, ## Camina hacia la entrada para irse.
 }
 
+## En qué punto de una visita al baño está un huésped alojado (siempre en STAYING; la lleva
+## GuestNeeds).
+enum BathPhase {
+	NONE, ## En su dormitorio (en la cama o volviendo a ella).
+	WAITING, ## Tiene ganas, pero no hay baño libre al que llegar: espera en la cama.
+	GOING, ## Camina hacia el inodoro del baño que tiene reservado.
+	TOILET, ## Usando el inodoro.
+	SINK, ## Camina hacia el lavabo y se lava las manos.
+}
+
 var id: int
 var agent_id: int
 var level: int
@@ -43,6 +53,37 @@ var stay_price: int = 0
 var deposit_paid: int = 0
 ## true cuando terminó su estancia (ya pagó el resto).
 var stay_completed: bool = false
+
+# --- Necesidades (GuestNeeds) ---
+## Minutos de estancia que faltan para tener ganas de ir al baño (se sortean al tumbarse).
+var urge_minutes_left: float = 0.0
+## Minutos que lleva con ganas de ir al baño (-1 = sin ganas).
+var urge_minutes: float = -1.0
+var bath_phase: BathPhase = BathPhase.NONE
+## Baño que tiene reservado (id de habitación; 0 = ninguno).
+var bath_room_id: int = 0
+## Minutos de uso del inodoro o del lavabo que quedan.
+var bath_timer: float = 0.0
+## Minutos desde que se levantó hasta llegar al inodoro (para saber si el baño le queda lejos).
+var bath_trip_minutes: float = 0.0
+
+# --- Lo que cuenta para su nota (GuestReview) ---
+## Minutos esperando desde que llegó hasta tener su primer dormitorio (cola, check-in y espera).
+var wait_total_minutes: float = 0.0
+## true desde que se le asignó dormitorio por primera vez (deja de sumar `wait_total_minutes`).
+var first_room_assigned: bool = false
+## Cuántas veces perdió la habitación.
+var rooms_lost: int = 0
+## Tuvo que esperar a que quedara libre un baño.
+var noted_bath_queue: bool = false
+## Tardó demasiado en llegar al baño.
+var noted_bath_far: bool = false
+## Pasó demasiado tiempo con ganas sin poder ir.
+var noted_bath_desperate: bool = false
+## true si se fue antes de tiempo por no poder ir al baño.
+var left_early: bool = false
+## La nota que dejó al irse (null hasta entonces).
+var review: GuestReview.Result = null
 
 
 func _init(p_id: int, p_agent_id: int, p_level: int) -> void:

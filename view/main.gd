@@ -8,6 +8,7 @@ const HUD_MARGIN: float = 8.0
 const CLOCK_LABEL_WIDTH: float = 240.0
 const STATUS_LABEL_WIDTH: float = 520.0
 const MONEY_ROW_HEIGHT: float = 30.0 # la fila del saldo, entre el reloj y el resumen del hotel
+const MONEY_ROW_SEPARATION: int = 8
 
 var state: GameState
 var level_view: LevelView
@@ -26,6 +27,9 @@ var clock_label: ClockLabel
 var hotel_status_label: HotelStatusLabel
 var wall_mode_bar: WallModeBar
 var money_button: MoneyButton
+var staff_button: Button
+var staff_panel: StaffPanel
+var schedule_editor: ScheduleEditor
 var finance_panel: FinancePanel
 var notice_label: NoticeLabel
 var removal_mode_bar: RemovalModeBar
@@ -64,7 +68,7 @@ func _build() -> void:
 
 	agents_layer = AgentsLayer.new()
 	add_child(agents_layer)
-	agents_layer.setup(state.agents, state.guests, level_view.get_entities_root())
+	agents_layer.setup(state.agents, state.guests, state.staff, level_view.get_entities_root())
 
 	shape_preview = ShapePreview.new()
 	add_child(shape_preview)
@@ -87,11 +91,11 @@ func _build() -> void:
 
 	room_info_panel = RoomInfoPanel.new()
 	hud.add_child(room_info_panel)
-	room_info_panel.setup(state.rooms, state.guests.occupancy)
+	room_info_panel.setup(state.rooms, state.guests.occupancy, state.staff)
 
 	agent_info_panel = AgentInfoPanel.new()
 	hud.add_child(agent_info_panel)
-	agent_info_panel.setup(state.agents, state.guests)
+	agent_info_panel.setup(state.agents, state.guests, state.staff, state.staff_rules)
 	build_controller.agent_selected.connect(_on_agent_selected)
 
 	# La habitación bajo el cursor se resalta y se describe en el panel.
@@ -119,13 +123,24 @@ func _build() -> void:
 	hud.add_child(hotel_status_label)
 	hotel_status_label.setup(state, LEVEL)
 
+	# La fila del saldo: el botón «Personal» y, a su derecha, el saldo (cada uno de su tamaño).
+	var money_row := HBoxContainer.new()
+	money_row.anchor_left = 1.0
+	money_row.anchor_right = 1.0
+	money_row.offset_left = -STATUS_LABEL_WIDTH - HUD_MARGIN
+	money_row.offset_right = -HUD_MARGIN
+	money_row.offset_top = HUD_MARGIN + 24.0
+	money_row.alignment = BoxContainer.ALIGNMENT_END
+	money_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	money_row.add_theme_constant_override("separation", MONEY_ROW_SEPARATION)
+	hud.add_child(money_row)
+	staff_button = Button.new()
+	staff_button.text = "Personal [P]"
+	staff_button.focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
+	staff_button.tooltip_text = "Contratar, despedir y horarios (P)"
+	money_row.add_child(staff_button)
 	money_button = MoneyButton.new()
-	money_button.anchor_left = 1.0
-	money_button.anchor_right = 1.0
-	money_button.offset_left = -STATUS_LABEL_WIDTH - HUD_MARGIN
-	money_button.offset_right = -HUD_MARGIN
-	money_button.offset_top = HUD_MARGIN + 24.0
-	hud.add_child(money_button)
+	money_row.add_child(money_button)
 	money_button.setup(state.ledger, state.clock)
 
 	finance_panel = FinancePanel.new()
@@ -155,6 +170,20 @@ func _build() -> void:
 	hud.add_child(inventory_panel)
 	inventory_panel.setup(state.inventory, state.economy, state.rules, state.storage)
 
+	# Personal: el panel (botón «Personal» o tecla P) y el editor de horario. Los rechazos de la
+	# simulación salen como avisos.
+	staff_panel = StaffPanel.new()
+	hud.add_child(staff_panel)
+	staff_panel.setup(state.staff, state.staff_rules, state.clock)
+	schedule_editor = ScheduleEditor.new()
+	hud.add_child(schedule_editor)
+	schedule_editor.setup(state.staff, state.staff_rules)
+	staff_button.pressed.connect(toggle_staff_panel)
+	staff_panel.close_requested.connect(toggle_staff_panel)
+	staff_panel.schedule_requested.connect(schedule_editor.open)
+	state.staff.hire_failed.connect(_on_hire_failed)
+	state.staff.schedule_rejected.connect(_on_schedule_rejected)
+
 
 func _process(delta: float) -> void:
 	state.tick(delta)
@@ -180,7 +209,8 @@ func save_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
 ## Carga una ranura: construye el estado aparte y, solo si es válido, sustituye al actual y rehace
 ## la vista. Se conservan la cámara y el modo de paredes. Devuelve true si cargó.
 func load_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
-	var result: SaveGame.LoadResult = SaveGame.load_slot(slot, state.rules, state.room_types, save_directory)
+	var result: SaveGame.LoadResult = SaveGame.load_slot(slot, state.rules, state.room_types, save_directory,
+			state.staff_rules)
 	if not result.is_ok():
 		notice_label.show_notice("No se pudo cargar: %s" % result.errors[0], 5.0)
 		return false
@@ -200,6 +230,25 @@ func load_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
 		message += " (%s)" % result.warnings[0]
 	notice_label.show_notice(message)
 	return true
+
+
+## Abre o cierra el panel de personal; al cerrarlo se cierra también el editor de horario.
+func toggle_staff_panel() -> void:
+	staff_panel.toggle()
+	if not staff_panel.is_open():
+		schedule_editor.close()
+
+
+func _on_hire_failed(reason: String) -> void:
+	notice_label.show_notice("No se puede contratar: %s" % _lower_first(reason))
+
+
+func _on_schedule_rejected(_staff_id: int, reason: String) -> void:
+	notice_label.show_notice("Horario rechazado: %s" % _lower_first(reason))
+
+
+static func _lower_first(text: String) -> String:
+	return text.substr(0, 1).to_lower() + text.substr(1)
 
 
 func _on_removal_mode_selected(mode: Inventory.RemovalMode) -> void:
@@ -228,9 +277,9 @@ func _refresh_hovered_room() -> void:
 
 
 ## Atajos: Espacio pausa/reanuda el reloj; 1, 2 y 3 eligen la velocidad; C cambia el modo de
-## visualización de las paredes; F abre y cierra las finanzas; I el inventario; V alterna entre
-## vender y guardar lo que se quita; F5 guarda la partida, F9 la carga y Mayús+F9 carga el
-## autoguardado.
+## visualización de las paredes; F abre y cierra las finanzas; I el inventario; P el personal;
+## V alterna entre vender y guardar lo que se quita; F5 guarda la partida, F9 la carga y Mayús+F9
+## carga el autoguardado.
 func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
@@ -244,6 +293,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			load_game(SaveGame.AUTO_SLOT if key.shift_pressed else SaveGame.MANUAL_SLOT)
 		KEY_I:
 			inventory_panel.toggle()
+		KEY_P:
+			toggle_staff_panel()
 		KEY_V:
 			if not key.ctrl_pressed:
 				state.inventory.removal_mode = (Inventory.RemovalMode.STORE

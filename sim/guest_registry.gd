@@ -50,6 +50,10 @@ signal guest_room_lost(guest: Guest)
 signal guest_left(guest: Guest)
 
 var rng := RandomNumberGenerator.new()
+## Gancho `Callable(id_de_recepción) -> bool`: si esa recepción tiene a alguien en el mostrador. Sin
+## él (vacío) siempre está atendida. Un check-in solo empieza con la recepción atendida y su cuenta
+## atrás solo avanza mientras lo está; la paciencia del huésped cuenta siempre.
+var desk_staffed: Callable
 var occupancy := RoomOccupancy.new()
 
 var total_arrived: int = 0
@@ -174,6 +178,32 @@ func get_waiting_count(level: int) -> int:
 	return count
 
 
+## La celda de la habitación más lejana a sus puertas (la primera de `_slot_cells`). En una
+## recepción es el mostrador, donde se pone el recepcionista y nunca un huésped.
+static func far_cell(room: Room) -> Vector2i:
+	var cells: Array[Vector2i] = _slot_cells(room)
+	return cells[0] if not cells.is_empty() else Vector2i.ZERO
+
+
+## Huéspedes que esperan ser atendidos en esa recepción: llegando, en cola o en check-in (no
+## cuentan los que ya se registraron y esperan habitación).
+func get_line_length(reception_id: int) -> int:
+	var count: int = 0
+	for guest: Guest in _guests.values():
+		if guest.reception_room_id == reception_id and (guest.state == Guest.State.ARRIVING \
+				or guest.state == Guest.State.QUEUED or guest.state == Guest.State.CHECKING_IN):
+			count += 1
+	return count
+
+
+## true si alguien está haciendo el check-in en esa recepción.
+func is_checking_in_at(reception_id: int) -> bool:
+	for guest: Guest in _guests.values():
+		if guest.reception_room_id == reception_id and guest.state == Guest.State.CHECKING_IN:
+			return true
+	return false
+
+
 # --- Llegada ---------------------------------------------------------------------------------
 
 ## Hace llegar a un huésped por una entrada válida al azar. Devuelve null si no se puede: no hay
@@ -244,7 +274,8 @@ func tick(game_minutes: float) -> void:
 				_wait(guest, game_minutes)
 			Guest.State.CHECKING_IN:
 				_wait(guest, game_minutes)
-				if guest.state == Guest.State.CHECKING_IN:
+				# Sin nadie en el mostrador la cuenta atrás se para (la paciencia no).
+				if guest.state == Guest.State.CHECKING_IN and _is_desk_staffed(guest.reception_room_id):
 					guest.timer_minutes -= game_minutes
 					if guest.timer_minutes <= 0.0:
 						_finish_check_in(guest)
@@ -382,8 +413,13 @@ func _revoke_room(guest: Guest) -> void:
 	_try_assign_room(guest)
 
 
-## Si la recepción está libre, el primero de la línea que ya esté en su puesto empieza el
-## check-in. Es estricto: si el primero aún está llegando, nadie se le adelanta.
+## true si la recepción tiene a alguien en el mostrador (siempre, sin gancho `desk_staffed`).
+func _is_desk_staffed(reception_id: int) -> bool:
+	return desk_staffed.is_null() or bool(desk_staffed.call(reception_id))
+
+
+## Si la recepción está libre y atendida, el primero de la línea que ya esté en su puesto empieza
+## el check-in. Es estricto: si el primero aún está llegando, nadie se le adelanta.
 func _start_next_check_ins() -> void:
 	var receptions: Dictionary = {}
 	for guest: Guest in _guests.values():
@@ -395,7 +431,8 @@ func _start_next_check_ins() -> void:
 			continue
 		var head: Guest = line[0]
 		var agent: Agent = _agents.get_agent(head.agent_id)
-		if head.state == Guest.State.QUEUED and agent != null and _is_at_target(head, agent):
+		if head.state == Guest.State.QUEUED and agent != null and _is_at_target(head, agent) \
+				and _is_desk_staffed(reception_id):
 			head.timer_minutes = CHECK_IN_MINUTES
 			_set_state(head, Guest.State.CHECKING_IN)
 
@@ -497,7 +534,11 @@ func _refresh_line(reception_id: int) -> void:
 	var room: Room = _rooms.get_room(reception_id)
 	if room == null:
 		return
+	# El primer puesto (`far_cell`) es el mostrador: la cola empieza en el segundo. Una recepción
+	# de una sola celda lo comparte.
 	var slots: Array[Vector2i] = _slot_cells(room)
+	if slots.size() > 1:
+		slots.remove_at(0)
 	var line: Array[Guest] = _line_of(reception_id)
 	for i in range(line.size()):
 		var cell: Vector2i = slots[mini(i, slots.size() - 1)] # si no caben, comparten el último
@@ -505,9 +546,10 @@ func _refresh_line(reception_id: int) -> void:
 			_send(line[i], cell)
 
 
-## Puestos de la recepción: sus celdas, de la más lejana a la puerta (el mostrador) a la más
-## cercana, de modo que la cola se forma desde el fondo hacia la puerta.
-func _slot_cells(room: Room) -> Array[Vector2i]:
+## Celdas de la habitación de la más lejana a la puerta a la más cercana (empate: menor y, luego
+## menor x). En una recepción la primera es el mostrador y las demás son los puestos de la cola,
+## que se forma desde el fondo hacia la puerta.
+static func _slot_cells(room: Room) -> Array[Vector2i]:
 	var reference: Vector2 = _door_reference(room)
 	var cells: Array[Vector2i] = room.cells.duplicate()
 	cells.sort_custom(func(a: Vector2i, b: Vector2i) -> bool:
@@ -521,7 +563,7 @@ func _slot_cells(room: Room) -> Array[Vector2i]:
 
 ## Punto de referencia de la entrada a la habitación: la media de las celdas interiores junto a
 ## sus puertas (o su centro, si no tiene).
-func _door_reference(room: Room) -> Vector2:
+static func _door_reference(room: Room) -> Vector2:
 	var sum := Vector2.ZERO
 	var count: int = 0
 	for door: Edge in room.doors:

@@ -1,0 +1,115 @@
+extends TestCase
+## Pruebas de los textos del personal (estado, horas, próximo cambio y aviso de cobertura).
+
+const RECEPTIONIST: StringName = &"receptionist"
+
+
+func _hotel() -> GameState:
+	var state: GameState = HotelFixture.build(1, 1, false, null, HotelFixture.staffed_rules())
+	_set_clock(state, 0, 7, 30)
+	return state
+
+
+func _set_clock(state: GameState, day_index: int, hour: int, minute: int) -> void:
+	state.clock.total_minutes = float(day_index * 24 * 60 + hour * 60 + minute)
+	state.staff.sync_clock()
+
+
+func _member(state: GameState) -> StaffMember:
+	return state.staff.hire(RECEPTIONIST)
+
+
+func test_off_duty_text_names_next_shift() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	assert_eq(StaffTexts.state_text(member, state.staff), "Fuera de turno (entra el Lun a las 08:00)")
+	_set_clock(state, 4, 17, 0) # viernes tras el turno: el siguiente es el lunes
+	assert_eq(StaffTexts.state_text(member, state.staff), "Fuera de turno (entra el Lun a las 08:00)")
+	_set_clock(state, 0, 17, 0) # lunes tras el turno: el siguiente es el martes
+	assert_eq(StaffTexts.state_text(member, state.staff), "Fuera de turno (entra el Mar a las 08:00)")
+
+
+func test_one_text_per_working_state() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	member.state = StaffMember.State.ARRIVING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Llega al hotel")
+	member.state = StaffMember.State.IDLE
+	assert_eq(StaffTexts.state_text(member, state.staff), "Sin tarea")
+	member.state = StaffMember.State.GOING_TO_JOB
+	member.job_kind = Job.Kind.DESK
+	assert_eq(StaffTexts.state_text(member, state.staff), "Va al mostrador")
+	member.state = StaffMember.State.WORKING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Atendiendo el mostrador")
+	member.state = StaffMember.State.LEAVING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Sale de turno")
+
+
+func test_generic_texts_for_other_jobs() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	member.state = StaffMember.State.GOING_TO_JOB
+	member.job_kind = Job.Kind.CLEAN
+	assert_eq(StaffTexts.state_text(member, state.staff), "Va a su tarea")
+	member.state = StaffMember.State.WORKING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Trabajando")
+	member.state = StaffMember.State.CARRYING
+	assert_eq(StaffTexts.state_text(member, state.staff), "Lleva piezas al almacén")
+
+
+func test_cannot_arrive_without_entrance() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	state.entrances.remove(HotelFixture.ENTRANCE, 0)
+	_set_clock(state, 0, 9, 0) # en turno, fuera del hotel y sin entrada
+	member.state = StaffMember.State.OFF_DUTY
+	assert_eq(StaffTexts.state_text(member, state.staff), "No puede llegar: no hay entrada")
+
+
+func test_on_shift_with_entrance_is_arriving() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	_set_clock(state, 0, 9, 0) # en turno y con entrada, en el instante antes de aparecer
+	member.state = StaffMember.State.OFF_DUTY
+	assert_eq(StaffTexts.state_text(member, state.staff), "Llega al hotel")
+	assert_true(StaffTexts.describe(member, state.staff, state.staff_rules).contains("Sale a las 16:00"))
+
+
+func test_hours_text() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	assert_eq(StaffTexts.hours_text(member, state.staff_rules), "40 h/sem (máx. 48)")
+
+
+func test_next_change_text() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	assert_eq(StaffTexts.next_change_text(member, state.clock), "Entra el Lun a las 08:00")
+	_set_clock(state, 0, 9, 0)
+	assert_eq(StaffTexts.next_change_text(member, state.clock), "Sale a las 16:00")
+	member.schedule = StaffSchedule.new()
+	assert_eq(StaffTexts.next_change_text(member, state.clock), "Sin horas asignadas")
+
+
+func test_describe_includes_name_type_state_and_hours() -> void:
+	var state := _hotel()
+	var member: StaffMember = _member(state)
+	_set_clock(state, 0, 9, 0)
+	member.state = StaffMember.State.WORKING
+	member.job_kind = Job.Kind.DESK
+	var text: String = StaffTexts.describe(member, state.staff, state.staff_rules)
+	assert_true(text.contains("Ana"), text)
+	assert_true(text.contains("Recepcionista"), text)
+	assert_true(text.contains("Atendiendo el mostrador"), text)
+	assert_true(text.contains("40 h/sem (máx. 48)"), text)
+	assert_true(text.contains("Sale a las 16:00"), text)
+
+
+func test_coverage_warning() -> void:
+	var state := _hotel()
+	_set_clock(state, 0, 9, 0)
+	assert_eq(StaffTexts.coverage_warning(state), "Ahora no hay recepcionista en turno")
+	assert_eq(StaffTexts.coverage_warning_of(state.staff), "Ahora no hay recepcionista en turno")
+	var member: StaffMember = _member(state)
+	assert_true(member != null)
+	assert_eq(StaffTexts.coverage_warning(state), "")

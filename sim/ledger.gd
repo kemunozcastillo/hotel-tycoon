@@ -12,9 +12,11 @@ enum Category {
 	STAY_FINAL, ## Resto de una estancia, al terminarla (entra).
 	DEPOSIT_REFUND, ## Anticipo devuelto por una estancia que no se completó (sale).
 	UPKEEP, ## Mantenimiento diario de las habitaciones (sale).
+	WAGES, ## Sueldos del personal (sale). Va al final: las partidas guardan la categoría por índice.
+	HIRING, ## Coste de contratar personal (sale).
 }
 
-const CATEGORY_COUNT: int = 6
+const CATEGORY_COUNT: int = 8
 ## Cuántos movimientos recientes se conservan (los totales por día se conservan todos).
 const MAX_TRANSACTIONS: int = 300
 ## Cota de cordura para los importes al cargar una partida.

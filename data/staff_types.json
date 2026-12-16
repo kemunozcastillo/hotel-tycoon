@@ -1,0 +1,14 @@
+{
+	"staff_required": true,
+	"max_hours_per_day": 10,
+	"max_hours_per_week": 48,
+	"staff_types": [
+		{ "id": "receptionist", "name": "Recepcionista", "color": "#d0603a", "job": "desk",
+		  "hire_cost": 50, "hourly_wage": 6, "default_hours": [8, 16], "default_days": [0, 1, 2, 3, 4] },
+		{ "id": "cleaner", "name": "Limpieza", "color": "#6fb3d9", "job": "clean",
+		  "hire_cost": 40, "hourly_wage": 5, "default_hours": [8, 16], "default_days": [0, 1, 2, 3, 4] },
+		{ "id": "handyman", "name": "Operario", "color": "#e8c33a", "job": "haul",
+		  "hire_cost": 50, "hourly_wage": 6, "default_hours": [8, 16], "default_days": [0, 1, 2, 3, 4] }
+	],
+	"names": ["Ana", "Luis", "Marta", "Jorge", "Lucía", "Pablo", "Elena", "Diego", "Sara", "Raúl"]
+}

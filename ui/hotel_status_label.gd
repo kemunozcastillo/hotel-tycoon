@@ -28,5 +28,9 @@ func _refresh() -> void:
 			not _state.entrances.get_valid(_level).is_empty(),
 			_state.guests.has_operational_reception(_level),
 			_state.guests.is_reception_reachable(_level))
+	if _state.staff_rules.staff_required:
+		var warning: String = StaffTexts.coverage_warning(_state)
+		if not warning.is_empty():
+			new_text += "\n" + warning
 	if new_text != text:
 		text = new_text

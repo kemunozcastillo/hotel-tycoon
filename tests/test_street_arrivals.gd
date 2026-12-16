@@ -13,9 +13,10 @@ func _rules() -> EconomyRules:
 
 
 ## Un hotel sobre el césped: recepción y un dormitorio con su puerta hacia el sur (la calle).
-## Con `with_doors` false las puertas se quedan sin poner y el edificio queda cerrado.
+## Con `with_doors` false las puertas se quedan sin poner y el edificio queda cerrado. Sin personal
+## exigido: el check-in no necesita recepcionista (eso se prueba en test_reception_staffing.gd).
 func _hotel(with_doors: bool = true, seed_value: int = 3) -> GameState:
-	var state := GameState.new_hotel_game(_rules())
+	var state := GameState.new_hotel_game(_rules(), StaffRules.not_required())
 	state.guests.set_seed(seed_value)
 	state.spawner.enabled = false
 	state.build.build_room(RECEPTION, 0)

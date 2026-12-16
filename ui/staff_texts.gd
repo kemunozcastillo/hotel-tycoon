@@ -1,0 +1,81 @@
+class_name StaffTexts
+extends RefCounted
+## Textos en español del personal: estado, horas, próximo cambio de turno y aviso de cobertura.
+## Funciones puras, para el panel del agente, el de la habitación y la etiqueta de estado.
+
+const RECEPTIONIST_TYPE: StringName = &"receptionist"
+## Días que se miran hacia delante al buscar el próximo cambio de turno.
+const SEARCH_DAYS: int = 7
+
+
+## Qué hace el empleado ahora. Los textos de tareas distintas del mostrador son genéricos.
+static func state_text(member: StaffMember, registry: StaffRegistry) -> String:
+	var is_desk: bool = member.job_kind == Job.Kind.DESK
+	match member.state:
+		StaffMember.State.OFF_DUTY:
+			if registry.is_on_shift(member):
+				# Ya es su hora: aparece en el próximo tick si hay entrada.
+				if not registry.has_entrance_for(member):
+					return "No puede llegar: no hay entrada"
+				return "Llega al hotel"
+			var next: String = next_change_text(member, registry.get_clock())
+			return "Fuera de turno (%s)" % (next.substr(0, 1).to_lower() + next.substr(1))
+		StaffMember.State.ARRIVING:
+			return "Llega al hotel"
+		StaffMember.State.IDLE:
+			return "Sin tarea"
+		StaffMember.State.GOING_TO_JOB:
+			return "Va al mostrador" if is_desk else "Va a su tarea"
+		StaffMember.State.WORKING:
+			return "Atendiendo el mostrador" if is_desk else "Trabajando"
+		StaffMember.State.CARRYING:
+			return "Lleva piezas al almacén"
+		StaffMember.State.LEAVING:
+			return "Sale de turno"
+	return ""
+
+
+## Texto del panel de un agente que es un empleado.
+static func describe(member: StaffMember, registry: StaffRegistry, rules: StaffRules) -> String:
+	var type: StaffType = rules.get_type(member.type_id)
+	var type_name: String = type.display_name if type != null else str(member.type_id)
+	var text: String = "%s (%s)\n%s\n%s" % [
+		member.name, type_name, state_text(member, registry), hours_text(member, rules)]
+	# Fuera de turno el próximo turno ya va en el estado (salvo si ya es su hora y está llegando).
+	if member.state != StaffMember.State.OFF_DUTY or registry.is_on_shift(member):
+		text += "\n" + next_change_text(member, registry.get_clock())
+	return text
+
+
+## "40 h/sem (máx. 48)".
+static func hours_text(member: StaffMember, rules: StaffRules) -> String:
+	return "%d h/sem (máx. %d)" % [member.schedule.hours_per_week(), rules.max_hours_per_week]
+
+
+## Fuera de turno: cuándo empieza el siguiente ("Entra el Mar a las 08:00"). En turno: cuándo
+## acaba el actual ("Sale a las 16:00"). Mira hasta 7 días adelante.
+static func next_change_text(member: StaffMember, clock: GameClock) -> String:
+	var now: int = clock.total_hours()
+	var on_now: bool = member.schedule.is_on_hour_index(now)
+	for offset: int in range(1, SEARCH_DAYS * GameClock.HOURS_PER_DAY + 1):
+		var index: int = now + offset
+		if member.schedule.is_on_hour_index(index) != on_now:
+			var hour: String = "%02d:00" % GameClock.hour_of_day(index)
+			if on_now:
+				return "Sale a las %s" % hour
+			return "Entra el %s a las %s" % [ClockLabel.weekday_short(GameClock.weekday_of_hour(index)), hour]
+	if on_now:
+		return "Trabaja toda la semana"
+	return "Sin horas asignadas"
+
+
+## Aviso de que ahora no hay ningún recepcionista en el hotel, o "".
+static func coverage_warning(state: GameState) -> String:
+	return coverage_warning_of(state.staff)
+
+
+## Lo mismo a partir del registro de personal (para el panel de personal).
+static func coverage_warning_of(staff: StaffRegistry) -> String:
+	if staff.count_on_duty(RECEPTIONIST_TYPE) == 0:
+		return "Ahora no hay recepcionista en turno"
+	return ""

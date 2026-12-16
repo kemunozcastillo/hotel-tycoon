@@ -14,6 +14,7 @@ const HOURS_PER_DAY: int = 24
 const GAME_MINUTES_PER_REAL_SECOND: float = 1.0
 ## El juego empieza el día 1 a las 08:00.
 const START_MINUTES: float = 8.0 * MINUTES_PER_HOUR
+const DAYS_PER_WEEK: int = 7
 
 var speed: Speed = Speed.X1
 
@@ -67,6 +68,26 @@ func tick(real_delta: float) -> float:
 ## Día actual, empezando en 1.
 func get_day() -> int:
 	return floori(total_minutes / float(MINUTES_PER_HOUR * HOURS_PER_DAY)) + 1
+
+
+## Día de la semana: 0 = lunes (el día 1 es lunes) ... 6 = domingo.
+func get_weekday() -> int:
+	return (get_day() - 1) % DAYS_PER_WEEK
+
+
+## Horas de juego completas desde el día 1 a las 00:00 (índice de hora absoluto).
+func total_hours() -> int:
+	return floori(total_minutes / float(MINUTES_PER_HOUR))
+
+
+## Día de la semana (0 = lunes) de un índice de hora absoluto.
+static func weekday_of_hour(hour_index: int) -> int:
+	return floori(hour_index / float(HOURS_PER_DAY)) % DAYS_PER_WEEK
+
+
+## Hora del día (0-23) de un índice de hora absoluto.
+static func hour_of_day(hour_index: int) -> int:
+	return hour_index % HOURS_PER_DAY
 
 
 func get_hour() -> int:

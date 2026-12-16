@@ -3,6 +3,12 @@ extends TestCase
 ## archivos rotos y ranuras en disco.
 
 const TEST_DIR: String = "user://test_saves"
+const RECEPTIONIST: StringName = &"receptionist"
+## Reflejo de la recepción del hotel de prueba ((8,2), 4x3, puerta al oeste de (8,3)) respecto a la
+## fila de la entrada (y = 7): su mostrador queda a la misma distancia de la entrada.
+const MIRROR_RECEPTION_RECT: Rect2i = Rect2i(Vector2i(8, 10), Vector2i(4, 3))
+## Segunda recepción, más lejos de la entrada que la del hotel de prueba (puerta al oeste de (20,3)).
+const FAR_RECEPTION_RECT: Rect2i = Rect2i(Vector2i(20, 2), Vector2i(4, 3))
 
 
 func _rules() -> EconomyRules:
@@ -11,13 +17,39 @@ func _rules() -> EconomyRules:
 	return rules
 
 
-## Un hotel con huéspedes en distintos puntos de su estancia y un par de agentes paseando.
-func _busy_hotel(seed_value: int = 5) -> GameState:
+## Un hotel con huéspedes en distintos puntos de su estancia, un par de agentes paseando y (con
+## `with_staff`) una recepcionista en su mostrador. No se exige personal: el check-in no la espera,
+## pero ella coge su tarea, cobra y se guarda igual.
+func _busy_hotel(seed_value: int = 5, with_staff: bool = true) -> GameState:
 	var state := HotelFixture.build(3, seed_value, true, _rules())
 	state.inventory.add(BuildItem.Kind.WALL, BuildItem.Condition.USED, 3)
 	state.inventory.removal_mode = Inventory.RemovalMode.STORE
 	state.agents.spawn(Vector2i(20, 5), 0)
 	state.agents.spawn(Vector2i(22, 12), 0)
+	if with_staff:
+		state.staff.hire(RECEPTIONIST)
+	HotelFixture.run(state, 150.0)
+	return state
+
+
+## Hotel con personal exigido, dos recepciones a la misma distancia de la entrada (la del hotel de
+## prueba y su reflejo al otro lado de la fila de la entrada), tres dormitorios y dos recepcionistas
+## con horarios distintos: la primera trabaja de 08 a 11 el lunes y el segundo de 08 a 16. Se juega
+## hasta las 10:30, así que el turno de la primera acaba en la partida cargada.
+func _staffed_hotel(seed_value: int = 7) -> GameState:
+	var state := HotelFixture.build(0, seed_value, true, _rules(), HotelFixture.staffed_rules())
+	state.build.build_room(MIRROR_RECEPTION_RECT, 0)
+	state.build.place_door(Edge.from_side(Vector2i(8, 11), Edge.Side.WEST), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(MIRROR_RECEPTION_RECT.position, 0).id,
+			GuestRegistry.RECEPTION_TYPE)
+	for i in range(3):
+		var rect := Rect2i(Vector2i(16 + i * 5, 2), Vector2i(3, 2))
+		state.build.build_room(rect, 0)
+		state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
+		state.rooms.set_room_type(state.rooms.get_room_at(rect.position, 0).id, GuestRegistry.BEDROOM_TYPE)
+	var early: StaffMember = state.staff.hire(RECEPTIONIST)
+	state.staff.hire(RECEPTIONIST)
+	assert_true(state.staff.set_hours(early.id, 0, 11, 16, false), "la primera trabaja de 08 a 11")
 	HotelFixture.run(state, 150.0)
 	return state
 
@@ -30,7 +62,7 @@ func _reload(state: GameState) -> GameState:
 	var errors: Array[String] = []
 	var data: Dictionary = SaveGame.parse_text(_text(state), errors)
 	assert_eq(errors, [] as Array[String], "el texto guardado se puede leer")
-	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules())
+	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules(), null, state.staff_rules)
 	assert_eq(result.errors, [] as Array[String], "se restaura sin errores")
 	return result.state
 
@@ -99,6 +131,61 @@ func test_a_loaded_game_continues_exactly_like_the_original() -> void:
 			assert_true(_text(loaded) == _text(state), "paso %d: siguen idénticas: %s" % [step, _diff(_text(state), _text(loaded))])
 	assert_eq(loaded.ledger.balance, state.ledger.balance)
 	assert_true(state.guests.total_arrived > 0)
+
+
+func test_a_loaded_game_with_staff_continues_exactly_like_the_original() -> void:
+	var state := _staffed_hotel()
+	var members: Array[StaffMember] = state.staff.get_members()
+	assert_eq(members.size(), 2)
+	for member: StaffMember in members:
+		assert_true(member.has_job(), "%s tiene un mostrador" % member.name)
+	assert_true(members[0].job_ref != members[1].job_ref, "uno en cada recepción")
+	assert_true(state.guests.total_checked_in >= 1, "los recepcionistas ya han atendido a alguien")
+	var loaded: GameState = _reload(state)
+	assert_true(_text(loaded) == _text(state), "recién cargada: " + _diff(_text(state), _text(loaded)))
+	assert_true(loaded.staff_rules.staff_required, "la partida cargada sigue exigiendo personal")
+	for member: StaffMember in members:
+		var job: Job = state.jobs.reserved_job_of(member.id)
+		var twin: Job = loaded.jobs.reserved_job_of(member.id)
+		assert_true(twin != null, "%s vuelve a tener su tarea reservada" % member.name)
+		if twin != null:
+			assert_eq([twin.kind, twin.ref_id, twin.cell, twin.priority], [job.kind, job.ref_id, job.cell, job.priority])
+		assert_eq(loaded.staff.is_desk_staffed(member.job_ref), state.staff.is_desk_staffed(member.job_ref))
+	for step in range(60):
+		state.tick(2.5)
+		loaded.tick(2.5)
+		if step % 10 == 9:
+			assert_true(_text(loaded) == _text(state), "paso %d: siguen idénticas: %s" % [step, _diff(_text(state), _text(loaded))])
+	assert_eq(loaded.staff.get_member(members[0].id).state, StaffMember.State.OFF_DUTY, "su turno acabó a las 11")
+	assert_true(loaded.staff.get_member(members[1].id).has_job(), "el otro sigue en un mostrador")
+	assert_eq(loaded.ledger.balance, state.ledger.balance)
+
+
+## Un huésped llega entre dos ticks a la recepción sin recepcionista: el tablón aún no lo sabe (se
+## pone al día en el próximo tick y entonces la recepcionista se cambia de mostrador). La partida
+## cargada tiene el tablón ya al día y tiene que hacer el mismo cambio en el mismo tick.
+func test_a_game_saved_before_the_board_is_updated_continues_identically() -> void:
+	var state := HotelFixture.build(1, 1, false, _rules(), HotelFixture.staffed_rules())
+	var near: Room = HotelFixture.reception(state)
+	state.build.build_room(FAR_RECEPTION_RECT, 0)
+	state.build.place_door(Edge.from_side(Vector2i(20, 3), Edge.Side.WEST), 0)
+	var far: Room = state.rooms.get_room_at(FAR_RECEPTION_RECT.position, 0)
+	state.rooms.set_room_type(far.id, GuestRegistry.RECEPTION_TYPE)
+	state.rooms.set_room_type(near.id, &"")
+	var member: StaffMember = state.staff.hire(RECEPTIONIST)
+	assert_true(HotelFixture.run_until(state, func() -> bool: return member.state == StaffMember.State.WORKING, 30.0) >= 0.0)
+	state.rooms.set_room_type(near.id, GuestRegistry.RECEPTION_TYPE)
+	HotelFixture.run(state, 2.0)
+	assert_eq(member.job_ref, far.id, "sin cola en ninguna, sigue en la lejana")
+	assert_true(state.guests.arrive(0) != null)
+	var loaded: GameState = _reload(state)
+	state.tick(0.1)
+	loaded.tick(0.1)
+	assert_eq(member.job_ref, near.id, "la original se cambia a la recepción con cola")
+	assert_true(_text(loaded) == _text(state), "tras un tick: " + _diff(_text(state), _text(loaded)))
+	HotelFixture.run(state, 20.0)
+	HotelFixture.run(loaded, 20.0)
+	assert_true(_text(loaded) == _text(state), "tras 20 min: " + _diff(_text(state), _text(loaded)))
 
 
 func test_the_money_still_adds_up_after_loading() -> void:
@@ -178,6 +265,45 @@ func test_an_unknown_room_type_is_dropped_with_a_warning() -> void:
 	assert_eq(result.state.rooms.get_room(room_id).type_id, &"")
 
 
+func test_an_unknown_staff_type_is_rejected() -> void:
+	var data: Dictionary = JSON.parse_string(_text(_busy_hotel()))
+	var members: Array = (data["staff"] as Dictionary)["members"]
+	(members[0] as Dictionary)["type_id"] = "chef"
+	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules())
+	assert_false(result.is_ok(), "un empleado sin tipo no puede trabajar")
+	assert_true(result.errors.size() >= 1 and result.errors[0].contains("chef"), str(result.errors))
+
+
+func test_a_version_2_game_loads_with_no_staff() -> void:
+	var state := _busy_hotel(5, false)
+	var data: Dictionary = JSON.parse_string(_text(state))
+	data.erase("staff")
+	data.erase("cleanliness")
+	data.erase("piles")
+	data["version"] = 2
+	var days: Dictionary = (data["ledger"] as Dictionary)["days"]
+	for key: String in days.keys():
+		(days[key] as Array).resize(6) # antes de los sueldos y la contratación
+	var result: SaveGame.LoadResult = SaveGame.restore(data, _rules(), null, HotelFixture.staffed_rules())
+	assert_true(result.is_ok(), str(result.errors))
+	if not result.is_ok():
+		return
+	var loaded: GameState = result.state
+	assert_eq(loaded.staff.get_members().size(), 0, "sin personal")
+	assert_eq(loaded.ledger.balance, state.ledger.balance, "el saldo intacto")
+	for day: int in state.ledger.get_days():
+		for category in range(Ledger.CATEGORY_COUNT):
+			assert_eq(loaded.ledger.get_day_total(day, category as Ledger.Category),
+					state.ledger.get_day_total(day, category as Ledger.Category))
+	var saved: Dictionary = SaveGame.serialize(loaded)
+	assert_eq(saved["version"], SaveGame.VERSION)
+	assert_eq((saved["staff"] as Dictionary)["last_hour_index"], loaded.clock.total_hours(),
+			"las horas ya pasadas no se devengan")
+	var balance: int = loaded.ledger.balance
+	loaded.staff.hire(RECEPTIONIST)
+	assert_eq(loaded.ledger.balance, balance - 50, "se puede contratar")
+
+
 # --- Archivos rotos ----------------------------------------------------------------------------------
 
 func _expect_rejected(data: Dictionary, why: String) -> void:
@@ -232,6 +358,33 @@ func test_broken_sections_are_rejected() -> void:
 	broken = good.duplicate(true)
 	((broken["inventory"] as Dictionary)["stock"] as Array).append(1)
 	_expect_rejected(broken, "inventario con cifras de más")
+	broken = good.duplicate(true)
+	var schedule: Array = _first_member(broken)["schedule"]
+	schedule[0] = 1 << StaffSchedule.HOURS
+	_expect_rejected(broken, "un horario de 25 horas")
+	broken = good.duplicate(true)
+	var member: Dictionary = _first_member(broken)
+	member["job_kind"] = Job.Kind.size()
+	_expect_rejected(broken, "una clase de tarea que no existe")
+	broken = good.duplicate(true)
+	var twin: Dictionary = _first_member(broken).duplicate(true)
+	twin["state"] = StaffMember.State.OFF_DUTY
+	twin["agent_id"] = 0
+	twin["job_kind"] = -1
+	twin["job_ref"] = 0
+	((broken["staff"] as Dictionary)["members"] as Array).append(twin)
+	_expect_rejected(broken, "dos empleados con el mismo id")
+	broken = good.duplicate(true)
+	member = _first_member(broken)
+	member["agent_id"] = 9999
+	_expect_rejected(broken, "una empleada sin cuerpo")
+	broken = good.duplicate(true)
+	broken.erase("piles")
+	_expect_rejected(broken, "falta la sección de montones")
+
+
+func _first_member(data: Dictionary) -> Dictionary:
+	return ((data["staff"] as Dictionary)["members"] as Array)[0] as Dictionary
 
 
 func test_random_damage_never_crashes_and_always_ends_clean() -> void:
@@ -336,7 +489,8 @@ func _diff(a: String, b: String) -> String:
 
 # --- Exterior ---------------------------------------------------------------------------------------
 
-## Un hotel sobre el césped con una puerta a la calle y huéspedes llegando por la acera.
+## Un hotel sobre el césped con una puerta a la calle, huéspedes llegando por la acera y, como en el
+## juego real, personal exigido: una recepcionista (de 08 a 16) que también llega por la acera.
 func _street_hotel() -> GameState:
 	var state := GameState.new_hotel_game(_rules())
 	state.guests.set_seed(9)
@@ -350,6 +504,7 @@ func _street_hotel() -> GameState:
 	state.build.place_door(Edge.from_side(Vector2i(15, 23), Edge.Side.SOUTH), 0)
 	state.rooms.set_room_type(state.rooms.get_room_at(reception.position, 0).id, GuestRegistry.RECEPTION_TYPE)
 	state.rooms.set_room_type(state.rooms.get_room_at(bedroom.position, 0).id, GuestRegistry.BEDROOM_TYPE)
+	state.staff.hire(RECEPTIONIST)
 	HotelFixture.run(state, 200.0)
 	return state
 
@@ -357,6 +512,7 @@ func _street_hotel() -> GameState:
 func test_terrain_is_saved_and_the_street_hotel_continues_identically() -> void:
 	var state := _street_hotel()
 	assert_true(state.guests.total_arrived >= 1, "ya han llegado huéspedes por la calle")
+	assert_true(state.guests.total_checked_in >= 1, "la recepcionista ya ha atendido a alguno")
 	var loaded: GameState = _reload(state)
 	assert_eq(loaded.grid.get_terrain_type(Vector2i(4, 2), 0).id, TerrainGenerator.GRASS)
 	assert_eq(loaded.grid.get_terrain_type(Vector2i(4, 29), 0).id, TerrainGenerator.SIDEWALK)

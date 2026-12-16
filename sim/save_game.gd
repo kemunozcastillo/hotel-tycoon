@@ -2,16 +2,17 @@ class_name SaveGame
 extends RefCounted
 ## Guardar y cargar la partida entera. El archivo es un JSON legible con una `version`; contiene
 ## todo el estado de la simulación (mapa, habitaciones, dinero, inventario, reloj, agentes,
-## huéspedes y el estado de cada generador de azar, para que una partida cargada siga exactamente
-## igual que la original). No contiene las reglas ni el catálogo de tipos (se leen de data/*.json)
-## ni nada de la vista (cámara, herramienta, paneles).
+## huéspedes, personal y el estado de cada generador de azar, para que una partida cargada siga
+## exactamente igual que la original). No contiene las reglas ni los catálogos de tipos (se leen de
+## data/*.json) ni nada de la vista (cámara, herramienta, paneles). Tampoco el tablón de tareas del
+## personal: se rehace al cargar y cada empleado guarda cuál tenía.
 ##
 ## Cargar no modifica ningún estado: construye un `GameState` nuevo y lo devuelve; si el archivo
 ## está roto, devuelve los errores y no hay nada que sustituir.
 ##
 ## Para cambiar el formato: sube `VERSION` y añade en `migrate` el paso de la versión anterior.
 
-const VERSION: int = 2
+const VERSION: int = 3
 const GAME_ID: String = "hotel-tycoon"
 const SAVE_DIR: String = "user://saves"
 const MANUAL_SLOT: StringName = &"manual"
@@ -49,6 +50,10 @@ static func serialize(state: GameState) -> Dictionary:
 		"spawner": state.spawner.serialize(),
 		"wander": state.wander.serialize(),
 		"economy": state.economy.serialize(),
+		"staff": state.staff.serialize(),
+		# Los dormitorios sucios y los montones de piezas llegarán con la limpieza y el operario.
+		"cleanliness": {},
+		"piles": {},
 	}
 
 
@@ -69,15 +74,56 @@ static func parse_text(text: String, errors: Array[String]) -> Dictionary:
 	return json.data as Dictionary
 
 
-## Pasa los datos de una versión antigua a la actual. La versión 1 no tenía terreno exterior: se
-## carga igual, con el mapa sin terreno (`restore` lo sabe por `version`).
-static func migrate(data: Dictionary, _from_version: int) -> Dictionary:
-	return data
+## Pasa los datos de una versión antigua a la actual (sin tocar los del llamador). La versión 1 no
+## tenía terreno exterior: se carga igual, con el mapa sin terreno (`restore` lo sabe por
+## `version`). Hasta la 2 no había personal: la partida queda sin empleados, sin dormitorios sucios
+## ni montones, y cada día del libro con ceros en las categorías nuevas (sueldos y contratación).
+static func migrate(data: Dictionary, from_version: int) -> Dictionary:
+	var migrated: Dictionary = data.duplicate(true)
+	if from_version < 3:
+		migrated["staff"] = {
+			"members": [], "departing": [], "next_id": 1, "assign_pending": true,
+			# Las horas ya pasadas no se devengan (no había nadie contratado).
+			"last_hour_index": _hour_index_of(migrated),
+		}
+		migrated["cleanliness"] = {}
+		migrated["piles"] = {}
+		_pad_ledger_days(migrated)
+	return migrated
+
+
+## La hora absoluta del reloj guardado, o 0 si no se puede leer (entonces `restore` ya lo rechazará).
+static func _hour_index_of(data: Dictionary) -> int:
+	var clock: Variant = data.get("clock")
+	if typeof(clock) != TYPE_DICTIONARY or not (clock as Dictionary).has("total_minutes"):
+		return 0
+	var probe := SaveReader.new()
+	var minutes: float = probe.as_float((clock as Dictionary)["total_minutes"], "reloj", 0.0)
+	return floori(minutes / float(GameClock.MINUTES_PER_HOUR)) if probe.is_ok() else 0
+
+
+## Completa con ceros los totales de cada día del libro hasta `Ledger.CATEGORY_COUNT`.
+static func _pad_ledger_days(data: Dictionary) -> void:
+	var ledger: Variant = data.get("ledger")
+	if typeof(ledger) != TYPE_DICTIONARY:
+		return
+	var days: Variant = (ledger as Dictionary).get("days")
+	if typeof(days) != TYPE_DICTIONARY:
+		return
+	for key: Variant in (days as Dictionary).keys():
+		var totals: Variant = (days as Dictionary)[key]
+		if typeof(totals) != TYPE_ARRAY:
+			continue
+		while (totals as Array).size() < Ledger.CATEGORY_COUNT:
+			(totals as Array).append(0)
 
 
 ## Construye un `GameState` nuevo con lo guardado. Usa las reglas y el catálogo indicados (por
-## defecto, el de data/room_types.json). Si algo no cuadra devuelve los errores y ningún estado.
-static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCatalog = null) -> LoadResult:
+## defecto, el de data/room_types.json) y las reglas de personal (por defecto, sin personal exigido,
+## como `GameState.new`; el juego pasa las suyas). Si algo no cuadra devuelve los errores y ningún
+## estado.
+static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCatalog = null,
+		staff_rules: StaffRules = null) -> LoadResult:
 	var result := LoadResult.new()
 	var reader := SaveReader.new()
 
@@ -96,7 +142,7 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	if not reader.is_ok():
 		return _fail(result, reader)
 
-	var state := GameState.new(map_size, catalog, rules)
+	var state := GameState.new(map_size, catalog, rules, null, staff_rules)
 	state.clock.restore(reader.read_dict(data, "clock", "partida"), reader)
 	state.grid.restore(reader.read_dict(data, "grid", "partida"), reader, version >= 2)
 	if not reader.is_ok():
@@ -108,6 +154,11 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	state.entrances.restore(reader.read_dict(data, "entrances", "partida"), reader)
 	state.agents.restore(reader.read_dict(data, "agents", "partida"), reader)
 	state.guests.restore(reader.read_dict(data, "guests", "partida"), reader)
+	# El personal, después de las habitaciones, los agentes y los huéspedes: rehace con ellos el
+	# tablón de tareas.
+	state.staff.restore(reader.read_dict(data, "staff", "partida"), reader)
+	reader.read_dict(data, "cleanliness", "partida")
+	reader.read_dict(data, "piles", "partida")
 	state.spawner.restore(reader.read_dict(data, "spawner", "partida"), reader)
 	state.wander.restore(reader.read_dict(data, "wander", "partida"), reader)
 	state.economy.restore(reader.read_dict(data, "economy", "partida"), reader)
@@ -159,7 +210,7 @@ static func save_slot(state: GameState, slot: StringName, directory: String = SA
 
 ## Carga una ranura. No cambia ningún estado: el resultado trae el `GameState` nuevo o los errores.
 static func load_slot(slot: StringName, rules: EconomyRules, catalog: RoomTypeCatalog = null,
-		directory: String = SAVE_DIR) -> LoadResult:
+		directory: String = SAVE_DIR, staff_rules: StaffRules = null) -> LoadResult:
 	var path: String = slot_path(slot, directory)
 	if not FileAccess.file_exists(path):
 		var missing := LoadResult.new()
@@ -169,4 +220,4 @@ static func load_slot(slot: StringName, rules: EconomyRules, catalog: RoomTypeCa
 	var data: Dictionary = parse_text(FileAccess.get_file_as_string(path), result.errors)
 	if not result.errors.is_empty():
 		return result
-	return restore(data, rules, catalog)
+	return restore(data, rules, catalog, staff_rules)

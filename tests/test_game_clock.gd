@@ -78,3 +78,23 @@ func test_game_state_ticks_its_clock() -> void:
 	state.clock.set_speed(GameClock.Speed.PAUSED)
 	state.tick(2.0)
 	assert_near(state.clock.total_minutes - before, 2.0, "en pausa no avanza")
+
+
+func test_day_one_is_monday() -> void:
+	var clock := GameClock.new()
+	assert_eq(clock.get_weekday(), 0)
+
+
+func test_weekdays_wrap_after_sunday() -> void:
+	var clock := GameClock.new()
+	clock.total_minutes += 6 * 1440
+	assert_eq(clock.get_weekday(), 6)
+	clock.total_minutes += 1440
+	assert_eq(clock.get_weekday(), 0)
+
+
+func test_hour_index_helpers() -> void:
+	assert_eq(GameClock.weekday_of_hour(24 * 7 + 30), 1)
+	assert_eq(GameClock.hour_of_day(30), 6)
+	var clock := GameClock.new()
+	assert_eq(clock.total_hours(), 8)

@@ -20,6 +20,10 @@ var guests: GuestRegistry
 var spawner: GuestSpawner
 var economy: Economy
 var storage: StorageCapacity
+var staff_rules: StaffRules
+var jobs: JobBoard
+var job_sources: JobSources
+var staff: StaffRegistry
 
 
 ## `catalog` permite probar con otros tipos; por defecto se carga data/room_types.json.
@@ -27,8 +31,11 @@ var storage: StorageCapacity
 ## construir sin límite) y el juego pasa EconomyRules.load_default().
 ## El mapa empieza sin terreno (solo se pisa lo construido); el trazado del exterior lo pone
 ## `new_hotel_game` o la partida cargada.
+## `staff_rules` son las reglas del personal; por defecto no se exige personal
+## (StaffRules.not_required()) y el juego pasa StaffRules.load_default().
 func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = null,
-		economy_rules: EconomyRules = null, terrain_catalog: TerrainCatalog = null) -> void:
+		economy_rules: EconomyRules = null, terrain_catalog: TerrainCatalog = null,
+		p_staff_rules: StaffRules = null) -> void:
 	grid = GridMap2D.new(map_size, terrain_catalog if terrain_catalog != null else TerrainCatalog.load_default())
 	clock = GameClock.new()
 	rules = economy_rules if economy_rules != null else EconomyRules.without_costs()
@@ -45,14 +52,25 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	spawner = GuestSpawner.new(guests)
 	economy = Economy.new(rules, ledger, inventory, rooms, room_types, grid, guests, clock)
 	storage = StorageCapacity.new(rooms, room_types, grid)
+	staff_rules = p_staff_rules if p_staff_rules != null else StaffRules.not_required()
+	jobs = JobBoard.new()
+	job_sources = JobSources.new(jobs, rooms, guests, grid)
+	staff = StaffRegistry.new(grid, agents, rooms, entrances, guests, jobs, job_sources, clock,
+			staff_rules, rules, ledger)
+	# Con personal exigido, el check-in necesita a alguien en el mostrador.
+	if staff_rules.staff_required:
+		guests.desk_staffed = staff.is_desk_staffed
 	if rules.limited_storage:
 		inventory.capacity_provider = storage.get_capacity
 
 
 ## Una partida nueva del juego real: mapa de tamaño normal con el exterior trazado (calle, acera y
-## césped) y los puntos de llegada de los huéspedes en los extremos de la acera.
-static func new_hotel_game(economy_rules: EconomyRules = null) -> GameState:
-	var state := GameState.new(DEFAULT_MAP_SIZE, null, economy_rules if economy_rules != null else EconomyRules.load_default())
+## césped) y los puntos de llegada de los huéspedes en los extremos de la acera. Por defecto usa las
+## reglas de economía y de personal de data/.
+static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: StaffRules = null) -> GameState:
+	var state := GameState.new(DEFAULT_MAP_SIZE, null,
+			economy_rules if economy_rules != null else EconomyRules.load_default(), null,
+			p_staff_rules if p_staff_rules != null else StaffRules.load_default())
 	TerrainGenerator.apply_default_layout(state.grid, 0)
 	for cell: Vector2i in TerrainGenerator.arrival_cells(state.grid.size):
 		state.entrances.add(cell, 0)
@@ -63,6 +81,7 @@ static func new_hotel_game(economy_rules: EconomyRules = null) -> GameState:
 func tick(real_delta: float) -> void:
 	var game_minutes: float = clock.tick(real_delta)
 	spawner.tick(game_minutes)
+	staff.tick(game_minutes)
 	guests.tick(game_minutes)
 	wander.tick(game_minutes)
 	agents.tick(game_minutes)

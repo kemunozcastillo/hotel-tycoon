@@ -95,3 +95,13 @@ func test_signals() -> void:
 	ledger.record(Ledger.Category.SALE, 10, "b")
 	assert_eq(balances, [70, 80] as Array[int])
 	assert_eq(notes, ["a", "b"] as Array[String])
+
+
+func test_wages_and_hiring_are_expenses_of_the_day() -> void:
+	var ledger := _ledger(1000)
+	ledger.record(Ledger.Category.WAGES, -60, "sueldos")
+	ledger.record(Ledger.Category.HIRING, -50, "contratación")
+	assert_eq(ledger.get_day_expenses(1), 110)
+	assert_eq(ledger.get_day_total(1, Ledger.Category.WAGES), -60)
+	assert_eq(ledger.get_day_total(1, Ledger.Category.HIRING), -50)
+	assert_eq(Ledger.CATEGORY_COUNT, 8)

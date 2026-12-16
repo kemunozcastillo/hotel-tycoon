@@ -27,6 +27,7 @@ func _initialize() -> void:
 	await _check_types()
 	await _check_agents()
 	await _check_guests()
+	await _check_staff()
 	await _check_wall_modes()
 	await _check_economy()
 	await _check_inventory()
@@ -553,6 +554,12 @@ func _check_guests() -> void:
 	state.spawner.enabled = false
 	state.clock.set_speed(GameClock.Speed.PAUSED)
 	_check(state.entrances.get_valid(0).size() == 2, "el mapa trae sus dos puntos de llegada en la acera")
+	# El check-in necesita un recepcionista en el mostrador: se contrata uno (de lunes a viernes de 8
+	# a 16, su horario por defecto) con el reloj el lunes a las 9. Llega por la acera enseguida.
+	state.clock.total_minutes = GameClock.START_MINUTES + 60.0
+	state.staff.sync_clock()
+	var receptionist: StaffMember = state.staff.hire(&"receptionist")
+	_check(receptionist != null and receptionist.state == StaffMember.State.ARRIVING, "se contrata un recepcionista en turno")
 	for rect: Rect2i in [reception_rect, bedroom_a_rect, bedroom_b_rect]:
 		state.build.build_room(rect, 0)
 	state.build.place_door(Edge.from_side(Vector2i(22, 18), Edge.Side.WEST), 0)
@@ -593,7 +600,7 @@ func _check_guests() -> void:
 	var arrival: Vector2i = state.agents.get_agent(guest.agent_id).get_cell()
 	_check(TerrainGenerator.arrival_cells(state.grid.size).has(arrival) and state.grid.get_terrain_type(arrival, 0).id == TerrainGenerator.SIDEWALK, "aparece en la acera (%s)" % str(arrival))
 	await _frames(3)
-	_check(layer.get_view_count() == 1, "con su vista")
+	_check(layer.get_view(guest.agent_id) != null, "con su vista")
 	state.clock.set_speed(GameClock.Speed.X3)
 	var queued: bool = await _wait_until(func() -> bool: return guest.state == Guest.State.QUEUED or guest.state == Guest.State.CHECKING_IN, 1500)
 	state.clock.set_speed(GameClock.Speed.PAUSED)
@@ -633,19 +640,176 @@ func _check_guests() -> void:
 		state.tick(2.5)
 	await _frames(4)
 	_check(state.guests.get_guest_count() == 0 and state.guests.total_left_happy == 1, "termina su estancia, vuelve a la calle y se va contento")
-	_check(layer.get_view_count() == 0 and not agent_panel.visible, "su vista y su panel desaparecen")
-	_check(status.text == "Huéspedes 0  ·  En espera 0  ·  Dormitorios libres 2/2", "los dormitorios vuelven a estar libres: '%s'" % status.text)
+	_check(layer.get_view(guest.agent_id) == null and not agent_panel.visible, "su vista y su panel desaparecen")
+	# De madrugada el recepcionista ya se fue: el resumen añade el aviso de cobertura.
+	_check(status.text.begins_with("Huéspedes 0  ·  En espera 0  ·  Dormitorios libres 2/2"), "los dormitorios vuelven a estar libres: '%s'" % status.text)
 
 	# Limpieza.
 	controller.set_tool(BuildController.Tool.NONE)
+	state.staff.fire(receptionist.id)
 	for placed in state.agents.get_agents():
 		state.agents.remove(placed.id)
 	for rect: Rect2i in [reception_rect, bedroom_a_rect, bedroom_b_rect, closet_rect]:
 		state.build.demolish_room(rect, 0)
 	state.clock.set_speed(GameClock.Speed.X1)
 	state.clock.total_minutes = GameClock.START_MINUTES # el avance rápido llevó el reloj al día 2
+	state.staff.sync_clock()
 	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
 	await _frames(3)
+
+
+func _check_staff() -> void:
+	print("== personal")
+	var state: GameState = _main.state
+	var camera: IsoCamera = _main.camera
+	var panel: StaffPanel = _main.staff_panel
+	var editor: ScheduleEditor = _main.schedule_editor
+	var notice: NoticeLabel = _main.notice_label
+	var controller: BuildController = _main.build_controller
+	var reception_rect := Rect2i(Vector2i(12, 26), Vector2i(4, 3)) # junto a la acera (fila 29)
+	var bedroom_rect := Rect2i(Vector2i(12, 21), Vector2i(3, 2))
+	state.spawner.enabled = false
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	# Sábado a mediodía: el recepcionista contratado no entra a trabajar mientras se edita su horario.
+	state.clock.total_minutes = (5 * 24 + 12) * 60.0
+	state.staff.sync_clock()
+
+	# Una recepción operativa con la puerta a la acera y un dormitorio.
+	state.build.build_room(reception_rect, 0)
+	state.build.place_door(Edge.from_side(Vector2i(13, 28), Edge.Side.SOUTH), 0)
+	state.build.build_room(bedroom_rect, 0)
+	state.build.place_door(Edge.from_side(Vector2i(13, 22), Edge.Side.SOUTH), 0)
+	var reception: Room = state.rooms.get_room_at(reception_rect.position, 0)
+	state.rooms.set_room_type(reception.id, GuestRegistry.RECEPTION_TYPE)
+	state.rooms.set_room_type(state.rooms.get_room_at(bedroom_rect.position, 0).id, GuestRegistry.BEDROOM_TYPE)
+	camera.position = IsoProjection.grid_to_world(Vector2(13, 25))
+	await _frames(4)
+	_check(state.guests.has_operational_reception(0) and state.guests.is_reception_reachable(0), "recepción operativa con puerta a la acera")
+
+	# La tecla P y el botón «Personal» abren y cierran el panel.
+	_check(not panel.is_open(), "el panel de personal empieza cerrado")
+	await _press_key(KEY_P)
+	_check(panel.is_open() and panel.get_plain_text().contains("Ahora no hay recepcionista en turno"), "P abre el panel, con el aviso de cobertura: '%s'" % panel.get_plain_text())
+	await _click_button(_main.staff_button)
+	_check(not panel.is_open(), "el botón Personal lo cierra")
+	await _click_button(_main.staff_button)
+	_check(panel.is_open(), "y lo vuelve a abrir")
+
+	# Sin dinero no se contrata y sale un aviso.
+	var hire_button: Button = panel.get_hire_button(&"receptionist")
+	_check(hire_button != null and hire_button.text == "Contratar (50 €, 6 €/h)", "fila para contratar recepcionista: '%s'" % (hire_button.text if hire_button != null else ""))
+	var funds: int = state.ledger.balance
+	state.ledger.record(Ledger.Category.UPKEEP, -(funds - 10), "ajuste de la prueba")
+	await _click_button(hire_button)
+	_check(state.staff.get_members().is_empty(), "con 10 € no se contrata")
+	_check(notice.visible and notice.text == "No se puede contratar: hacen falta 50 €", "y avisa: '%s'" % notice.text)
+	state.ledger.record(Ledger.Category.SALE, funds - 10, "fondos de prueba")
+
+	# Contratar con un clic real: el saldo baja 50.
+	await _click_button(hire_button)
+	_check(state.staff.get_members().size() == 1, "un clic en Contratar contrata a un recepcionista")
+	_check(state.ledger.balance == funds - 50, "el saldo baja 50 (%d -> %d)" % [funds, state.ledger.balance])
+	var member: StaffMember = state.staff.get_members()[0]
+	await _frames(2)
+	_check(panel.get_plain_text().contains("%s · Recepcionista" % member.name) and panel.get_plain_text().contains("40 h/sem") and panel.get_plain_text().contains("Fuera de turno"), "aparece en la lista: '%s'" % panel.get_plain_text())
+
+	# El horario: se quita el lunes arrastrando (8 h, para no pasar de 48 a la semana) y se marca el
+	# domingo de 0 a 9 (10 h, el máximo de un día).
+	await _click_button(panel.get_schedule_button(member.id))
+	_check(editor.is_open() and editor.get_plain_text().contains("Horario de %s (Recepcionista)" % member.name), "Horario abre el editor: '%s'" % editor.get_plain_text())
+	await _drag_cells(editor, 0, [8, 11, 15])
+	_check(member.schedule.hours_on(0) == 0, "arrastrar sobre el lunes marcado lo quita (%d h)" % member.schedule.hours_on(0))
+	await _drag_cells(editor, 6, [0, 1, 2, 3, 4, 5, 6, 7, 8, 9])
+	_check(member.schedule.hours_on(6) == 10 and member.schedule.is_on(6, 0) and member.schedule.is_on(6, 9), "arrastrar sobre el domingo de 0 a 9 lo marca (%d h)" % member.schedule.hours_on(6))
+	_check(editor.get_plain_text().contains("Semana: 42 h de 48"), "el editor muestra las horas de la semana: '%s'" % editor.get_plain_text())
+	await _drag_cells(editor, 6, [10])
+	_check(member.schedule.hours_on(6) == 10 and not member.schedule.is_on(6, 10), "la hora 10 del domingo se rechaza")
+	_check(notice.visible and notice.text == "Horario rechazado: el domingo pasaría de 10 h", "con un aviso: '%s'" % notice.text)
+	_save_args(26)
+	await _click_button(editor.get_copy_button())
+	_check(member.schedule.hours_on(6) == 10, "copiar el domingo a todos supera las 48 h: no cambia nada")
+	await _frames(1)
+	_check(panel.get_plain_text().contains("Fuera de turno (entra el Dom a las 00:00)") and panel.get_plain_text().contains("42 h/sem"), "el panel refleja el horario nuevo: '%s'" % panel.get_plain_text())
+	await _click_button(editor.get_close_button())
+	_check(not editor.is_open(), "el editor se cierra")
+
+	# El panel atrapa el ratón: con la herramienta Suelo, un clic sobre él no construye.
+	controller.set_tool(BuildController.Tool.FLOOR)
+	var revision: int = state.grid.revision
+	var over_panel: Vector2 = panel.get_global_rect().get_center()
+	await _send_mouse_motion(over_panel)
+	await _send_mouse_button(MOUSE_BUTTON_LEFT, true, over_panel)
+	await _send_mouse_button(MOUSE_BUTTON_LEFT, false, over_panel)
+	_check(state.grid.revision == revision, "un clic sobre el panel no construye debajo")
+	controller.set_tool(BuildController.Tool.NONE)
+
+	# El domingo a las 5 le toca: llega por la acera y se pone en el mostrador.
+	state.clock.total_minutes = (6 * 24 + 5) * 60.0
+	state.staff.sync_clock()
+	state.clock.set_speed(GameClock.Speed.X3)
+	var staffed: bool = await _wait_until(func() -> bool: return state.staff.is_desk_staffed(reception.id), 2000)
+	_check(staffed, "en su turno llega y atiende el mostrador (estado %d)" % member.state)
+
+	# Un huésped llega y hace el check-in atendido.
+	var guest: Guest = state.guests.arrive(0)
+	_check(guest != null, "llega un huésped")
+	var checked_in: bool = await _wait_until(func() -> bool: return guest.room_id != 0, 2000)
+	_check(checked_in and (guest.state == Guest.State.GOING_TO_ROOM or guest.state == Guest.State.STAYING), "el recepcionista le hace el check-in y le da dormitorio (estado %d)" % guest.state)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(1)
+	_check(panel.get_plain_text().contains("Atendiendo el mostrador") and not panel.get_plain_text().contains("Ahora no hay recepcionista"), "el panel lo muestra atendiendo: '%s'" % panel.get_plain_text())
+
+	# El uniforme: chaleco oscuro en el centro del cuerpo y el color del tipo a los lados.
+	var body: Agent = state.agents.get_agent(member.agent_id)
+	await _send_mouse_motion(Vector2(40.0, 400.0))
+	await _frames(3)
+	var image: Image = root.get_texture().get_image()
+	var type_color: Color = state.staff_rules.get_type(&"receptionist").color
+	var center_pixel: Color = _pixel_at_body(image, body)
+	var feet: Vector2 = _screen_of_grid(body.position)
+	var side_ok: bool = false
+	var side_pixels: Array[String] = []
+	for dx: float in [-3.5, -3.0, 3.0, 3.5]:
+		var pixel: Color = image.get_pixelv(Vector2i(feet + Vector2(dx, -9.5) * camera.zoom.x))
+		side_pixels.append(str(pixel))
+		side_ok = side_ok or _close(pixel, type_color)
+	_check(_close(center_pixel, AgentView.VEST_COLOR), "el recepcionista lleva chaleco (%s)" % str(center_pixel))
+	_check(side_ok, "y la ropa del color de su tipo (%s)" % ", ".join(side_pixels))
+	_save_args(25)
+
+	# Despedir pide un segundo clic.
+	var fire_button: Button = panel.get_fire_button(member.id)
+	await _click_button(fire_button)
+	_check(fire_button.text == "¿Seguro?" and state.staff.get_member(member.id) != null, "el primer clic en Despedir pide confirmación")
+	await _click_button(fire_button)
+	_check(state.staff.get_member(member.id) == null and panel.get_fire_button(member.id) == null, "el segundo lo despide")
+	await _press_key(KEY_P)
+	_check(not panel.is_open() and not editor.is_open(), "P cierra el panel")
+
+	# Limpieza.
+	for placed in state.agents.get_agents():
+		state.agents.remove(placed.id)
+	state.build.demolish_room(reception_rect, 0)
+	state.build.demolish_room(bedroom_rect, 0)
+	state.ledger.record(Ledger.Category.SALE, 10000000, "fondos de prueba")
+	state.clock.total_minutes = GameClock.START_MINUTES
+	state.staff.sync_clock()
+	state.clock.set_speed(GameClock.Speed.X1)
+	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
+	await _frames(3)
+
+
+## Arrastre real sobre la cuadrícula del horario: pulsa en la primera hora, pasa por las demás y
+## suelta en la última.
+func _drag_cells(editor: ScheduleEditor, weekday: int, hours: Array) -> void:
+	var first: Vector2 = editor.get_cell_rect(weekday, int(hours[0])).get_center()
+	await _send_mouse_motion(first)
+	await _send_mouse_button(MOUSE_BUTTON_LEFT, true, first)
+	var last: Vector2 = first
+	for i in range(1, hours.size()):
+		last = editor.get_cell_rect(weekday, int(hours[i])).get_center()
+		await _send_mouse_motion(last)
+	await _send_mouse_button(MOUSE_BUTTON_LEFT, false, last)
 
 
 func _check_wall_modes() -> void:

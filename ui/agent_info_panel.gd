@@ -7,13 +7,17 @@ const MARGIN: float = 8.0
 
 var _registry: AgentRegistry
 var _guests: GuestRegistry
+var _staff: StaffRegistry
+var _rules: StaffRules
 var _label: Label
 var _agent_id: int = 0
 
 
-func setup(registry: AgentRegistry, guests: GuestRegistry) -> void:
+func setup(registry: AgentRegistry, guests: GuestRegistry, staff: StaffRegistry, rules: StaffRules) -> void:
 	_registry = registry
 	_guests = guests
+	_staff = staff
+	_rules = rules
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	# Anclado abajo a la derecha; al crecer el contenido el panel sube.
 	anchor_left = 1.0
@@ -47,7 +51,10 @@ func get_plain_text() -> String:
 
 
 ## Texto del estado de un agente; si es un huésped, el de su estancia en lugar del de su paseo.
-static func describe(agent: Agent, guest: Guest = null) -> String:
+static func describe(agent: Agent, guest: Guest = null, member: StaffMember = null,
+		staff: StaffRegistry = null, rules: StaffRules = null) -> String:
+	if member != null and staff != null and rules != null:
+		return StaffTexts.describe(member, staff, rules) + "\nSe gestiona en el panel de personal (P)"
 	if guest != null:
 		return GuestTexts.describe(guest) + "\nClic der.: enviarlo a una celda   Supr: eliminarlo"
 	var text: String = "Agente %d\n" % agent.id
@@ -68,8 +75,9 @@ func _on_agent_changed(agent: Agent) -> void:
 
 
 func _process(_delta: float) -> void:
-	# Los tiempos de un huésped (espera, estancia) cambian con el reloj, sin ninguna señal.
-	if visible and _guests.get_guest_by_agent(_agent_id) != null:
+	# Los tiempos de un huésped o un empleado (espera, estancia, turno) cambian con el reloj, sin
+	# ninguna señal.
+	if visible and (_guests.get_guest_by_agent(_agent_id) != null or _staff.get_member_by_agent(_agent_id) != null):
 		_refresh()
 
 
@@ -78,7 +86,11 @@ func _refresh() -> void:
 	if agent == null:
 		visible = false
 		return
-	var new_text: String = describe(agent, _guests.get_guest_by_agent(agent.id))
+	var new_text: String = describe(agent, _guests.get_guest_by_agent(agent.id),
+			_staff.get_member_by_agent(agent.id), _staff, _rules)
+	# Un empleado despedido que aún sale andando: no se puede mover ni eliminar.
+	if _staff.is_staff_agent(agent.id) and _staff.get_member_by_agent(agent.id) == null:
+		new_text = "Agente %d\nEmpleado despedido: se va del hotel" % agent.id
 	if new_text != _label.text:
 		_label.text = new_text
 	visible = true

@@ -11,6 +11,10 @@ const SELECTION_COLOR: Color = Color(1.0, 0.92, 0.4, 0.95)
 const BLOCKED_COLOR: Color = Color(1.0, 0.35, 0.3)
 const HAT_COLOR: Color = Color(0.32, 0.22, 0.16)
 const BAG_COLOR: Color = Color(0.62, 0.4, 0.2)
+const HELMET_COLOR: Color = Color(0.95, 0.8, 0.15)
+const VEST_COLOR: Color = Color(0.16, 0.16, 0.2)
+const TIE_COLOR: Color = Color(0.97, 0.97, 0.97)
+const APRON_COLOR: Color = Color(0.96, 0.96, 0.98)
 const BODY_SIZE: Vector2 = Vector2(10, 15)
 const HEAD_RADIUS: float = 4.5
 
@@ -23,13 +27,16 @@ var selected: bool = false:
 
 ## Para saber si el agente es un huésped (lleva sombrero y, al llegar o irse, una maleta).
 var _guests: GuestRegistry
+## Para saber si es un empleado (y de qué tipo): lleva uniforme con el color de su tipo.
+var _staff: StaffRegistry
 var _last_state: Agent.State = Agent.State.IDLE
 var _last_look: int = 0
 
 
-func setup(p_agent: Agent, guests: GuestRegistry) -> void:
+func setup(p_agent: Agent, guests: GuestRegistry, staff: StaffRegistry) -> void:
 	agent = p_agent
 	_guests = guests
+	_staff = staff
 	_last_state = agent.state
 	_last_look = _look()
 	_follow_agent()
@@ -44,8 +51,22 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
-## 0 = agente normal, 1 = huésped, 2 = huésped de viaje (llegando o yéndose, con maleta).
+## 0 = agente normal, 1 = huésped, 2 = huésped de viaje (llegando o yéndose, con maleta),
+## 3 = recepcionista, 4 = limpieza, 5 = operario. Un empleado despedido que aún sale andando ya no
+## tiene ficha: se dibuja como un agente normal.
 func _look() -> int:
+	var member: StaffMember = _staff.get_member_by_agent(agent.id)
+	if member != null:
+		var type: StaffType = _staff.get_rules().get_type(member.type_id)
+		if type != null:
+			match type.job:
+				Job.Kind.DESK:
+					return 3
+				Job.Kind.CLEAN:
+					return 4
+				Job.Kind.HAUL:
+					return 5
+		return 0
 	var guest: Guest = _guests.get_guest_by_agent(agent.id)
 	if guest == null:
 		return 0
@@ -70,7 +91,9 @@ func _draw() -> void:
 	draw_circle(head_center, HEAD_RADIUS, SKIN_COLOR)
 	draw_arc(head_center, HEAD_RADIUS, 0.0, TAU, 16, OUTLINE_COLOR, 1.0)
 
-	if _last_look >= 1:
+	if _last_look >= 3:
+		_draw_uniform(body_rect, head_center)
+	if _last_look == 1 or _last_look == 2:
 		# Sombrero de huésped.
 		draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS - 1.5, -HEAD_RADIUS - 0.5), Vector2(HEAD_RADIUS * 2.0 + 3.0, 2.5)), HAT_COLOR)
 		draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS + 1.0, -HEAD_RADIUS - 3.0), Vector2(HEAD_RADIUS * 2.0 - 2.0, 3.0)), HAT_COLOR)
@@ -86,8 +109,34 @@ func _draw() -> void:
 		draw_string(font, head_center + Vector2(-3, -9), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, BLOCKED_COLOR)
 
 
-## Un color de ropa estable por agente (derivado de su id) para distinguirlos.
+## Detalles del uniforme: chaleco y pajarita (recepción), delantal (limpieza) o casco (operario).
+func _draw_uniform(body_rect: Rect2, head_center: Vector2) -> void:
+	match _last_look:
+		3:
+			var vest := Rect2(body_rect.position + Vector2(2.5, 0.0), Vector2(BODY_SIZE.x - 5.0, BODY_SIZE.y))
+			draw_rect(vest, VEST_COLOR)
+			var neck: Vector2 = head_center + Vector2(0.0, HEAD_RADIUS + 1.0)
+			draw_colored_polygon(PackedVector2Array([neck, neck + Vector2(-3, -1.5), neck + Vector2(-3, 1.5)]), TIE_COLOR)
+			draw_colored_polygon(PackedVector2Array([neck, neck + Vector2(3, -1.5), neck + Vector2(3, 1.5)]), TIE_COLOR)
+		4:
+			var apron := Rect2(body_rect.position + Vector2(1.5, BODY_SIZE.y * 0.4), Vector2(BODY_SIZE.x - 3.0, BODY_SIZE.y * 0.6))
+			draw_rect(apron, APRON_COLOR)
+			draw_rect(apron, OUTLINE_COLOR, false, 1.0)
+		5:
+			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS - 1.0, -HEAD_RADIUS - 1.0), Vector2(HEAD_RADIUS * 2.0 + 2.0, 3.0)), HELMET_COLOR)
+			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS + 0.5, -HEAD_RADIUS - 3.5), Vector2(HEAD_RADIUS * 2.0 - 1.0, 3.0)), HELMET_COLOR)
+			draw_rect(Rect2(head_center + Vector2(-HEAD_RADIUS - 1.0, -HEAD_RADIUS - 1.0), Vector2(HEAD_RADIUS * 2.0 + 2.0, 3.0)), OUTLINE_COLOR, false, 1.0)
+
+
+## El color de la ropa: el del tipo para un empleado y, si no, uno estable por agente (derivado de
+## su id) para distinguirlos.
 func _body_color() -> Color:
+	if _last_look >= 3:
+		var member: StaffMember = _staff.get_member_by_agent(agent.id)
+		if member != null:
+			var type: StaffType = _staff.get_rules().get_type(member.type_id)
+			if type != null:
+				return type.color
 	return body_color_of(agent)
 
 

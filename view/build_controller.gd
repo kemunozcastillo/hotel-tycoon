@@ -105,7 +105,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			set_tool(Tool.NONE)
 	elif event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_DELETE:
-		if current_tool == Tool.AGENT and selected_agent_id != 0:
+		if current_tool == Tool.AGENT and selected_agent_id != 0 and not _state.staff.is_staff_agent(selected_agent_id):
 			_state.agents.remove(selected_agent_id)
 
 
@@ -199,7 +199,8 @@ func _apply_brush() -> void:
 				return
 			if removing:
 				# Clic derecho: enviar al agente seleccionado a esta celda.
-				if selected_agent_id != 0:
+				# El personal lo mueve su registro, no el jugador.
+				if selected_agent_id != 0 and not _state.staff.is_staff_agent(selected_agent_id):
 					_state.agents.set_destination(selected_agent_id, _cursor.hover_cell)
 			else:
 				# Clic izquierdo: seleccionar al agente de la celda o, si no hay, crear uno.

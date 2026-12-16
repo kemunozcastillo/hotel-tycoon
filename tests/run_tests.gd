@@ -34,6 +34,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_save_game.gd",
 	"res://tests/test_save_slots.gd",
 	"res://tests/test_terrain.gd",
+	"res://tests/test_furniture_catalog.gd",
 	"res://tests/test_street_arrivals.gd",
 	"res://tests/test_terrain_view.gd",
 	"res://tests/test_money_texts.gd",

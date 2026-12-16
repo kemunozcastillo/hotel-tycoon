@@ -25,7 +25,8 @@ static func evaluate(room: Room, type: RoomType, grid: GridMap2D = null) -> Room
 		status.checks.append(RoomCheck.new(RoomCheck.Kind.COMPLETE_FLOOR, room.missing_floor_cells == 0, room.missing_floor_cells, 0))
 
 	var ids: Array = type.required_furniture.keys()
-	ids.sort()
+	# Alfabético por texto: ordenar StringName directamente no sigue el abecedario.
+	ids.sort_custom(func(a: StringName, b: StringName) -> bool: return String(a) < String(b))
 	for furniture_id: StringName in ids:
 		var needed: int = type.required_furniture[furniture_id]
 		var present: int = 0

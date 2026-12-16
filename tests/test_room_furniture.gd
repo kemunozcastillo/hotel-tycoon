@@ -116,3 +116,16 @@ func test_unknown_required_furniture_is_dropped_with_warning() -> void:
 	assert_eq(state.room_types.get_type(&"x").required_furniture.keys(), [&"desk"])
 	assert_eq(state.room_types.warnings.size(), 1)
 	assert_true("ghost" in state.room_types.warnings[0])
+
+
+func test_required_furniture_checks_are_alphabetical() -> void:
+	var catalog := RoomTypeCatalog.parse("""{"room_types": [
+		{"id": "x", "name": "X", "required_furniture": {"toilet": 1, "sink": 1, "bed": 1, "wardrobe": 1}}]}""")
+	var state := GameState.new(MAP, catalog)
+	state.build.fill_rect_floor(Rect2i(Vector2i.ZERO, MAP), 0)
+	var room: Room = _room(state, Rect2i(3, 9, 3, 3), Vector2i(3, 9), Edge.Side.NORTH, &"x")
+	var ids: Array[StringName] = []
+	for check: RoomCheck in state.rooms.get_status(room).checks:
+		if check.kind == RoomCheck.Kind.REQUIRED_FURNITURE:
+			ids.append(check.furniture_id)
+	assert_eq(ids, [&"bed", &"sink", &"toilet", &"wardrobe"] as Array[StringName])

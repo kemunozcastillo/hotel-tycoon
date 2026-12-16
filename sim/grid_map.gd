@@ -12,22 +12,30 @@ signal edge_changed(edge: Edge, level: int)
 signal level_added(level: int)
 ## El terreno de una celda cambió.
 signal terrain_changed(cell: Vector2i, level: int)
+## Se añadió o se quitó un mueble.
+signal furniture_changed(item: PlacedFurniture, level: int)
 
 var size: Vector2i
 ## Los terrenos exteriores que existen (calle, acera, césped...). Una celda sin terreno se comporta
 ## como antes de haber exterior: solo se puede pisar si tiene suelo construido.
 var terrain: TerrainCatalog
+## Los tipos de mueble que existen (cama, mostrador...).
+var furniture: FurnitureCatalog
+## Id que recibirá el próximo mueble (nunca se reutilizan).
+var next_furniture_id: int = 1
 
 ## Contador que sube con cada cambio del mapa (suelo, paredes, puertas o niveles). Permite a
 ## quien guarda un resultado derivado (como una ruta) saber si sigue siendo válido.
 var revision: int = 0
 
 var _levels: Dictionary = {} # int -> LevelLayer
+var _furniture_items: Dictionary = {} # int (id) -> PlacedFurniture
 
 
 ## El nivel 0 siempre existe.
-func _init(p_size: Vector2i, p_terrain: TerrainCatalog = null) -> void:
+func _init(p_size: Vector2i, p_terrain: TerrainCatalog = null, p_furniture: FurnitureCatalog = null) -> void:
 	size = p_size
+	furniture = p_furniture if p_furniture != null else FurnitureCatalog.load_default()
 	terrain = p_terrain if p_terrain != null else TerrainCatalog.new()
 	add_level(0)
 
@@ -139,9 +147,12 @@ func set_terrain_index(cell: Vector2i, level: int, index: int) -> bool:
 
 
 ## Única función que decide si una celda se puede pisar: tiene suelo construido o su terreno es
-## caminable. Pathfinder, agentes y paseo preguntan solo aquí.
+## caminable, y no hay un mueble que bloquee. Pathfinder, agentes y paseo preguntan solo aquí.
 func is_walkable(cell: Vector2i, level: int) -> bool:
 	if not has_level(level) or not in_bounds(cell):
+		return false
+	var item: PlacedFurniture = get_furniture_at(cell, level)
+	if item != null and item.blocks():
 		return false
 	return get_floor_type(cell, level) != CellTypes.FloorType.NONE or get_terrain_type(cell, level).walkable
 
@@ -152,6 +163,62 @@ func get_walk_cost(cell: Vector2i, level: int) -> float:
 	if get_floor_type(cell, level) != CellTypes.FloorType.NONE:
 		return 1.0
 	return maxf(get_terrain_type(cell, level).cost, 1.0)
+
+
+## Mueble que ocupa la celda, o null.
+func get_furniture_at(cell: Vector2i, level: int) -> PlacedFurniture:
+	if not has_level(level):
+		return null
+	return _furniture_items.get(_layer(level).get_furniture_id(cell)) as PlacedFurniture
+
+
+func get_furniture_by_id(id: int) -> PlacedFurniture:
+	return _furniture_items.get(id) as PlacedFurniture
+
+
+## Muebles de un nivel, ordenados por id.
+func get_furniture_list(level: int) -> Array[PlacedFurniture]:
+	var result: Array[PlacedFurniture] = []
+	var ids: Array = _furniture_items.keys()
+	ids.sort()
+	for id: int in ids:
+		var item: PlacedFurniture = _furniture_items[id]
+		if item.level == level:
+			result.append(item)
+	return result
+
+
+## Coloca un mueble. Devuelve null si alguna celda cae fuera del mapa o ya está ocupada. Solo
+## valida eso: las reglas de juego (suelo, habitación, dinero) son de BuildCommands.
+func add_furniture(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> PlacedFurniture:
+	if type == null or not has_level(level):
+		return null
+	var item := PlacedFurniture.new(next_furniture_id, type, level, origin, rotation)
+	var layer: LevelLayer = _layer(level)
+	for cell: Vector2i in item.cells():
+		if not in_bounds(cell) or layer.get_furniture_id(cell) != 0:
+			return null
+	next_furniture_id += 1
+	for cell: Vector2i in item.cells():
+		layer.set_furniture_id(cell, item.id)
+	_furniture_items[item.id] = item
+	revision += 1
+	furniture_changed.emit(item, level)
+	return item
+
+
+## Quita un mueble. Devuelve false si no existe.
+func remove_furniture(id: int) -> bool:
+	var item: PlacedFurniture = get_furniture_by_id(id)
+	if item == null:
+		return false
+	var layer: LevelLayer = _layer(item.level)
+	for cell: Vector2i in item.cells():
+		layer.set_furniture_id(cell, 0)
+	_furniture_items.erase(id)
+	revision += 1
+	furniture_changed.emit(item, item.level)
+	return true
 
 
 ## true si se puede construir suelo (y paredes) en la celda: está en el mapa y su terreno lo permite.

@@ -153,8 +153,8 @@ static func _sort_cells(cells: Array[Vector2i]) -> void:
 		return a.y < b.y or (a.y == b.y and a.x < b.x))
 
 
-static func _in_footprint(cell: Vector2i, size: Vector2i) -> bool:
-	return cell.x >= 0 and cell.y >= 0 and cell.x < size.x and cell.y < size.y
+static func _in_footprint(cell: Vector2i, frame: Vector2i) -> bool:
+	return cell.x >= 0 and cell.y >= 0 and cell.x < frame.x and cell.y < frame.y
 
 
 static func _is_int(value: Variant) -> bool:

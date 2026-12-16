@@ -5,6 +5,7 @@ extends RefCounted
 const DEFAULT_MAP_SIZE: Vector2i = Vector2i(32, 32)
 
 var grid: GridMap2D
+var furniture: FurnitureCatalog
 var build: BuildCommands
 var clock: GameClock
 var rules: EconomyRules
@@ -37,8 +38,9 @@ var staff: StaffRegistry
 ## (StaffRules.not_required()) y el juego pasa StaffRules.load_default().
 func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = null,
 		economy_rules: EconomyRules = null, terrain_catalog: TerrainCatalog = null,
-		p_staff_rules: StaffRules = null) -> void:
-	grid = GridMap2D.new(map_size, terrain_catalog if terrain_catalog != null else TerrainCatalog.load_default())
+		p_staff_rules: StaffRules = null, furniture_catalog: FurnitureCatalog = null) -> void:
+	furniture = furniture_catalog if furniture_catalog != null else FurnitureCatalog.load_default()
+	grid = GridMap2D.new(map_size, terrain_catalog if terrain_catalog != null else TerrainCatalog.load_default(), furniture)
 	clock = GameClock.new()
 	rules = economy_rules if economy_rules != null else EconomyRules.without_costs()
 	ledger = Ledger.new(rules.start_money, clock)

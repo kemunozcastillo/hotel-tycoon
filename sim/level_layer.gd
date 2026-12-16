@@ -12,6 +12,8 @@ var _terrain: PackedByteArray
 # (ancho+1) x (alto+1) para poder cerrar el borde sur y este del mapa.
 var _edges_x: PackedByteArray
 var _edges_y: PackedByteArray
+# Id del mueble que ocupa cada celda (0 = ninguno).
+var _furniture: PackedInt32Array
 
 
 func _init(p_size: Vector2i) -> void:
@@ -20,6 +22,7 @@ func _init(p_size: Vector2i) -> void:
 	_terrain.resize(size.x * size.y)
 	_edges_x.resize((size.x + 1) * (size.y + 1))
 	_edges_y.resize((size.x + 1) * (size.y + 1))
+	_furniture.resize(size.x * size.y)
 
 
 func in_bounds_cell(cell: Vector2i) -> bool:
@@ -69,6 +72,18 @@ func set_terrain(cell: Vector2i, index: int) -> bool:
 		return false
 	_terrain[cell_index] = index
 	return true
+
+
+## Id del mueble que ocupa la celda (0 = nada).
+func get_furniture_id(cell: Vector2i) -> int:
+	if not in_bounds_cell(cell):
+		return 0
+	return _furniture[cell.y * size.x + cell.x]
+
+
+func set_furniture_id(cell: Vector2i, id: int) -> void:
+	if in_bounds_cell(cell):
+		_furniture[cell.y * size.x + cell.x] = id
 
 
 func get_edge_type(edge: Edge) -> CellTypes.EdgeType:

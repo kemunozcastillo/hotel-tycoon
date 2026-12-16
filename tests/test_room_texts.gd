@@ -105,3 +105,31 @@ func test_tint_uses_type_color_when_operational_and_warning_when_not() -> void:
 	var bad_state: GameState = bad[0]
 	var bad_room: Room = bad[1]
 	assert_eq(RoomOverlay.tint_of(bad_room, bad_state.rooms.get_type_of(bad_room), bad_state.rooms.get_status(bad_room)), RoomOverlay.INCOMPLETE_TINT)
+
+
+func test_furniture_requirement_texts() -> void:
+	var bed := RoomCheck.new(RoomCheck.Kind.REQUIRED_FURNITURE, false, 0, 1)
+	bed.furniture_name = "Cama"
+	bed.furniture_feminine = true
+	bed.present = 0
+	assert_eq(RoomTexts.problem_text(bed), "Falta cama")
+	bed.present = 1
+	assert_eq(RoomTexts.problem_text(bed), "No se llega a la cama")
+	var desk := RoomCheck.new(RoomCheck.Kind.REQUIRED_FURNITURE, false, 0, 1)
+	desk.furniture_name = "Mostrador"
+	desk.present = 1
+	assert_eq(RoomTexts.problem_text(desk), "No se llega al mostrador")
+	var ok := RoomCheck.new(RoomCheck.Kind.REQUIRED_FURNITURE, true, 1, 1)
+	ok.furniture_name = "Cama"
+	ok.present = 1
+	assert_eq(RoomTexts.requirement_text(ok), "Cama: 1/1")
+
+
+func test_comfort_line() -> void:
+	var types: RoomTypeCatalog = RoomTypeCatalog.load_default()
+	var bedroom: RoomType = types.get_type(&"bedroom")
+	var bathroom: RoomType = types.get_type(&"bathroom")
+	assert_eq(RoomTexts.comfort_line(0, bedroom), "Confort 0 · Básica · Cómoda con 4")
+	assert_eq(RoomTexts.comfort_line(5, bedroom), "Confort 5 · Cómoda (+%s) · Lujosa con 9" % MoneyTexts.format(10))
+	assert_eq(RoomTexts.comfort_line(9, bedroom), "Confort 9 · Lujosa (+%s)" % MoneyTexts.format(25))
+	assert_eq(RoomTexts.comfort_line(0, bathroom), "Confort 0")

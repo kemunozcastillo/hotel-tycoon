@@ -11,12 +11,14 @@ var _registry: RoomRegistry
 var _occupancy: RoomOccupancy
 var _staff: StaffRegistry
 var _cleanliness: RoomCleanliness
+var _grid: GridMap2D
 var _label: RichTextLabel
 var _shown_room: Room = null
 
 
 func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistry,
-		cleanliness: RoomCleanliness) -> void:
+		cleanliness: RoomCleanliness, grid: GridMap2D = null) -> void:
+	_grid = grid
 	_registry = registry
 	_occupancy = occupancy
 	_staff = staff
@@ -52,6 +54,8 @@ func show_room(room: Room) -> void:
 	var type: RoomType = _registry.get_type_of(room)
 	var status: RoomStatus = _registry.get_status(room)
 	var text: String = RoomTexts.panel_bbcode(room, type, status)
+	if type != null and _grid != null:
+		text += "\n" + RoomTexts.comfort_line(RoomFurniture.comfort(room, _grid), type)
 	if room.type_id == GuestRegistry.BEDROOM_TYPE:
 		text += "\n" + RoomTexts.occupancy_line(_occupancy.occupant_of(room.id))
 		text += "\n" + RoomTexts.cleanliness_line(_cleanliness.is_dirty(room.id))

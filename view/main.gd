@@ -22,6 +22,7 @@ var piles_layer: PilesLayer
 var furniture_layer: FurnitureLayer
 var agent_info_panel: AgentInfoPanel
 var shape_preview: ShapePreview
+var furniture_preview: FurniturePreview
 var build_controller: BuildController
 var hud: CanvasLayer
 var toolbar: BuildToolbar
@@ -91,9 +92,12 @@ func _build() -> void:
 	shape_preview = ShapePreview.new()
 	add_child(shape_preview)
 
+	furniture_preview = FurniturePreview.new()
+	add_child(furniture_preview)
+
 	build_controller = BuildController.new()
 	add_child(build_controller)
-	build_controller.setup(state, cursor, shape_preview, LEVEL)
+	build_controller.setup(state, cursor, shape_preview, LEVEL, furniture_preview)
 
 	camera = IsoCamera.new()
 	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
@@ -105,11 +109,12 @@ func _build() -> void:
 	toolbar = BuildToolbar.new()
 	toolbar.position = Vector2(HUD_MARGIN, HUD_MARGIN)
 	hud.add_child(toolbar)
-	toolbar.setup(build_controller, state.room_types)
+	toolbar.setup(build_controller, state.room_types, state.furniture)
 
 	room_info_panel = RoomInfoPanel.new()
 	hud.add_child(room_info_panel)
-	room_info_panel.setup(state.rooms, state.guests.occupancy, state.staff, state.guests.cleanliness)
+	room_info_panel.setup(state.rooms, state.guests.occupancy, state.staff, state.guests.cleanliness,
+			state.grid)
 
 	agent_info_panel = AgentInfoPanel.new()
 	hud.add_child(agent_info_panel)

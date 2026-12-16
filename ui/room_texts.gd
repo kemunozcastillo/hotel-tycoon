@@ -32,6 +32,13 @@ static func problem_text(check: RoomCheck) -> String:
 			if check.actual == 1:
 				return "Falta suelo (1 celda)"
 			return "Falta suelo (%d celdas)" % check.actual
+		RoomCheck.Kind.REQUIRED_FURNITURE:
+			var furniture_label: String = check.furniture_name.to_lower()
+			if check.present == 0:
+				return "Falta %s" % furniture_label
+			if check.furniture_feminine:
+				return "No se llega a la %s" % furniture_label
+			return "No se llega al %s" % furniture_label
 	return ""
 
 
@@ -52,6 +59,8 @@ static func requirement_text(check: RoomCheck) -> String:
 			if check.actual == 1:
 				return "Suelo completo (falta 1 celda)"
 			return "Suelo completo (faltan %d celdas)" % check.actual
+		RoomCheck.Kind.REQUIRED_FURNITURE:
+			return "%s: %d/%d" % [check.furniture_name, check.actual, check.required]
 	return ""
 
 
@@ -91,6 +100,22 @@ static func desk_line(receptionist_name: String, staffed: bool) -> String:
 ## Línea de limpieza de un dormitorio.
 static func cleanliness_line(dirty: bool) -> String:
 	return "Sucio (esperando limpieza)" if dirty else "Limpio"
+
+
+## Línea de confort de una habitación: nivel actual, su extra y el siguiente (si el tipo tiene niveles).
+static func comfort_line(comfort: int, type: RoomType) -> String:
+	if type == null or type.comfort_levels.is_empty():
+		return "Confort %d" % comfort
+	var level: RoomType.ComfortLevel = type.comfort_level_for(comfort)
+	var text: String = "Confort %d · " % comfort
+	if level == null:
+		text += "Básica"
+	else:
+		text += "%s (+%s)" % [level.name, MoneyTexts.format(level.stay_bonus)]
+	var next: RoomType.ComfortLevel = type.next_comfort_level(comfort)
+	if next != null:
+		text += " · %s con %d" % [next.name, next.min_comfort]
+	return text
 
 
 ## Contenido del panel de información en BBCode.

@@ -40,6 +40,7 @@ static func evaluate(room: Room, type: RoomType, grid: GridMap2D = null) -> Room
 		var present: int = 0
 		var usable: int = 0
 		var label: String = str(furniture_id)
+		var feminine: bool = false
 		if grid != null:
 			var counts: Vector2i = RoomFurniture.count_in(items, reachable, grid, furniture_id)
 			present = counts.x
@@ -47,9 +48,11 @@ static func evaluate(room: Room, type: RoomType, grid: GridMap2D = null) -> Room
 			var furniture_type: FurnitureType = grid.furniture.get_type(furniture_id)
 			if furniture_type != null:
 				label = furniture_type.display_name
+				feminine = furniture_type.feminine
 		var check := RoomCheck.new(RoomCheck.Kind.REQUIRED_FURNITURE, usable >= needed, usable, needed)
 		check.furniture_id = furniture_id
 		check.furniture_name = label
+		check.furniture_feminine = feminine
 		check.present = present
 		status.checks.append(check)
 	return status

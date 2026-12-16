@@ -1,0 +1,28 @@
+class_name FurnitureTexts
+extends RefCounted
+## Textos en español de la herramienta de muebles. Funciones puras.
+
+
+## Por qué no se puede colocar el mueble ahí (vacío si se puede).
+static func problem_text(problem: FurniturePlacement.Problem, _type: FurnitureType) -> String:
+	match problem:
+		FurniturePlacement.Problem.NO_FLOOR:
+			return "Hace falta suelo"
+		FurniturePlacement.Problem.OUT_OF_BOUNDS:
+			return "Fuera del mapa"
+		FurniturePlacement.Problem.OCCUPIED:
+			return "Ocupado"
+		FurniturePlacement.Problem.PILE:
+			return "Hay piezas en el suelo"
+		FurniturePlacement.Problem.CROSSES_WALL:
+			return "Cruza una pared"
+		FurniturePlacement.Problem.SPOT_BLOCKED:
+			return "No queda sitio para usarlo"
+		FurniturePlacement.Problem.COVERS_SPOT:
+			return "Tapa el acceso de otro mueble"
+	return ""
+
+
+## Texto del botón de la barra: «Cama (60 €)».
+static func button_text(type: FurnitureType) -> String:
+	return "%s (%s)" % [type.display_name, MoneyTexts.format(type.price)]

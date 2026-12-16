@@ -14,6 +14,7 @@ var required: int
 ## son los utilizables).
 var furniture_id: StringName = &""
 var furniture_name: String = ""
+var furniture_feminine: bool = false
 var present: int = 0
 
 

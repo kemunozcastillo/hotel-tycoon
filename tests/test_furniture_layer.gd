@@ -90,3 +90,26 @@ func test_staying_guest_on_a_bed_is_drawn_lying() -> void:
 	agent.position = Vector2(4.5, 9.5) # celda libre del dormitorio
 	assert_false(view.is_lying(), "alojado en suelo libre, de pie")
 	view.free()
+
+
+func test_lying_guest_sorts_after_the_whole_bed() -> void:
+	# Tumbado, su punto de ordenación pasa delante de todas las celdas de la cama (si no, la celda de
+	# los pies taparía el cuerpo); de pie, es el de sus pies.
+	var state: GameState = HotelFixture.build(1)
+	var guest: Guest = state.guests.arrive(0)
+	var agent: Agent = state.agents.get_agent(guest.agent_id)
+	var view := AgentView.new()
+	view.setup(agent, state.guests, state.staff, state.grid, 0)
+	guest.state = Guest.State.STAYING
+	agent.position = Vector2(5.5, 9.5)
+	view._process(0.0)
+	var bed: PlacedFurniture = state.grid.get_furniture_at(Vector2i(5, 9), 0)
+	var bed_front_y: float = -INF
+	for cell: Vector2i in bed.cells():
+		bed_front_y = maxf(bed_front_y, IsoProjection.grid_to_world(Vector2(cell) + Vector2(0.5, 0.5)).y)
+	assert_true(view.position.y > bed_front_y - FurnitureLayer.SORT_OFFSET, "tumbado se ordena delante de toda la cama (%.1f > %.1f)" % [view.position.y, bed_front_y])
+	assert_true(view.position.y < bed_front_y + IsoProjection.HALF_H - 8.0, "pero detrás de las paredes de delante de la cama")
+	agent.position = Vector2(4.5, 9.5)
+	view._process(0.0)
+	assert_eq(view.position, IsoProjection.grid_to_world(agent.position), "de pie, en sus pies")
+	view.free()

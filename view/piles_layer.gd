@@ -13,10 +13,6 @@ const MAX_CRATES: int = 3
 const CRATE_HALF_WIDTH: float = 8.0
 const CRATE_HALF_DEPTH: float = 4.0
 const CRATE_HEIGHT: float = 6.0
-const CRATE_TOP_COLOR: Color = Color(0.86, 0.66, 0.36)
-const CRATE_LEFT_COLOR: Color = Color(0.62, 0.43, 0.2)
-const CRATE_RIGHT_COLOR: Color = Color(0.72, 0.51, 0.26)
-const CRATE_OUTLINE_COLOR: Color = Color(0.25, 0.16, 0.08, 0.9)
 ## El nodo queda un poco por detrás del centro de la celda: un agente sobre la misma celda se
 ## ordena delante del montón.
 const SORT_OFFSET: float = 1.0
@@ -56,22 +52,38 @@ static func top_face_point(cell: Vector2i, count: int) -> Vector2:
 	return center + Vector2(0.0, -CRATE_HEIGHT * crate_count(count))
 
 
-## Dibuja una caja sobre `canvas` con su base (el centro del rombo de abajo) en `base`. La usan los
-## montones y el operario que lleva piezas.
+## Dibuja una caja sobre `canvas` con su base (el centro del rombo de abajo) en `base`, con los colores
+## del estilo activo: tablas en las caras (una junta a media altura y dos en la tapa, lejos del
+## centro, que queda del color de la tapa) y listones oscuros en las esquinas de delante. La usan
+## los montones y el operario que lleva piezas.
 static func draw_crate(canvas: CanvasItem, base: Vector2, scale_factor: float = 1.0) -> void:
+	var style: ArtStyle = ArtStyle.current()
 	var w: float = CRATE_HALF_WIDTH * scale_factor
 	var d: float = CRATE_HALF_DEPTH * scale_factor
-	var top: Vector2 = base - Vector2(0.0, CRATE_HEIGHT * scale_factor)
+	var h: float = CRATE_HEIGHT * scale_factor
+	var top: Vector2 = base - Vector2(0.0, h)
 	var left_face := PackedVector2Array([top + Vector2(-w, 0), top + Vector2(0, d), base + Vector2(0, d), base + Vector2(-w, 0)])
 	var right_face := PackedVector2Array([top + Vector2(0, d), top + Vector2(w, 0), base + Vector2(w, 0), base + Vector2(0, d)])
 	var top_face := PackedVector2Array([top + Vector2(-w, 0), top + Vector2(0, -d), top + Vector2(w, 0), top + Vector2(0, d)])
-	canvas.draw_colored_polygon(left_face, CRATE_LEFT_COLOR)
-	canvas.draw_colored_polygon(right_face, CRATE_RIGHT_COLOR)
-	canvas.draw_colored_polygon(top_face, CRATE_TOP_COLOR)
+	canvas.draw_colored_polygon(left_face, style.crate_left)
+	canvas.draw_colored_polygon(right_face, style.crate_right)
+	canvas.draw_colored_polygon(top_face, style.crate_top)
+	var seam: Color = Color(style.crate_outline, 0.45)
+	# Junta a media altura en las caras de delante.
+	var mid: Vector2 = Vector2(0.0, -h * 0.5)
+	canvas.draw_line(base + mid + Vector2(-w, 0), base + mid + Vector2(0, d), seam, 1.0)
+	canvas.draw_line(base + mid + Vector2(0, d), base + mid + Vector2(w, 0), seam, 1.0)
+	# Tablas de la tapa: dos juntas paralelas a un lado, a un tercio y dos tercios.
+	for f: float in [1.0 / 3.0, 2.0 / 3.0]:
+		var from: Vector2 = top + Vector2(-w, 0).lerp(Vector2(0, -d), f)
+		var to: Vector2 = top + Vector2(0, d).lerp(Vector2(w, 0), f)
+		canvas.draw_line(from, to, seam, 1.0)
+	# Listón de la esquina de delante.
+	canvas.draw_line(top + Vector2(0, d), base + Vector2(0, d), style.crate_outline, 1.0)
 	for face: PackedVector2Array in [left_face, right_face, top_face]:
 		var outline: PackedVector2Array = face.duplicate()
 		outline.append(face[0])
-		canvas.draw_polyline(outline, CRATE_OUTLINE_COLOR, 1.0)
+		canvas.draw_polyline(outline, style.crate_outline, 1.0)
 
 
 static func _node_position(cell: Vector2i) -> Vector2:

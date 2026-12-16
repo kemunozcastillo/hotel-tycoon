@@ -46,6 +46,23 @@ var crate_left: Color = Color.WHITE
 var crate_right: Color = Color.WHITE
 var crate_outline: Color = Color.BLACK
 
+# --- Personas ---
+var skin_tones: Array[Color] = []
+var hair_colors: Array[Color] = []
+var trousers: Color = Color.BLACK
+var shoes: Color = Color.BLACK
+var hat: Color = Color.BLACK
+var hat_band: Color = Color.BLACK
+var bag: Color = Color.BLACK
+var helmet: Color = Color.YELLOW
+var vest: Color = Color.BLACK
+var tie: Color = Color.WHITE
+var apron: Color = Color.WHITE
+var bucket: Color = Color.GRAY
+var bucket_water: Color = Color.BLUE
+var selection: Color = Color.YELLOW
+var blocked: Color = Color.RED
+
 # --- Muebles ---
 ## Construye la receta de un tipo de mueble: (estilo, FurnitureType) -> FurnitureRecipe o null (null
 ## = la caja por defecto, del color y la altura del tipo).
@@ -148,6 +165,22 @@ static func classic_warm() -> ArtStyle:
 	style.crate_left = Color(0.62, 0.43, 0.20)
 	style.crate_right = Color(0.72, 0.51, 0.26)
 	style.crate_outline = Color(0.25, 0.16, 0.08, 0.9)
+
+	style.skin_tones = [Color(0.96, 0.80, 0.66), Color(0.87, 0.67, 0.50), Color(0.70, 0.50, 0.36), Color(0.52, 0.36, 0.25)]
+	style.hair_colors = [Color(0.22, 0.15, 0.10), Color(0.45, 0.30, 0.16), Color(0.80, 0.64, 0.36), Color(0.10, 0.09, 0.09), Color(0.62, 0.30, 0.16), Color(0.75, 0.75, 0.75)]
+	style.trousers = Color(0.24, 0.24, 0.30)
+	style.shoes = Color(0.14, 0.11, 0.09)
+	style.hat = Color(0.32, 0.22, 0.16)
+	style.hat_band = Color(0.62, 0.20, 0.18)
+	style.bag = Color(0.62, 0.40, 0.20)
+	style.helmet = Color(0.97, 0.80, 0.15)
+	style.vest = Color(0.16, 0.16, 0.20)
+	style.tie = Color(0.97, 0.97, 0.97)
+	style.apron = Color(0.96, 0.96, 0.98)
+	style.bucket = Color(0.55, 0.62, 0.70)
+	style.bucket_water = Color(0.40, 0.75, 0.95)
+	style.selection = Color(1.0, 0.92, 0.4, 0.95)
+	style.blocked = Color(1.0, 0.35, 0.3)
 
 	style.furniture_builder = ClassicWarmFurniture.recipe_for
 	return style

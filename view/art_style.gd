@@ -1,0 +1,119 @@
+class_name ArtStyle
+extends RefCounted
+## Estilo visual del juego: la paleta y las recetas con que se dibuja todo (suelos, terreno,
+## paredes, muebles, personas, montones). Todos los dibujos de `view/` le piden los colores al
+## estilo activo (`current()`) en vez de tenerlos en constantes propias.
+##
+## Hoy hay un solo estilo, «clásico cálido» (`classic_warm()`): un hotel de gama media con madera,
+## tonos crema y telas apagadas. Para añadir otro (moderno, de lujo...) basta con otra función que
+## construya un ArtStyle con otros valores y activarlo con `set_current` (elegirlo desde el juego o
+## guardarlo en la partida queda para cuando haga falta: tocaría `sim/`).
+
+## Acabados de suelo. El 0 es el de por defecto: suelo sin habitación o de una habitación sin tipo
+## (o de un tipo que el estilo no conoce).
+var floor_finishes: Array[FloorFinish] = []
+## Id de tipo de habitación -> id de acabado.
+var room_floors: Dictionary = {}
+
+# --- Paredes y puertas ---
+var wall_face_x: Color = Color.WHITE
+var wall_face_y: Color = Color.WHITE
+var wall_cap: Color = Color.WHITE
+var wall_cornice: Color = Color.WHITE
+var wall_wainscot_x: Color = Color.WHITE
+var wall_wainscot_y: Color = Color.WHITE
+var wall_base: Color = Color.BLACK
+var door_frame: Color = Color.BLACK
+var door_leaf: Color = Color.BLACK
+var door_leaf_dark: Color = Color.BLACK
+var threshold: Color = Color.BLACK
+
+# --- Maderas y generales ---
+var wood_dark: Color = Color.BLACK
+var wood_mid: Color = Color.BLACK
+var wood_light: Color = Color.BLACK
+var outline: Color = Color.BLACK
+var shadow: Color = Color(0, 0, 0, 0.3)
+
+# --- Exterior ---
+var street_marking: Color = Color.WHITE
+var curb: Color = Color.WHITE
+var curb_shadow: Color = Color.BLACK
+
+# --- Cajas (montones y la del operario) ---
+var crate_top: Color = Color.WHITE
+var crate_left: Color = Color.WHITE
+var crate_right: Color = Color.WHITE
+var crate_outline: Color = Color.BLACK
+
+static var _current: ArtStyle = null
+
+
+## El estilo activo (el clásico cálido si nadie ha puesto otro).
+static func current() -> ArtStyle:
+	if _current == null:
+		_current = classic_warm()
+	return _current
+
+
+static func set_current(style: ArtStyle) -> void:
+	_current = style
+
+
+## Índice (en `floor_finishes`) del acabado de un tipo de habitación; 0 si no tiene.
+func floor_index_for(room_type_id: StringName) -> int:
+	if room_type_id == &"" or not room_floors.has(room_type_id):
+		return 0
+	var finish_id: StringName = room_floors[room_type_id]
+	for i in range(floor_finishes.size()):
+		if floor_finishes[i].id == finish_id:
+			return i
+	return 0
+
+
+## Estilo «clásico cálido»: tarima de roble en los pasillos, moqueta granate en los dormitorios,
+## baldosa crema en los baños, parqué en la recepción y hormigón en el almacén; paredes crema con
+## zócalo de madera.
+static func classic_warm() -> ArtStyle:
+	var style := ArtStyle.new()
+	style.floor_finishes = [
+		FloorFinish.new(&"corridor", FloorFinish.Pattern.PLANKS, Color(0.74, 0.58, 0.40), Color(0.60, 0.45, 0.30)),
+		FloorFinish.new(&"carpet", FloorFinish.Pattern.CARPET, Color(0.56, 0.25, 0.27), Color(0.70, 0.52, 0.32)),
+		FloorFinish.new(&"tiles", FloorFinish.Pattern.TILES, Color(0.90, 0.87, 0.79), Color(0.76, 0.82, 0.83)),
+		FloorFinish.new(&"parquet", FloorFinish.Pattern.PARQUET, Color(0.66, 0.45, 0.27), Color(0.55, 0.36, 0.21)),
+		FloorFinish.new(&"concrete", FloorFinish.Pattern.CONCRETE, Color(0.60, 0.58, 0.54), Color(0.50, 0.48, 0.45)),
+	]
+	style.room_floors = {
+		&"bedroom": &"carpet",
+		&"bathroom": &"tiles",
+		&"reception": &"parquet",
+		&"storage": &"concrete",
+	}
+
+	style.wall_face_x = Color(0.93, 0.88, 0.78)
+	style.wall_face_y = Color(0.79, 0.74, 0.65)
+	style.wall_cap = Color(0.98, 0.96, 0.91)
+	style.wall_cornice = Color(0.70, 0.62, 0.50)
+	style.wall_wainscot_x = Color(0.58, 0.40, 0.25)
+	style.wall_wainscot_y = Color(0.47, 0.32, 0.20)
+	style.wall_base = Color(0.30, 0.21, 0.14)
+	style.door_frame = Color(0.42, 0.27, 0.15)
+	style.door_leaf = Color(0.62, 0.42, 0.24)
+	style.door_leaf_dark = Color(0.50, 0.33, 0.18)
+	style.threshold = Color(0.48, 0.33, 0.20)
+
+	style.wood_dark = Color(0.40, 0.26, 0.15)
+	style.wood_mid = Color(0.58, 0.39, 0.22)
+	style.wood_light = Color(0.76, 0.58, 0.38)
+	style.outline = Color(0.12, 0.09, 0.07, 0.85)
+	style.shadow = Color(0.05, 0.03, 0.02, 0.30)
+
+	style.street_marking = Color(0.92, 0.88, 0.70)
+	style.curb = Color(0.82, 0.80, 0.75)
+	style.curb_shadow = Color(0.36, 0.36, 0.38)
+
+	style.crate_top = Color(0.86, 0.66, 0.36)
+	style.crate_left = Color(0.62, 0.43, 0.20)
+	style.crate_right = Color(0.72, 0.51, 0.26)
+	style.crate_outline = Color(0.25, 0.16, 0.08, 0.9)
+	return style

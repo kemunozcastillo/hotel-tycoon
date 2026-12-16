@@ -15,6 +15,10 @@ var _furniture_toggle: Button
 var _furniture_row: HBoxContainer
 # true mientras la fila de muebles está abierta (botón «Muebles» pulsado).
 var _furniture_open: bool = false
+# true mientras un cambio de herramienta lo provoca la propia fila de muebles.
+var _keep_row: bool = false
+# Los botones de mueble tienen su propio grupo: así «Muebles» sigue pulsado mientras se elige uno.
+var _furniture_group: ButtonGroup
 var _hint: Label
 
 
@@ -47,9 +51,11 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 		_furniture_row = HBoxContainer.new()
 		_furniture_row.add_theme_constant_override("separation", 8)
 		_furniture_row.visible = false
+		_furniture_group = ButtonGroup.new()
+		_furniture_group.allow_unpress = true
 		rows.add_child(_furniture_row)
 		for type: FurnitureType in furniture.get_types():
-			_add_furniture_button(_furniture_row, _group, type)
+			_add_furniture_button(_furniture_row, _furniture_group, type)
 
 	# Herramienta de desarrollo para crear, seleccionar y mandar agentes.
 	box.add_child(VSeparator.new())
@@ -88,32 +94,38 @@ func _add_furniture_button(parent: Control, group: ButtonGroup, type: FurnitureT
 	_furniture_buttons[type.id] = button
 
 
+## «Muebles» abre o cierra la fila. Al abrirla no hay mueble elegido; al cerrarla se suelta la herramienta.
 func _on_furniture_toggle_toggled(pressed: bool) -> void:
 	if pressed:
 		_furniture_open = true
-		if _controller.selected_furniture_id != &"":
-			_controller.select_furniture(_controller.selected_furniture_id)
-		else:
-			_controller.set_tool(BuildController.Tool.NONE)
+		_change_tool_keeping_row(BuildController.Tool.NONE)
 	else:
-		# Pasar a un botón de mueble no cierra la fila; cualquier otro botón sí.
-		if not _pressed_is_furniture():
-			_furniture_open = false
-			if _controller.current_tool == BuildController.Tool.FURNITURE and not _another_button_is_pressed():
-				_controller.set_tool(BuildController.Tool.NONE)
-	_sync_furniture_row()
-
-
-func _pressed_is_furniture() -> bool:
-	return _furniture_buttons.values().has(_group.get_pressed_button())
+		_furniture_open = false
+		# Si otro botón del grupo principal se acaba de pulsar, él decide la herramienta (y no hay que
+		# sincronizar ahora: desmarcaría el botón nuevo antes de que avise).
+		if _another_button_is_pressed():
+			_furniture_row.visible = false
+			return
+		if _controller.current_tool == BuildController.Tool.FURNITURE:
+			_controller.set_tool(BuildController.Tool.NONE)
+		_on_selection_changed()
 
 
 func _on_furniture_button_toggled(pressed: bool, type_id: StringName) -> void:
 	if pressed:
 		_controller.select_furniture(type_id)
 	elif _controller.current_tool == BuildController.Tool.FURNITURE and _controller.selected_furniture_id == type_id \
-			and not _another_button_is_pressed():
-		_controller.set_tool(BuildController.Tool.NONE)
+			and _furniture_group.get_pressed_button() == null:
+		# Pulsar otra vez el mueble elegido lo suelta, pero la fila sigue abierta.
+		_change_tool_keeping_row(BuildController.Tool.NONE)
+
+
+## Cambia la herramienta sin que la sincronización cierre la fila de muebles.
+func _change_tool_keeping_row(new_tool: BuildController.Tool) -> void:
+	_keep_row = true
+	_controller.set_tool(new_tool)
+	_on_selection_changed()
+	_keep_row = false
 
 
 func _add_tool_button(parent: Control, group: ButtonGroup, label: String, build_tool: BuildController.Tool) -> void:
@@ -172,10 +184,13 @@ func _on_selection_changed(_value: Variant = null) -> void:
 	for furniture_id: StringName in _furniture_buttons.keys():
 		var picked: bool = tool_now == BuildController.Tool.FURNITURE and _controller.selected_furniture_id == furniture_id
 		(_furniture_buttons[furniture_id] as Button).set_pressed_no_signal(picked)
-	if tool_now != BuildController.Tool.NONE and tool_now != BuildController.Tool.FURNITURE:
+	if tool_now == BuildController.Tool.FURNITURE:
+		_furniture_open = true
+	elif not _keep_row:
+		# Esc, código u otra herramienta: la fila se cierra.
 		_furniture_open = false
 	if _furniture_toggle != null:
-		_furniture_toggle.set_pressed_no_signal(_furniture_open or tool_now == BuildController.Tool.FURNITURE)
+		_furniture_toggle.set_pressed_no_signal(_furniture_open)
 	_sync_furniture_row()
 
 
@@ -183,5 +198,5 @@ func _on_selection_changed(_value: Variant = null) -> void:
 func _sync_furniture_row() -> void:
 	if _furniture_toggle == null:
 		return
-	_furniture_row.visible = _furniture_open or _controller.current_tool == BuildController.Tool.FURNITURE
+	_furniture_row.visible = _furniture_open
 	_hint.text = FURNITURE_HINT_TEXT if _controller.current_tool == BuildController.Tool.FURNITURE else HINT_TEXT

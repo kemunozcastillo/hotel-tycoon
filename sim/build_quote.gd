@@ -39,7 +39,8 @@ func is_empty() -> bool:
 
 ## `reuse_stored` dice si lo que se guarda en la orden entra al inventario y puede usarse en las
 ## operaciones siguientes (sin personal). Con personal exigido es false: lo guardado queda en un
-## montón, que ocupa sitio pero no se puede usar para construir hasta que llega al almacén.
+## montón, que ocupa sitio pero no se puede usar para construir hasta que llega al almacén, y lo que
+## no tiene dónde dejar su montón (`BuildOp.can_pile` false) se vende.
 static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKinds, balance: int,
 		reuse_stored: bool = true) -> BuildQuote:
 	var quote := BuildQuote.new()
@@ -58,7 +59,8 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKind
 	for op in ops:
 		if op.freed_kind >= 0:
 			var freed: int = op.freed_kind
-			if storing and capacity > stored_total:
+			var pileable: bool = reuse_stored or op.can_pile
+			if storing and pileable and capacity > stored_total:
 				stored_total += 1
 				if reuse_stored:
 					stock[freed] += 1
@@ -67,7 +69,7 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKind
 				var value: int = kinds.sale_value(freed, op.freed_condition)
 				quote.income += value
 				quote.sold += 1
-				if storing:
+				if storing and pileable:
 					quote.no_room += 1
 				running += value
 		if op.needed_kind >= 0:

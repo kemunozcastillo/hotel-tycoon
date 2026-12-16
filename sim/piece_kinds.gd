@@ -71,8 +71,8 @@ func kind_of_id(id: StringName) -> int:
 
 
 ## Los ids de todos los tipos, en orden (para guardar la partida).
-func palette() -> Array:
-	var ids: Array = []
+func palette() -> Array[String]:
+	var ids: Array[String] = []
 	for kind in range(count()):
 		ids.append(str(id_of(kind)))
 	return ids

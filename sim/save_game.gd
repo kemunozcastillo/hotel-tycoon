@@ -68,8 +68,15 @@ static func serialize(state: GameState) -> Dictionary:
 		"staff": state.staff.serialize(),
 		"cleanliness": state.guests.cleanliness.serialize(),
 		"piles": state.piles.serialize(),
-		"piece_palette": state.piece_kinds.palette(),
+		"piece_palette": _plain_array(state.piece_kinds.palette()),
 	}
+
+
+## Copia sin tipo de una lista: lo guardado es como lo que se lee del JSON (cualquier valor cabe).
+static func _plain_array(values: Array) -> Array:
+	var plain: Array = []
+	plain.append_array(values)
+	return plain
 
 
 ## El texto del archivo. Los decimales se escriben con toda su precisión.

@@ -159,9 +159,11 @@ func plan_place_floor(cell: Vector2i, level: int, type: CellTypes.FloorType = Ce
 func plan_remove_floor(cell: Vector2i, level: int) -> Array[BuildOp]:
 	var op: BuildOp = _floor_op(cell, level, CellTypes.FloorType.NONE)
 	var cells: Array[Vector2i] = []
+	var floor_ops: Array[BuildOp] = []
 	if op != null:
 		cells.append(cell)
-	return _with_furniture_removals(cells, [op], level)
+		floor_ops.append(op)
+	return _with_furniture_removals(cells, floor_ops, level)
 
 
 func plan_place_wall(edge: Edge, level: int) -> Array[BuildOp]:
@@ -239,6 +241,7 @@ func plan_demolish_room(rect: Rect2i, level: int) -> Array[BuildOp]:
 ## El presupuesto de una lista de operaciones con el estado actual del dinero y del inventario. Es
 ## la única llamada a `BuildQuote.evaluate`: la vista previa y `execute` usan este mismo cálculo.
 func quote(ops: Array[BuildOp]) -> BuildQuote:
+	_plan_piles(ops)
 	return BuildQuote.evaluate(ops, _inventory, _inventory.kinds, _ledger.balance, pile_sink == null)
 
 
@@ -267,10 +270,11 @@ func execute(ops: Array[BuildOp]) -> int:
 		# o se vende.
 		if op.freed_kind >= 0:
 			var freed: int = op.freed_kind
-			if _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied:
+			if _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied \
+					and (pile_sink == null or op.can_pile):
 				occupied += 1
 				if pile_sink != null:
-					pile_sink.add(_pile_cell(op), op.level, freed, op.freed_condition)
+					pile_sink.add(op.pile_cell, op.level, freed, op.freed_condition)
 				else:
 					_inventory.add(freed, op.freed_condition)
 			else:
@@ -371,7 +375,7 @@ func _furniture_removal_op(item: PlacedFurniture) -> BuildOp:
 
 ## Las operaciones de quitar suelo precedidas de la retirada de cada mueble que ocupa alguna de
 ## `cells` (una sola vez por mueble).
-func _with_furniture_removals(cells: Array[Vector2i], floor_ops: Array, level: int) -> Array[BuildOp]:
+func _with_furniture_removals(cells: Array[Vector2i], floor_ops: Array[BuildOp], level: int) -> Array[BuildOp]:
 	var ops: Array[BuildOp] = []
 	var seen: Dictionary = {}
 	for cell: Vector2i in cells:
@@ -379,25 +383,73 @@ func _with_furniture_removals(cells: Array[Vector2i], floor_ops: Array, level: i
 		if item != null and not seen.has(item.id):
 			seen[item.id] = true
 			_append(ops, _furniture_removal_op(item))
-	for op: Variant in floor_ops:
-		_append(ops, op as BuildOp)
+	ops.append_array(floor_ops)
 	return ops
 
 
-## Dónde queda el montón de lo que retira `op`: un suelo, en su celda; una pared o puerta, en la
-## celda que posee la arista si se puede pisar y si no en la otra (salvo que la otra quede fuera
-## del mapa). Se mira antes de aplicar `op`, con el mapa como lo dejaron las operaciones anteriores.
-func _pile_cell(op: BuildOp) -> Vector2i:
-	if op.is_furniture:
-		return op.origin
-	if op.is_floor:
-		return op.cell
-	if _grid.is_walkable(op.edge.cell, op.level):
-		return op.edge.cell
-	for cell: Vector2i in op.edge.cells():
-		if cell != op.edge.cell and _grid.in_bounds(cell):
-			return cell
-	return op.edge.cell
+## Rellena `pile_cell` y `can_pile` de cada operación (ver BuildOp) antes del presupuesto, para que
+## el presupuesto y la ejecución decidan lo mismo. Un mueble deja su montón en su origen y un suelo en
+## su celda; una pared o puerta, en la celda que posee la arista si se puede pisar, si no en la otra
+## si se puede pisar, y si no hay ninguna, no deja montón (se vende). "Se puede pisar" se mira como
+## quedará el mapa justo antes de esa operación, con lo que cambian las anteriores de la lista.
+func _plan_piles(ops: Array[BuildOp]) -> void:
+	# celda (x, y, nivel) -> suelo, y -> true si bloquea un mueble / quedó libre de uno, según las
+	# operaciones ya repasadas.
+	var floors: Dictionary = {}
+	var blocked: Dictionary = {}
+	var freed: Dictionary = {}
+	for op: BuildOp in ops:
+		op.can_pile = true
+		if op.is_furniture:
+			op.pile_cell = op.origin
+		elif op.is_floor:
+			op.pile_cell = op.cell
+		elif pile_sink != null and op.freed_kind >= 0:
+			op.can_pile = false
+			op.pile_cell = op.edge.cell
+			var candidates: Array[Vector2i] = [op.edge.cell]
+			for cell: Vector2i in op.edge.cells():
+				if cell != op.edge.cell:
+					candidates.append(cell)
+			for cell: Vector2i in candidates:
+				if _walkable_after(cell, op.level, floors, blocked, freed):
+					op.pile_cell = cell
+					op.can_pile = true
+					break
+		if pile_sink == null:
+			continue
+		# Lo que cambia esta operación, para las siguientes.
+		if op.is_floor:
+			floors[_cell_key(op.cell, op.level)] = op.new_floor
+		elif op.is_furniture:
+			var removed: PlacedFurniture = _grid.get_furniture_by_id(op.furniture_id) if op.furniture_id > 0 else null
+			if removed != null:
+				for cell: Vector2i in removed.cells():
+					freed[_cell_key(cell, op.level)] = true
+					blocked.erase(_cell_key(cell, op.level))
+			elif op.furniture_id == 0 and op.furniture_type != null and op.furniture_type.blocks:
+				for cell: Vector2i in op.furniture_type.footprint(op.origin, op.rotation):
+					blocked[_cell_key(cell, op.level)] = true
+
+
+## `GridMap2D.is_walkable` de la celda como quedará tras las operaciones repasadas por `_plan_piles`
+## (las que no tocan la celda la dejan como está ahora).
+func _walkable_after(cell: Vector2i, level: int, floors: Dictionary, blocked: Dictionary, freed: Dictionary) -> bool:
+	var key: Vector3i = _cell_key(cell, level)
+	if not floors.has(key) and not blocked.has(key) and not freed.has(key):
+		return _grid.is_walkable(cell, level)
+	if not _grid.has_level(level) or not _grid.in_bounds(cell) or blocked.has(key):
+		return false
+	if not freed.has(key):
+		var item: PlacedFurniture = _grid.get_furniture_at(cell, level)
+		if item != null and item.blocks():
+			return false
+	var floor_type: int = int(floors.get(key, _grid.get_floor_type(cell, level)))
+	return floor_type != CellTypes.FloorType.NONE or _grid.get_terrain_type(cell, level).walkable
+
+
+static func _cell_key(cell: Vector2i, level: int) -> Vector3i:
+	return Vector3i(cell.x, cell.y, level)
 
 
 func _apply_to_grid(op: BuildOp) -> bool:

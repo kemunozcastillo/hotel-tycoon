@@ -229,11 +229,65 @@ func test_floor_goes_to_its_cell_and_edges_to_a_walkable_side() -> void:
 	assert_eq(state.piles.count_at(Vector2i(17, 7), 0), 1, "va al lado que se pisa")
 	assert_eq(state.piles.contents(Vector2i(17, 7), 0)[_slot(DOOR, NEW)], 1)
 	# Arista del borde norte del mapa: la otra celda queda fuera, así que se queda en la suya.
+	state.build.place_floor(Vector2i(20, 0), 0)
 	var border := Edge.new(Vector2i(20, 0), Edge.Axis.X)
 	state.build.place_wall(border, 0)
 	state.build.remove_wall(border, 0)
 	assert_eq(state.piles.count_at(Vector2i(20, 0), 0), 1, "nunca fuera del mapa")
 	assert_eq(state.inventory.total_items(), 0)
+
+
+func test_edge_without_a_walkable_side_is_sold_and_the_quote_says_so() -> void:
+	var state := _state()
+	_storage(state)
+	state.inventory.removal_mode = Inventory.RemovalMode.STORE
+	state.build.fill_rect_floor(Rect2i(Vector2i(10, 8), Vector2i(2, 2)), 0) # (10..11, 8..9)
+	var blocked := Edge.new(Vector2i(10, 9), Edge.Axis.X) # entre (10, 8) y (10, 9)
+	var half := Edge.new(Vector2i(11, 9), Edge.Axis.X) # entre (11, 8) y (11, 9)
+	state.build.place_wall(blocked, 0)
+	state.build.place_wall(half, 0)
+	# Plantas (bloquean) a los dos lados de `blocked` y a un lado de `half`.
+	assert_true(state.build.place_furniture(&"plant", Vector2i(10, 8), 0, 0))
+	assert_true(state.build.place_furniture(&"plant", Vector2i(10, 9), 0, 0))
+	assert_true(state.build.place_furniture(&"plant", Vector2i(11, 9), 0, 0))
+
+	var budget: BuildQuote = state.build.quote(state.build.plan_remove_wall(blocked, 0))
+	assert_eq(budget.stored, 0, "no hay dónde dejar el montón")
+	assert_eq(budget.sold, 1, "así que se vende")
+	assert_eq(budget.no_room, 0, "no es por falta de sitio en el almacén")
+	var balance: int = state.ledger.balance
+	assert_true(state.build.remove_wall(blocked, 0))
+	assert_eq(state.piles.total_items(), 0, "ningún montón sobre un mueble")
+	assert_eq(state.ledger.balance - balance, budget.income, "cobra lo que dijo el presupuesto")
+	assert_true(budget.income > 0)
+
+	# Con un lado libre, el montón va a ese lado aunque no sea la celda que posee la arista.
+	budget = state.build.quote(state.build.plan_remove_wall(half, 0))
+	assert_eq(budget.stored, 1)
+	assert_true(state.build.remove_wall(half, 0))
+	assert_eq(state.piles.count_at(Vector2i(11, 8), 0), 1, "al lado que se pisa")
+	assert_eq(state.piles.count_at(Vector2i(11, 9), 0), 0)
+
+
+func test_pile_side_counts_what_the_same_order_changes_first() -> void:
+	var state := _state()
+	_storage(state)
+	state.inventory.removal_mode = Inventory.RemovalMode.STORE
+	# Dos celdas con suelo separadas por una pared, y una planta en la que posee la arista.
+	state.build.fill_rect_floor(Rect2i(Vector2i(14, 8), Vector2i(1, 2)), 0) # (14, 8) y (14, 9)
+	var edge := Edge.new(Vector2i(14, 9), Edge.Axis.X)
+	state.build.place_wall(edge, 0)
+	assert_true(state.build.place_furniture(&"plant", Vector2i(14, 9), 0, 0))
+	# Una orden que primero quita el suelo de (14, 8) (sin terreno deja de pisarse) y luego la pared:
+	# ya no queda ningún lado pisable para el montón de la pared.
+	var ops: Array[BuildOp] = state.build.plan_remove_floor(Vector2i(14, 8), 0)
+	ops.append_array(state.build.plan_remove_wall(edge, 0))
+	var budget: BuildQuote = state.build.quote(ops)
+	assert_eq(budget.stored, 1, "solo el suelo va a un montón")
+	assert_eq(budget.sold, 1, "la pared se vende")
+	assert_eq(state.build.execute(ops), 2)
+	assert_eq(state.piles.total_items(), 1)
+	assert_eq(state.piles.count_at(Vector2i(14, 8), 0), 1, "el suelo, en su celda")
 
 
 func test_pieces_in_piles_count_against_capacity() -> void:

@@ -27,3 +27,9 @@ var freed_kind: int = -1
 var freed_condition: BuildItem.Condition = BuildItem.Condition.USED
 ## La pieza que hace falta colocar (BuildItem.Kind, o -1 si solo se retira algo).
 var needed_kind: int = -1
+
+## Con personal exigido, lo que se guarda va a un montón: en qué celda (`pile_cell`) y si hay alguna
+## donde dejarlo (`can_pile`; una pared o puerta sin ninguna celda pisable a su lado se vende). Lo
+## rellena `BuildCommands.quote` antes del presupuesto, y la ejecución usa lo mismo.
+var pile_cell: Vector2i = Vector2i.ZERO
+var can_pile: bool = true

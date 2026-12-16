@@ -30,7 +30,7 @@ var storage_capacity_per_cell: int = 0
 var required_furniture: Dictionary = {}
 ## Categorías de confort (solo los dormitorios las usan), ordenadas por `min_comfort` creciente. Por
 ## debajo de la primera la habitación es «básica» y no cobra extra.
-var comfort_levels: Array = []
+var comfort_levels: Array[RoomType.ComfortLevel] = []
 
 
 ## Una categoría de confort: a partir de `min_comfort` la estancia suma `stay_bonus` al precio.

@@ -19,6 +19,7 @@ var cursor: CellCursor
 var entrance_layer: EntranceLayer
 var agents_layer: AgentsLayer
 var piles_layer: PilesLayer
+var furniture_layer: FurnitureLayer
 var agent_info_panel: AgentInfoPanel
 var shape_preview: ShapePreview
 var build_controller: BuildController
@@ -77,11 +78,15 @@ func _build() -> void:
 
 	agents_layer = AgentsLayer.new()
 	add_child(agents_layer)
-	agents_layer.setup(state.agents, state.guests, state.staff, level_view.get_entities_root())
+	agents_layer.setup(state.agents, state.guests, state.staff, level_view.get_entities_root(), state.grid, LEVEL)
 
 	piles_layer = PilesLayer.new()
 	add_child(piles_layer)
 	piles_layer.setup(state.piles, level_view.get_entities_root(), LEVEL)
+
+	furniture_layer = FurnitureLayer.new()
+	add_child(furniture_layer)
+	furniture_layer.setup(state.grid, level_view.get_entities_root(), LEVEL)
 
 	shape_preview = ShapePreview.new()
 	add_child(shape_preview)

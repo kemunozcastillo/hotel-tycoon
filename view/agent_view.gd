@@ -36,9 +36,15 @@ var _guests: GuestRegistry
 var _staff: StaffRegistry
 var _last_state: Agent.State = Agent.State.IDLE
 var _last_look: int = 0
+## Para saber si el agente está sobre una celda no pisable (un huésped alojado, sobre su cama).
+var _grid: GridMap2D
+var _level: int = 0
+var _last_lying: bool = false
 
 
-func setup(p_agent: Agent, guests: GuestRegistry, staff: StaffRegistry) -> void:
+func setup(p_agent: Agent, guests: GuestRegistry, staff: StaffRegistry, grid: GridMap2D = null, level: int = 0) -> void:
+	_grid = grid
+	_level = level
 	agent = p_agent
 	_guests = guests
 	_staff = staff
@@ -50,10 +56,22 @@ func setup(p_agent: Agent, guests: GuestRegistry, staff: StaffRegistry) -> void:
 func _process(_delta: float) -> void:
 	_follow_agent()
 	var look: int = _look()
-	if agent.state != _last_state or look != _last_look:
+	var lying: bool = is_lying()
+	if agent.state != _last_state or look != _last_look or lying != _last_lying:
 		_last_state = agent.state
 		_last_look = look
+		_last_lying = lying
 		queue_redraw()
+
+
+## Si es un huésped alojado sobre una celda no pisable (su cama): se dibuja tumbado.
+func is_lying() -> bool:
+	if _grid == null or _guests == null:
+		return false
+	var guest: Guest = _guests.get_guest_by_agent(agent.id)
+	if guest == null or guest.state != Guest.State.STAYING:
+		return false
+	return not _grid.is_walkable(Vector2i(floori(agent.position.x), floori(agent.position.y)), _level)
 
 
 ## 0 = agente normal, 1 = huésped, 2 = huésped de viaje (llegando o yéndose, con maleta),
@@ -87,6 +105,9 @@ func _follow_agent() -> void:
 
 
 func _draw() -> void:
+	if is_lying():
+		_draw_lying()
+		return
 	draw_colored_polygon(_ellipse(Vector2.ZERO, Vector2(9, 4.5)), SHADOW_COLOR)
 	if selected:
 		var ring: PackedVector2Array = _ellipse(Vector2.ZERO, Vector2(13, 6.5))
@@ -116,6 +137,23 @@ func _draw() -> void:
 		var font: Font = ThemeDB.fallback_font
 		draw_string_outline(font, head_center + Vector2(-3, -9), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, 4, OUTLINE_COLOR)
 		draw_string(font, head_center + Vector2(-3, -9), "!", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, BLOCKED_COLOR)
+
+
+## Huésped tumbado sobre la cama: cuerpo horizontal (más ancho que alto) con la cabeza en un extremo,
+## a la altura de la cama.
+func _draw_lying() -> void:
+	var center := Vector2(0.0, -12.0)
+	if selected:
+		var ring: PackedVector2Array = _ellipse(center, Vector2(17, 8))
+		ring.append(ring[0])
+		draw_polyline(ring, SELECTION_COLOR, 2.0)
+	var body: PackedVector2Array = _ellipse(center, Vector2(11, 4.5))
+	draw_colored_polygon(body, body_color_of(agent))
+	body.append(body[0])
+	draw_polyline(body, OUTLINE_COLOR, 1.0)
+	var head_center: Vector2 = center + Vector2(-12.0, 0.0)
+	draw_circle(head_center, HEAD_RADIUS, SKIN_COLOR)
+	draw_arc(head_center, HEAD_RADIUS, 0.0, TAU, 16, OUTLINE_COLOR, 1.0)
 
 
 ## Detalles del uniforme: chaleco y pajarita (recepción), delantal (limpieza) o casco (operario, con

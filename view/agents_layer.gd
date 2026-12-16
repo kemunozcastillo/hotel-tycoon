@@ -11,11 +11,15 @@ var _registry: AgentRegistry
 var _guests: GuestRegistry
 var _staff: StaffRegistry
 var _entities_root: Node2D
+var _grid: GridMap2D
+var _level: int = 0
 var _views: Dictionary = {} # id -> AgentView
 var _selected_id: int = 0
 
 
-func setup(registry: AgentRegistry, guests: GuestRegistry, staff: StaffRegistry, entities_root: Node2D) -> void:
+func setup(registry: AgentRegistry, guests: GuestRegistry, staff: StaffRegistry, entities_root: Node2D, grid: GridMap2D = null, level: int = 0) -> void:
+	_grid = grid
+	_level = level
 	_registry = registry
 	_guests = guests
 	_staff = staff
@@ -74,7 +78,7 @@ func _on_agent_added(agent: Agent) -> void:
 func _add_view(agent: Agent) -> void:
 	var view := AgentView.new()
 	_entities_root.add_child(view)
-	view.setup(agent, _guests, _staff)
+	view.setup(agent, _guests, _staff, _grid, _level)
 	view.selected = agent.id == _selected_id
 	_views[agent.id] = view
 

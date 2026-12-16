@@ -26,6 +26,7 @@ func _initialize() -> void:
 	await _check_shapes()
 	await _check_types()
 	await _check_agents()
+	await _check_furniture()
 	await _check_guests()
 	await _check_staff()
 	await _check_cleaning()
@@ -364,11 +365,15 @@ func _check_types() -> void:
 	_check(not state.rooms.get_status(bathroom).is_operational(), "el estado del registro coincide")
 	_save_args(5)
 
-	# Con una puerta pasa a operativa; el tipo se conserva.
+	# Con una puerta y sus muebles (inodoro y lavabo) pasa a operativa; el tipo se conserva.
 	state.build.place_door(Edge.from_side(Vector2i(20, 20), Edge.Side.NORTH), 0)
 	await _frames(3)
 	text = panel.get_plain_text()
-	_check(text.contains("Operativa") and not text.contains("No operativa"), "con puerta el panel dice Operativa")
+	_check(text.contains("Puertas: mínimo 1 (tiene 1)") and text.contains("Inodoro: 0/1") and text.contains("No operativa"), "con puerta pero sin muebles sigue sin ser operativa: '%s'" % text)
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(Vector2i(20, 20), 0)), "se amuebla el baño (inodoro y lavabo)")
+	await _frames(3)
+	text = panel.get_plain_text()
+	_check(text.contains("Operativa") and not text.contains("No operativa"), "con puerta y muebles el panel dice Operativa: '%s'" % text)
 	_check(state.rooms.get_room_at(Vector2i(20, 20), 0).type_id == &"bathroom", "y el tipo se conserva")
 
 	# Dormitorio: bien asignado al dormitorio, y mal asignado al baño (2x2 es pequeño).
@@ -377,7 +382,8 @@ func _check_types() -> void:
 	_check(controller.selected_type_id == &"bedroom" and bedroom_button.button_pressed and not bathroom_button.button_pressed, "cambiar de tipo en la paleta")
 	await _click_grid(_center(Vector2i(24, 20)), MOUSE_BUTTON_LEFT)
 	_check(state.rooms.get_room_at(Vector2i(24, 20), 0).type_id == &"bedroom", "clic asigna Dormitorio")
-	_check(state.rooms.get_status(state.rooms.get_room_at(Vector2i(24, 20), 0)).is_operational(), "el dormitorio de 2x3 con puerta es operativo")
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(Vector2i(24, 20), 0)), "se le pone una cama")
+	_check(state.rooms.get_status(state.rooms.get_room_at(Vector2i(24, 20), 0)).is_operational(), "el dormitorio de 2x3 con puerta y cama es operativo")
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_LEFT)
 	await _frames(2)
 	var small_bedroom: Room = state.rooms.get_room_at(Vector2i(20, 20), 0)
@@ -537,6 +543,120 @@ func _check_agents() -> void:
 	await _frames(3)
 
 
+func _check_furniture() -> void:
+	print("== muebles")
+	var state: GameState = _main.state
+	var controller: BuildController = _main.build_controller
+	var toolbar: BuildToolbar = _main.toolbar
+	var camera: IsoCamera = _main.camera
+	var preview: FurniturePreview = _main.furniture_preview
+	var layer: FurnitureLayer = _main.furniture_layer
+	var panel: RoomInfoPanel = _main.room_info_panel
+	var away := Vector2(40.0, 400.0)
+	# Un dormitorio de 3x2 con la puerta al norte de (8,8). La cama irá girada 2 con el origen en
+	# (10,8): huella en la columna del este, (10,8)-(10,9), y puntos de uso en la del medio.
+	var bedroom_rect := Rect2i(Vector2i(8, 8), Vector2i(3, 2))
+	var bed_origin := Vector2i(10, 8)
+	var bed_front := Vector2i(10, 9) # la celda de la cama sin almohada, delante en pantalla
+	var bed_type: FurnitureType = state.furniture.get_type(GuestRegistry.BED_FURNITURE)
+	state.clock.set_speed(GameClock.Speed.PAUSED) # la cama sigue siendo nueva al quitarla
+	state.build.build_room(bedroom_rect, 0)
+	state.build.place_door(Edge.from_side(bedroom_rect.position, Edge.Side.NORTH), 0)
+	var bedroom: Room = state.rooms.get_room_at(bedroom_rect.position, 0)
+	state.rooms.set_room_type(bedroom.id, GuestRegistry.BEDROOM_TYPE)
+	camera.position = IsoProjection.grid_to_world(Vector2(9.5, 9.0))
+	await _frames(3)
+
+	# Sin cama el dormitorio no funciona: el panel y la etiqueta del mapa lo dicen.
+	await _move_mouse_to_grid(_center(Vector2i(9, 9)))
+	var text: String = panel.get_plain_text()
+	_check(panel.visible and text.contains("Cama: 0/1") and text.contains("No operativa"), "sin cama, el panel lo dice: '%s'" % text)
+	var lines: Array[String] = RoomTexts.label_lines(bedroom, state.rooms.get_type_of(bedroom), state.rooms.get_status(bedroom))
+	_check(lines.has("Falta cama"), "y la etiqueta del mapa avisa «Falta cama» (%s)" % str(lines))
+
+	# «Muebles» abre la fila sin elegir nada; «Cama» elige la herramienta.
+	var toggle: Button = toolbar.get_furniture_toggle()
+	var bed_button: Button = toolbar.get_furniture_button(GuestRegistry.BED_FURNITURE)
+	_check(toggle != null and bed_button != null and not bed_button.is_visible_in_tree(), "la fila de muebles empieza cerrada")
+	await _click_button(toggle)
+	_check(bed_button.is_visible_in_tree() and toggle.button_pressed and controller.current_tool == BuildController.Tool.NONE, "«Muebles» abre la fila sin elegir mueble")
+	_check(bed_button.text == "Cama (60 €)", "el botón de la cama lleva su precio: '%s'" % bed_button.text)
+	await _click_button(bed_button)
+	_check(controller.current_tool == BuildController.Tool.FURNITURE and controller.selected_furniture_id == GuestRegistry.BED_FURNITURE and bed_button.button_pressed, "«Cama» elige la herramienta de muebles")
+
+	# Vista previa sobre el suelo: verde con el coste; sobre el césped, roja con el motivo.
+	await _move_mouse_to_grid(_center(Vector2i(12, 12)))
+	_check(preview.is_active() and not preview.is_ok() and preview.get_text() == "Hace falta suelo", "fuera del suelo la vista previa dice por qué: '%s'" % preview.get_text())
+	await _move_mouse_to_grid(_center(bed_origin))
+
+	# R gira el mueble (una vuelta de 90° cada vez) hasta dejarlo girado 2.
+	var rotation_before: int = controller.furniture_rotation
+	await _press_key(KEY_R)
+	_check(controller.furniture_rotation == (rotation_before + 1) % 4, "R gira el mueble (%d -> %d)" % [rotation_before, controller.furniture_rotation])
+	for i in range(3):
+		if controller.furniture_rotation == 2:
+			break
+		await _press_key(KEY_R)
+	_check(preview.is_active() and preview.is_ok() and preview.get_text().contains("60 €"), "girada 2 cabe junto a la pared del este y la vista previa muestra el coste: '%s'" % preview.get_text())
+
+	# Clic izquierdo la coloca: se cobra y la vista tiene un trozo por celda.
+	var balance: int = state.ledger.balance
+	await _click_grid(_center(bed_origin), MOUSE_BUTTON_LEFT)
+	var bed: PlacedFurniture = state.grid.get_furniture_at(bed_origin, 0)
+	_check(bed != null and bed.rotation == 2 and bed.cells().has(bed_front), "clic izquierdo coloca la cama girada")
+	_check(state.ledger.balance == balance - 60, "se cobran 60 € (%d -> %d)" % [balance, state.ledger.balance])
+	_check(layer.get_piece_count() == 2, "la vista dibuja la cama en sus dos celdas (%d)" % layer.get_piece_count())
+	text = panel.get_plain_text()
+	_check(text.contains("Cama: 1/1") and text.contains("Operativa") and not text.contains("No operativa"), "con la cama el dormitorio pasa a operativo: '%s'" % text)
+	_check(text.contains("Confort 1 · Básica"), "y el panel muestra su confort: '%s'" % text)
+
+	# Otra cama encima: «Ocupado» en rojo, y el clic no coloca nada ni cobra.
+	await _move_mouse_to_grid(_center(bed_front))
+	_check(preview.is_active() and not preview.is_ok() and preview.get_text() == "Ocupado", "sobre la cama la vista previa dice «Ocupado»: '%s'" % preview.get_text())
+	balance = state.ledger.balance
+	await _click_grid(_center(bed_front), MOUSE_BUTTON_LEFT)
+	_check(state.grid.get_furniture_list(0).size() == 1 and state.ledger.balance == balance, "y el clic no coloca otra ni cobra")
+
+	# Lo que se ve: la cara de arriba de la cama, de su color.
+	await _send_mouse_motion(away)
+	await _frames(3)
+	var image: Image = root.get_texture().get_image()
+	var bed_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(FurnitureLayer.top_point(bed_front, bed_type))))
+	_check(_close(bed_pixel, bed_type.color), "la cama se ve de su color (%s)" % str(bed_pixel))
+
+	# Clic derecho la quita (en modo Vender, nueva: se recuperan los 60 €).
+	balance = state.ledger.balance
+	await _click_grid(_center(bed_front), MOUSE_BUTTON_RIGHT)
+	_check(state.grid.get_furniture_list(0).is_empty() and layer.get_piece_count() == 0, "clic derecho quita la cama")
+	_check(state.ledger.balance == balance + 60, "y se vende por lo que costó (%d -> %d)" % [balance, state.ledger.balance])
+	_check(not state.rooms.get_status(state.rooms.get_room_at(bedroom_rect.position, 0)).is_operational(), "el dormitorio vuelve a no ser operativo")
+
+	# La fila: pulsar otra vez el mueble elegido lo suelta pero deja la fila abierta; «Muebles», Esc u
+	# otra herramienta la cierran.
+	await _click_button(bed_button)
+	_check(controller.current_tool == BuildController.Tool.NONE and bed_button.is_visible_in_tree() and not bed_button.button_pressed, "pulsar otra vez «Cama» la suelta y la fila sigue abierta")
+	await _click_button(bed_button)
+	_check(controller.current_tool == BuildController.Tool.FURNITURE, "se vuelve a elegir la cama")
+	await _click_button(toggle)
+	_check(controller.current_tool == BuildController.Tool.NONE and not bed_button.is_visible_in_tree() and not toggle.button_pressed, "«Muebles» cierra la fila y suelta la herramienta")
+	await _click_button(toggle)
+	await _click_button(bed_button)
+	await _press_key(KEY_ESCAPE)
+	_check(controller.current_tool == BuildController.Tool.NONE and not bed_button.is_visible_in_tree() and not toggle.button_pressed, "Esc suelta el mueble y cierra la fila")
+	await _click_button(toggle)
+	await _click_button(bed_button)
+	var floor_button: Button = toolbar.get_tool_button(BuildController.Tool.FLOOR)
+	await _click_button(floor_button)
+	_check(controller.current_tool == BuildController.Tool.FLOOR and floor_button.button_pressed and not bed_button.is_visible_in_tree() and not toggle.button_pressed, "otra herramienta cierra la fila")
+
+	# Limpieza.
+	controller.set_tool(BuildController.Tool.NONE)
+	state.build.demolish_room(bedroom_rect, 0)
+	state.clock.set_speed(GameClock.Speed.X1)
+	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
+	await _frames(3)
+
+
 func _check_guests() -> void:
 	print("== huespedes")
 	var state: GameState = _main.state
@@ -578,6 +698,15 @@ func _check_guests() -> void:
 	await _click_grid(_center(Vector2i(19, 23)), MOUSE_BUTTON_LEFT)
 	state.rooms.set_room_type(state.rooms.get_room_at(bedroom_b_rect.position, 0).id, GuestRegistry.BEDROOM_TYPE)
 	await _frames(3)
+	_check(not state.guests.has_operational_reception(0) and status.text.contains("recepción"), "sin mostrador la recepción no funciona: '%s'" % status.text)
+	# Muebles: el mostrador de frente (cliente al sur en (24,19), recepcionista detrás en (24,17)) y
+	# una cama en cada dormitorio.
+	state.build.place_furniture(GuestRegistry.DESK_FURNITURE, Vector2i(24, 18), 0, 0)
+	for rect: Rect2i in [bedroom_a_rect, bedroom_b_rect]:
+		_check(HotelFixture.furnish(state, state.rooms.get_room_at(rect.position, 0)), "se pone una cama en el dormitorio de %s" % str(rect.position))
+	await _frames(3)
+	var reception: Room = state.rooms.get_room_at(reception_rect.position, 0)
+	_check(GuestRegistry.desk_staff_cell(reception, state.grid) == Vector2i(24, 17) and GuestRegistry.desk_guest_cell(reception, state.grid) == Vector2i(24, 19), "el mostrador: recepcionista detrás y cliente delante")
 	_check(state.guests.has_operational_reception(0), "la recepción asignada es operativa")
 	_check(status.text == "Huéspedes 0  ·  En espera 0  ·  Dormitorios libres 2/2", "resumen del hotel listo: '%s'" % status.text)
 
@@ -625,6 +754,25 @@ func _check_guests() -> void:
 	await _frames(3)
 	_check(status.text == "Huéspedes 1  ·  En espera 0  ·  Dormitorios libres 1/2", "el resumen se actualiza: '%s'" % status.text)
 	_check(agent_panel.get_plain_text().contains("Alojado en la habitación %d" % guest.room_id), "el panel del huésped: '%s'" % agent_panel.get_plain_text())
+
+	# Alojado, está tumbado sobre la cama: su agente en la celda de la cama junto al punto de uso y la
+	# vista lo dibuja tumbado (el cuerpo, de su color, a la altura de la cama).
+	var guest_agent: Agent = state.agents.get_agent(guest.agent_id)
+	var guest_room: Room = state.rooms.get_room(guest.room_id)
+	var rest_cell: Vector2i = GuestRegistry.bed_rest_cell(guest_room, state.grid)
+	var bed: PlacedFurniture = state.grid.get_furniture_at(rest_cell, 0)
+	_check(guest_agent.get_cell() == rest_cell and bed != null and bed.type.id == GuestRegistry.BED_FURNITURE, "se tumba en la cama (%s)" % str(guest_agent.get_cell()))
+	_check(layer.get_view(guest.agent_id) != null and layer.get_view(guest.agent_id).is_lying(), "la vista lo dibuja tumbado")
+	camera.position = IsoProjection.grid_to_world(guest_agent.position)
+	await _send_mouse_motion(Vector2(40.0, 400.0))
+	await _frames(4)
+	var lying_image: Image = root.get_texture().get_image()
+	var lying_body: Vector2 = _screen_of_grid(guest_agent.position) + Vector2(0.0, -12.0) * camera.zoom.x
+	var lying_pixel: Color = lying_image.get_pixelv(Vector2i(lying_body))
+	_check(_close(lying_pixel, AgentView.body_color_of(guest_agent)), "el cuerpo tumbado se ve sobre la cama (%s)" % str(lying_pixel))
+	_save_args(29)
+	camera.position = IsoProjection.grid_to_world(Vector2(22, 21))
+	await _frames(2)
 
 	# El panel de la habitación indica quién la ocupa y cuál está libre.
 	var occupied: Room = state.rooms.get_room(guest.room_id)
@@ -685,6 +833,11 @@ func _check_staff() -> void:
 	var reception: Room = state.rooms.get_room_at(reception_rect.position, 0)
 	state.rooms.set_room_type(reception.id, GuestRegistry.RECEPTION_TYPE)
 	state.rooms.set_room_type(state.rooms.get_room_at(bedroom_rect.position, 0).id, GuestRegistry.BEDROOM_TYPE)
+	# El mostrador de frente a la puerta: el cliente en (13,28) y el recepcionista detrás, en (13,26).
+	_check(state.build.place_furniture(GuestRegistry.DESK_FURNITURE, Vector2i(13, 27), 0, 0), "se coloca el mostrador")
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(bedroom_rect.position, 0)), "y una cama en el dormitorio")
+	var staff_cell: Vector2i = GuestRegistry.desk_staff_cell(reception, state.grid)
+	_check(staff_cell == Vector2i(13, 26), "el puesto del recepcionista está detrás del mostrador (%s)" % str(staff_cell))
 	camera.position = IsoProjection.grid_to_world(Vector2(13, 25))
 	await _frames(4)
 	_check(state.guests.has_operational_reception(0) and state.guests.is_reception_reachable(0), "recepción operativa con puerta a la acera")
@@ -763,8 +916,10 @@ func _check_staff() -> void:
 	await _frames(1)
 	_check(panel.get_plain_text().contains("Atendiendo el mostrador") and not panel.get_plain_text().contains("Ahora no hay recepcionista"), "el panel lo muestra atendiendo: '%s'" % panel.get_plain_text())
 
-	# El uniforme: chaleco oscuro en el centro del cuerpo y el color del tipo a los lados.
+	# Detrás del mostrador, con el uniforme: chaleco oscuro en el centro del cuerpo y el color del
+	# tipo a los lados.
 	var body: Agent = state.agents.get_agent(member.agent_id)
+	_check(body.get_cell() == staff_cell, "el recepcionista atiende detrás del mostrador (%s)" % str(body.get_cell()))
 	await _send_mouse_motion(Vector2(40.0, 400.0))
 	await _frames(3)
 	var image: Image = root.get_texture().get_image()
@@ -843,6 +998,7 @@ func _check_cleaning() -> void:
 	state.rooms.set_room_type(state.rooms.get_room_at(reception_rect.position, 0).id, GuestRegistry.RECEPTION_TYPE)
 	var bedroom: Room = state.rooms.get_room_at(bedroom_rect.position, 0)
 	state.rooms.set_room_type(bedroom.id, GuestRegistry.BEDROOM_TYPE)
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(reception_rect.position, 0)) and HotelFixture.furnish(state, bedroom), "se amueblan la recepción y el dormitorio")
 	camera.position = IsoProjection.grid_to_world(Vector2(13, 25))
 	await _frames(4)
 	var cell_over_bedroom: Vector2 = Vector2(bedroom_rect.position) + Vector2(1.5, 1.0)

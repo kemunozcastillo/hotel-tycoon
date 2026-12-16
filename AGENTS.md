@@ -33,11 +33,11 @@ Referencias de género: Project Hospital y Prison Architect.
   (`has_complete_floor = false`).
 - **Tipos de habitación** (dormitorio, baño...): los define `data/room_types.json` (id, nombre,
   color y requisitos: `min_area`, `max_area` (0 = sin límite), `min_short_side`, `min_doors`,
-  `requires_complete_floor`). `RoomTypeCatalog` lo carga y descarta las entradas mal formadas
+  `requires_complete_floor` y `required_furniture`, más `comfort_levels`; ver Muebles). `RoomTypeCatalog` lo carga y descarta las entradas mal formadas
   con un aviso en `warnings` (nunca rompe el arranque). El **jugador asigna** el tipo
   (`RoomRegistry.set_room_type`); se guarda en `Room.type_id` y sigue al id estable: se conserva
   al ampliar, la parte nueva de una división queda sin tipo y al derribar se pierde.
-  `RoomValidator.evaluate(room, type)` devuelve un `RoomStatus` con un `RoomCheck` por requisito
+  `RoomValidator.evaluate(room, type, grid)` devuelve un `RoomStatus` con un `RoomCheck` por requisito
   definido; una habitación que deja de cumplir **conserva el tipo** y se marca no operativa.
   El lado corto mínimo se mide sobre el rectángulo que contiene a la habitación (una en L
   de 3 celdas cuenta como lado 2). Para añadir un tipo basta con una entrada nueva en el JSON.
@@ -54,7 +54,8 @@ Referencias de género: Project Hospital y Prison Architect.
   césped en el resto de un mapa 32x32) y registra como puntos de llegada los dos extremos de la
   acera. El terreno aún no lo edita el jugador.
 - **Caminar**: `GridMap2D.is_walkable(celda, nivel)` es la **única** función que decide si se
-  puede pisar una celda (tiene suelo construido o su terreno es caminable) y `get_walk_cost` su
+  puede pisar una celda (tiene suelo construido o su terreno es caminable, y no la ocupa un mueble
+  que bloquee) y `get_walk_cost` su
   coste (1.0 con suelo construido; si no, el del terreno: acera 1, césped 1,4, calle 4; siempre
   >= 1.0). Pathfinder, agentes y paseo preguntan solo ahí y nunca miran el suelo ni el terreno. La
   construcción respeta `buildable`: `is_buildable_cell` para suelos y `is_buildable_edge` para
@@ -63,6 +64,76 @@ Referencias de género: Project Hospital y Prison Architect.
   agentes de desarrollo pueden pasear por la calle: limitar por zonas o tareas adónde pasea cada
   agente queda para cuando haya personal. `GridMap2D.revision` sube con cada cambio del mapa (para
   invalidar rutas guardadas).
+- **Muebles** (`FurnitureType`, `FurnitureCatalog`, `PlacedFurniture`, `FurniturePlacement`,
+  `RoomFurniture`, `PieceKinds`, todo en `sim/`): objetos que se compran, se colocan sobre el suelo,
+  ocupan celdas y cortan el paso. Catálogo en `data/furniture_types.json` (`id`, `name`, `plural`,
+  `feminine` (para los textos), `color`, `size` = `[ancho, alto]` sin girar (1..4), `price` en €,
+  `comfort`, `blocks` (por defecto true), `height` (px del arte provisional), `use_spots` (celdas
+  desde las que se usa, relativas al origen sin girar y fuera de la huella) y `staff_spot` opcional
+  (solo el mostrador)); `FurnitureCatalog` lo carga como los demás catálogos (descarta lo mal
+  formado con un aviso) y da a cada tipo un `index` (orden del archivo). Hoy: cama 1x2 (60 €,
+  confort 1, se usa por un lado largo), mostrador 2x1 (80 €, el cliente delante y el empleado
+  detrás), inodoro y lavabo (se usan por delante), mesilla, armario, sofá, planta y alfombra (la
+  única que no bloquea). Precios y confort son provisionales. **Giro** 0..3 en cuartos de vuelta:
+  (x, y) de un marco ancho x alto pasa a (alto - 1 - y, x) y el marco a alto x ancho;
+  `FurnitureType.footprint / use_cells / staff_cell(origen, giro)` dan las celdas ya giradas (la
+  huella empieza en el origen, la celda bajo el cursor). Un `PlacedFurniture` tiene id estable,
+  tipo, nivel, origen y giro. **En el mapa**: `GridMap2D` guarda los muebles por nivel
+  (`LevelLayer`: celda → id) con `get_furniture_at / get_furniture_by_id / get_furniture_list` y
+  los cambios crudos `add_furniture / remove_furniture` (solo `BuildCommands` y los tests); emite
+  `furniture_changed(mueble, nivel)` y sube `revision`. `is_walkable` es false en una celda con un
+  mueble que bloquea (`get_walk_cost` no cambia; la alfombra cuesta como el suelo). Los muebles no
+  cuentan para detectar habitaciones. `GameState.new` recibe el catálogo como **6.º parámetro**
+  (`GameState.new(tamaño, tipos, reglas_de_economía, terreno, reglas_de_personal, muebles)`; null =
+  `FurnitureCatalog.load_default()`).
+- **Colocar y quitar muebles**: `FurniturePlacement.check` (función pura) devuelve el primer
+  `Problem`: la huella está en el mapa, con suelo, sin otro mueble ni montón; no hay pared ni puerta
+  entre dos celdas de la huella (un mueble queda siempre en una sola habitación); cada punto de uso
+  y el del empleado tiene suelo, no está bajo un mueble que bloquee y no lo separa pared ni puerta
+  de la huella; y un mueble que bloquea no tapa un punto de uso de otro (la alfombra sí puede).
+  `FurnitureTexts.problem_text` lo pone en palabras para la vista previa («Hace falta suelo»,
+  «Ocupado», «Tapa el acceso de otro mueble»...). `BuildCommands.place_furniture / remove_furniture`
+  (`plan_place_furniture / plan_remove_furniture`, `placement_problem`) siguen el flujo plan →
+  presupuesto → ejecución de las demás piezas. **Quitar suelo bajo un mueble quita el mueble** (los
+  planes de quitar suelo, rectángulos y `demolish_room` incluidos, retiran antes cada mueble
+  afectado, una vez por mueble); una pared o puerta entre dos celdas de un mueble se omite. Una
+  pared sí puede tapar un punto de uso: la colocación no lo impide, la habitación deja de cumplir y
+  el panel lo dice.
+- **Piezas variables** (`PieceKinds`, el único que sabe cuántos tipos de pieza hay: ya no existe
+  `BuildItem.KIND_COUNT`): suelo, pared y puerta siguen siendo `BuildItem.Kind` 0..2 y cada mueble
+  es la pieza `3 + index`; da el nombre (singular, plural y género) y el precio (los muebles, el del
+  catálogo; con `without_costs()` también gratis). Inventario, montones, lo que lleva el operario y
+  `BuildQuote` se dimensionan con `PieceKinds.count()`. Así un mueble es una pieza como las demás:
+  nuevo o usado (`PlacedPieces` también los anota, por id), Vender/Guardar, ocupa 1 sitio del
+  almacén, su montón queda en la celda origen y el operario lo lleva (cuenta 1 de sus 10).
+- **Requisitos y confort**: cada tipo de `data/room_types.json` puede exigir muebles
+  (`required_furniture`: `{"bed": 1}` el dormitorio, `{"desk": 1}` la recepción,
+  `{"toilet": 1, "sink": 1}` el baño; el almacén nada; un id que no está en el catálogo se ignora
+  con un aviso, `RoomTypeCatalog.check_furniture`) y definir `comfort_levels` (`name`,
+  `min_comfort`, `stay_bonus`; el dormitorio: Cómoda con 4, +10 €, y Lujosa con 9, +25 €; sin
+  alcanzar ninguno es «Básica»). `RoomValidator` añade, tras los demás, un `RoomCheck`
+  `REQUIRED_FURNITURE` por mueble exigido (ordenados por id): cumple si hay tantos
+  **utilizables**, es decir, con un punto de uso (y el del empleado, si tiene) pisable al que se
+  llega **desde una puerta andando por dentro de la habitación** (`RoomFurniture.reachable_cells`,
+  búsqueda en anchura sin caché). Un mostrador que parte la recepción en dos o una cama encerrada
+  entre muebles no cuentan: el panel dice «Cama: 0/1» y la etiqueta «Falta cama» o «No se llega a
+  la cama». Los requisitos de muebles **se aplican siempre** (no son opcionales como el personal).
+  El confort de una habitación es la suma del de sus muebles (`RoomFurniture.comfort`, utilizables
+  o no); `Economy.stay_price_of` suma el `stay_bonus` del nivel más alto alcanzado y el precio queda
+  fijado al asignar el dormitorio. `RoomRegistry` escucha `furniture_changed` y emite `room_changed`
+  de la habitación afectada, así que huéspedes, tablón, almacén y vista reaccionan como a un cambio
+  de forma.
+- **Mostrador, cola y cama** (funciones estáticas de `GuestRegistry`; ya no existe `far_cell`):
+  `desk_staff_cell` es el puesto del recepcionista, **detrás** del primer mostrador utilizable (ahí
+  está la tarea `DESK`); `desk_guest_cell`, su punto de uso, donde se hace el check-in y empieza la
+  cola, que sigue por las demás celdas alcanzables de la recepción de la más cercana al mostrador a
+  la más lejana (nunca en el puesto del recepcionista); `bed_use_cell`, el punto de uso libre de la
+  primera cama utilizable (adónde va el huésped y donde limpia la limpiadora); y `bed_rest_cell`, la
+  celda de la cama junto a ese punto: el huésped alojado se tumba ahí (una celda no pisable; al irse
+  sale desde ella) y la vista lo dibuja tumbado. El huésped está ligado a la habitación, no a una
+  cama: si su cama desaparece o deja de poder usarse y queda otra, se levanta y va a ella; si no
+  queda ninguna, el dormitorio deja de ser operativo y la pierde como siempre. Una recepción sin
+  mostrador utilizable no es operativa: su cola no se recoloca (esperan y la paciencia corre).
 - **Pathfinder** (`sim/pathfinder.gd`): A* de 8 direcciones sobre `is_walkable` y paredes. Un
   paso diagonal solo es válido si los dos pasos ortogonales que lo rodean también lo son (no se
   cortan esquinas). La puerta se cruza, la pared no. `find_path` devuelve la ruta con origen y
@@ -81,13 +152,14 @@ Referencias de género: Project Hospital y Prison Architect.
   **punto de llegada** (`EntrancePoints`: hoy los dos extremos de la acera, que pone
   `new_hotel_game`; el jugador no los edita) → camina a la **recepción** (tipo `reception`, la
   operativa más cercana por coste de ruta) **entrando por una puerta del edificio** → espera en un
-  puesto propio de la recepción (el mostrador es la celda más lejana a la puerta y es del
-  recepcionista: la cola empieza en el **segundo** puesto más lejano) → **check-in** de
+  puesto propio de la recepción (la cola empieza **delante del mostrador**, en `desk_guest_cell`, y
+  nunca ocupa el puesto del recepcionista, detrás; ver Muebles) → **check-in** de
   uno en uno, por orden de llegada, 3 min (con personal exigido, solo empieza y avanza mientras la
   recepción esté atendida: `GuestRegistry.desk_staffed`) → se le asigna el dormitorio
   (`bedroom`) **libre, limpio, operativo y alcanzable más cercano** (`Pathfinder.reachable_costs` desde donde
   está) y se **reserva** en `RoomOccupancy` en ese instante (nunca dos huéspedes en una
-  habitación) → se aloja 2-6 h de juego → se va por donde llegó, liberando la habitación, que queda **sucia** si llegó a alojarse
+  habitación) → camina al lado de la cama (`bed_use_cell`) y se tumba en ella (`bed_rest_cell`) →
+  se aloja 2-6 h de juego → se va por donde llegó, liberando la habitación, que queda **sucia** si llegó a alojarse
   (`GuestRegistry._dirty_if_stayed` llama a `RoomCleanliness.mark_dirty` cuando un huésped en estado
   STAYING se va o pierde la habitación, y solo si `dirties_rooms` está activo; ver Personal). Sin
   una recepción alcanzable desde la calle no llegan huéspedes (`GuestRegistry.is_reception_reachable`,
@@ -142,8 +214,9 @@ Referencias de género: Project Hospital y Prison Architect.
 - **Tablón** (`JobBoard`, `JobSources`): guarda solo `Job`s (clase `DESK`/`CLEAN`/`HAUL`, nivel,
   referencia, celda, quién la tiene reservada y una prioridad) y sus reservas. `JobSources` las
   crea y quita escuchando señales (perezoso: `StaffRegistry.tick` llama a `sync` si algo cambió):
-  una `DESK` por recepción operativa, en el mostrador (`GuestRegistry.far_cell`); una `CLEAN` por
-  dormitorio operativo sucio, en su cama; una `HAUL` por montón. Cada empleado `IDLE` o `ARRIVING`
+  una `DESK` por recepción operativa, detrás del mostrador (`GuestRegistry.desk_staff_cell`); una
+  `CLEAN` por dormitorio operativo sucio, junto a su cama (`GuestRegistry.bed_use_cell`); una `HAUL`
+  por montón. Cada empleado `IDLE` o `ARRIVING`
   reserva la tarea libre **de su clase** con menor coste de ruta (`Pathfinder.reachable_costs`;
   lo inalcanzable se ignora). **Los mostradores van por demanda**: prioridad 1 si hay cola, así que
   el recepcionista va donde hay huéspedes esperando y, si está en un mostrador sin cola ni check-in
@@ -152,13 +225,13 @@ Referencias de género: Project Hospital y Prison Architect.
   operario fuera de turno no cogen tareas nuevas.
 - **Limpieza**: `RoomCleanliness` (colgado de `GuestRegistry.cleanliness`) guarda los dormitorios
   sucios. Con personal exigido, un dormitorio se ensucia al dejarlo un huésped que llegó a alojarse
-  (termine o pierda la habitación) y no se asigna a nadie hasta limpiarse. La limpiadora va a la
-  cama y trabaja `CLEAN_MINUTES` = 20 (`StaffMember.work_minutes` cuenta los minutos trabajados,
+  (termine o pierda la habitación) y no se asigna a nadie hasta limpiarse. La limpiadora va junto a
+  la cama (su punto de uso) y trabaja `CLEAN_MINUTES` = 20 (`StaffMember.work_minutes` cuenta los minutos trabajados,
   desde 0). Derribar una habitación la limpia; si se divide, la parte que conserva el id sigue
   sucia; sin tipo sigue sucio pero sin tarea. Solo se limpian dormitorios.
 - **Montones y operario** (`PiecePiles`): con personal exigido, quitar en modo «Guardar» deja la
   pieza en un **montón** (pieza de suelo en su celda; de pared o puerta, en la celda pisable de su
-  arista) y no en el inventario, y no se puede reutilizar para construir hasta llegar al almacén.
+  arista; un mueble, en su celda origen) y no en el inventario, y no se puede reutilizar para construir hasta llegar al almacén.
   **Los montones ya ocupan sitio**: la capacidad libre es la de los almacenes menos inventario,
   montones y piezas en manos de operarios (`Inventory.in_transit_provider`, lo conecta `GameState`),
   así que `BuildQuote` y `execute` siguen igual por dentro. El operario reserva un montón alcanzable,
@@ -175,11 +248,13 @@ Referencias de género: Project Hospital y Prison Architect.
   <= 256). **Vender montones** (`Economy.sell_piles`, botón del inventario) los vende al valor de su
   estado; es la salida si no hay operario.
 - **Economía** (`sim/`, todo enteros en €): reglas en `data/economy.json` (`EconomyRules`: dinero
-  inicial 2000, precio de construir suelo 10 / pared 8 / puerta 25, venta 100% si la pieza es
+  inicial 2000, precio de construir suelo 10 / pared 8 / puerta 25 (los muebles, el de
+  `data/furniture_types.json`), venta 100% si la pieza es
   **nueva** y 85% si es **usada**, ventana de "nueva" 60 min, anticipo 50%; `load_default` cae a
   valores por defecto con avisos en `warnings` si el JSON está mal). Los precios de estancia y el
   mantenimiento diario viven en `data/room_types.json` (`stay_price`, `stay_price_per_extra_cell`
-  sobre el área mínima, `daily_upkeep`). **`GameState` usa por defecto `EconomyRules.without_costs()`**
+  sobre el área mínima, `daily_upkeep`, más el `stay_bonus` de la categoría de confort alcanzada).
+  **`GameState` usa por defecto `EconomyRules.without_costs()`**
   (construir gratis, sin cobros) para que los tests de otras fases no necesiten dinero; el juego real
   pasa `EconomyRules.load_default()` (`view/main.gd`) y los tests de economía pasan sus reglas
   (`HotelFixture.build(..., reglas)`). `Ledger` guarda el saldo y los movimientos por categoría
@@ -189,11 +264,11 @@ Referencias de género: Project Hospital y Prison Architect.
   cada orden se convierte en una lista de `BuildOp`, `BuildQuote.evaluate` la simula en orden (coste,
   ingresos, piezas del inventario, vendidas, guardadas, saldo necesario) y `execute` aplica
   exactamente esa lista. Las formas son **atómicas**: si no hay saldo no se construye ni una celda y
-  se emite `funds_insufficient`. La vista previa (`ShapePreview`) muestra el presupuesto de la misma
-  lista. Se usan primero las piezas del `Inventory` (gratis, las usadas antes). Nunca se gana dinero
+  se emite `funds_insufficient`. La vista previa (`ShapePreview`; `FurniturePreview` la de un mueble)
+  muestra el presupuesto de la misma lista. Se usan primero las piezas del `Inventory` (gratis, las usadas antes). Nunca se gana dinero
   construyendo y vendiendo (el valor de venta es <= el precio y la marca de "usada" persiste).
 - **Piezas nuevas y usadas**: `PlacedPieces` anota cuándo se colocó cada pieza (por señales de la
-  cuadrícula). Una pieza es nueva si lleva menos de `new_window_minutes` colocada y no es una pieza
+  cuadrícula; los muebles, por id). Una pieza es nueva si lleva menos de `new_window_minutes` colocada y no es una pieza
   usada que salió del inventario; si no, usada (lo desconocido también). Una pieza nueva guardada y
   recolocada cuenta como recién colocada. Al quitar, `Inventory.removal_mode` decide: **SELL** (entra
   su valor) o **STORE** (va al inventario con su estado; lo que no cabe se vende). `Economy.sell_stock(
@@ -215,20 +290,32 @@ Referencias de género: Project Hospital y Prison Architect.
   nuevo). Quien se va enfadado antes de tener habitación no paga. El mantenimiento diario de cada
   habitación con tipo se cobra al cambiar de día (`Economy.update` cobra cada día pendiente).
 - **Guardar y cargar** (`SaveGame`, `SaveReader`, `sim/`): un JSON legible en `user://saves/` con
-  `version` (hoy 3; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
+  `version` (hoy 4; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
   `SaveGame.migrate` las deja sin empleados, dormitorios sucios ni montones y con ceros en las
   categorías nuevas del libro; subirla y añadir el paso en `migrate` si cambia el formato). La 3
   añade las secciones `staff` (empleados, horarios, estados, agentes, tareas reservadas, piezas en
   la mano, sueldos acumulados y última hora devengada), `cleanliness` y `piles`; el tablón **no** se
-  guarda, se reconstruye de ellas. **Orden de restauración**: `cleanliness` y `piles` antes que
-  `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un
+  guarda, se reconstruye de ellas. La 4 añade los **muebles** (en `grid`, por nivel, filas
+  `[id, tipo (texto), x, y, giro]`, y `next_furniture_id`) y la **paleta de piezas**
+  (`piece_palette`: `floor`, `wall`, `door` y los ids de mueble): los recuentos por tipo de pieza
+  (inventario, montones, lo que lleva un operario) van en ese orden, así que reordenar
+  `furniture_types.json` no rompe los archivos. Un tipo de mueble que ya no existe: los colocados
+  desaparecen y sus piezas guardadas se pierden, con un aviso (no es un error). `migrate` desde la 3
+  deja cada nivel sin muebles y la paleta con solo suelo, pared y puerta (no toca
+  `staff.last_hour_index`). **Partidas viejas**: se cargan tal cual, sin muebles; si tienen
+  habitaciones de un tipo que ahora exige muebles, `LoadResult.warnings` empieza con
+  `SaveGame.FURNITURE_MIGRATION_WARNING` («Partida de una versión anterior: los dormitorios,
+  recepciones y baños necesitan muebles», que se ve en el aviso de carga): quedan no operativas hasta
+  amueblarlas y los huéspedes alojados pierden la habitación (se les devuelve el anticipo).
+  **Orden de restauración**: el mapa (con sus muebles) antes que piezas colocadas, habitaciones e
+  inventario; `cleanliness` y `piles` antes que `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un
   error, y también una última hora devengada (`last_hour_index`) por delante del reloj o más de
   `StaffRegistry.MAX_RESTORED_HOURS_BEHIND` (24) horas por detrás (cobraría de golpe muchas horas
   de sueldo). `SaveGame.restore` recibe también las `StaffRules`. El terreno se guarda como índices del catálogo más una
   **paleta de ids** (`terrain_palette`), así que cambiar el orden de `terrain_types.json` no rompe
   los archivos y un terreno que ya no existe deja esas celdas sin terreno con un aviso. Cada pieza
-  con estado tiene `serialize()` y `restore(data, reader)`: mapa (`GridMap2D`/`LevelLayer`, con su
-  `revision`, porque las rutas de los agentes se refieren a ella), habitaciones (solo id estable y
+  con estado tiene `serialize()` y `restore(data, reader)`: mapa (`GridMap2D`/`LevelLayer`, con sus
+  muebles y su `revision`, porque las rutas de los agentes se refieren a ella), habitaciones (solo id estable y
   tipo, identificadas por una celda: el resto se deduce del mapa), piezas colocadas, libro de
   cuentas, inventario, reloj, entradas, agentes, huéspedes (con `RoomOccupancy` y contadores),
   llegadas, paseo y economía. **No se guarda** lo visual (cámara, herramienta, paneles) ni las
@@ -268,6 +355,8 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          StaffRules / StaffType / StaffSchedule / StaffMember / StaffRegistry (personal),
          Job / JobBoard / JobSources (tablón de tareas), RoomCleanliness (dormitorios sucios),
          PiecePiles (montones de piezas),
+         FurnitureType / FurnitureCatalog / PlacedFurniture / FurniturePlacement / RoomFurniture
+         (muebles), PieceKinds (tipos de pieza: suelo, pared, puerta y un tipo por mueble),
          EconomyRules / Ledger / BuildItem / PlacedPieces / Inventory / BuildOp / BuildQuote /
          Economy (dinero, costes, inventario y pagos), StorageCapacity (capacidad del almacén),
          SaveGame / SaveReader (guardar y cargar la partida), SaveSlots (ranuras de partida),
@@ -276,18 +365,21 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
 view/    main.tscn/main.gd (`HotelGame`, la partida), IsoProjection (única que conoce el rombo 64x32),
          TilesetFactory (arte provisional por código), LevelView (TileMapLayer), GridLines,
          IsoCamera, CellCursor, ShapePreview, RoomOverlay, EntranceLayer, PilesLayer (montones),
-         AgentsLayer / AgentView (uniformes del personal),
+         AgentsLayer / AgentView (uniformes del personal, huésped tumbado),
+         FurnitureLayer (muebles), FurniturePreview (vista previa de un mueble),
          BuildController, WallStyle / WallViewMode / WallVisibility (alturas y modo corte de
          paredes)
-ui/      BuildToolbar (herramientas, paleta de tipos y Agente), WallModeBar, RoomInfoPanel,
-         AgentInfoPanel, HotelStatusLabel, RoomTexts y GuestTexts (textos en español), ClockLabel
+ui/      BuildToolbar (herramientas, paleta de tipos, fila de Muebles y Agente), WallModeBar,
+         RoomInfoPanel, AgentInfoPanel, HotelStatusLabel, RoomTexts, GuestTexts y FurnitureTexts
+         (textos en español), ClockLabel
          (día, hora y velocidad), MoneyTexts (importes y textos de dinero), MoneyButton (saldo),
          FinancePanel, NoticeLabel (avisos), RemovalModeBar (Vender/Guardar), InventoryPanel,
          StaffPanel (contratar, despedir, avisos de cobertura), ScheduleEditor (horario 7 x 24),
          StaffTexts (textos del personal), StartMenu (pantalla de inicio, escena principal),
          PauseMenu, SlotPicker, SaveSlotTexts y MenuStyle (menús y ranuras de partida)
-data/    room_types.json (tipos de habitación, requisitos, precios de estancia, mantenimiento y
-         capacidad de almacén),
+data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, niveles de confort,
+         precios de estancia, mantenimiento y capacidad de almacén),
+         furniture_types.json (muebles: tamaño, precio, confort, puntos de uso),
          economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
          staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres)
 assets/  arte y audio (vacío; el arte provisional se genera por código)
@@ -325,27 +417,37 @@ Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/t
   cámara, construcción (un baño de 2x2 con 8 clics), formas con Mayús, herramienta Habitación,
   puertas, detección de habitaciones, asignación de tipos con clics reales sobre la barra, panel
   de información, herramienta Agente (crear, seleccionar, enviar, bloqueo, Supr), la ordenación
-  de los agentes con las paredes (comprobada por el color real de los píxeles, en los dos ejes), el
-  ciclo completo de un huésped (tipos Recepción y Dormitorio, llegada por la acera y entrada por una
-  puerta, check-in, alojamiento, paneles, salida), el exterior (color de cada terreno, construir
+  de los agentes con las paredes (comprobada por el color real de los píxeles, en los dos ejes), los
+  muebles (la fila «Muebles» con clics reales y cómo se cierra, la vista previa con el coste o el
+  motivo, `R`, colocar y quitar una cama con su coste, «Ocupado», el color de la cama por píxeles y
+  el dormitorio que sin cama no es operativo), el ciclo completo de un huésped (tipos Recepción y
+  Dormitorio, mostrador y camas, llegada por la acera y entrada por una puerta, check-in,
+  alojamiento tumbado en la cama comprobado por la vista y por píxeles, paneles, salida), el exterior (color de cada terreno, construir
   solo sobre el césped), el modo corte de paredes (tecla C, botones, y la
   visibilidad de un agente por píxeles en los cuatro modos), el dinero (saldo, vista previa con
   coste, fondos insuficientes, demoler), el inventario (V, I, almacén y su capacidad, guardar,
   reutilizar gratis, vender, derribar el almacén), guardar y cargar (F5, F9, Mayús+F9, archivo roto,
   autoguardado; usa `user://test_saves` vía `main.save_directory`), el personal (contratar desde el
   panel con `P`, editar el horario con clics reales, el aviso al rechazarlo, el recepcionista que
-  desbloquea el check-in y el uniforme por color de píxeles), la limpieza (dormitorio sucio, la
-  limpiadora y el aviso de cobertura), el operario (un montón que llega al almacén, «Vender
-  montones» y las cajas) y reloj. Admite hasta veintinueve rutas de PNG tras `--` (en el orden en que las guarda cada
-  comprobación; ver las llamadas `_save_args`). La escena real tiene economía activa, así que
+  desbloquea el check-in detrás del mostrador y el uniforme por color de píxeles), la limpieza
+  (dormitorio sucio, la limpiadora y el aviso de cobertura), el operario (un montón que llega al
+  almacén, «Vender montones» y las cajas) y reloj. Las habitaciones con tipo se amueblan con
+  `HotelFixture.furnish` (o con el mueble en un sitio fijo cuando importan las celdas). Admite
+  hasta treinta rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver las
+  llamadas `_save_args`; la 30.ª es el huésped tumbado). La escena real tiene economía activa, así que
   la comprobación del dinero fija un saldo de prueba y deja fondos de sobra al terminar para las
   demás.
   Las comprobaciones de ordenación con las paredes fijan el modo Arriba (con paredes bajas no
   tapan al agente).
 - `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia, reglas_de_personal)`;
   `HotelFixture.staffed_rules()` da las reglas reales de personal, con personal exigido):
-  hotel de prueba (vestíbulo de suelo, un punto de llegada, recepción y N dormitorios con puerta;
-  sin terreno exterior) para los tests de huéspedes. Las llegadas automáticas vienen desactivadas;
+  hotel de prueba (vestíbulo de suelo, un punto de llegada, recepción y N dormitorios con puerta,
+  amueblados: el mostrador en (10,3) y una cama girada 2 en la columna del este de cada dormitorio;
+  sin terreno exterior) para los tests de huéspedes. `HotelFixture.furnish(state, habitación)`
+  coloca los muebles que exige el tipo de una habitación construida a mano (prueba las celdas por y
+  y x y los giros 0..3, y se queda con el primer reparto en el que todos los muebles son
+  utilizables; devuelve false si no caben o la habitación no tiene tipo; al probar sube
+  `next_furniture_id` y `revision`). Las llegadas automáticas vienen desactivadas;
   cada test llama a `guests.arrive`. **Trampa**: los tests (e `interaction_check`) que ponen el reloj a
   mano deben llamar después a `state.staff.sync_clock()`; si no, se devenga y se paga cada hora saltada. `tests/test_street_arrivals.gd` prueba las llegadas desde la
   acera sobre `GameState.new_hotel_game()`.
@@ -403,6 +505,17 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   sobre el centro de la celda), que ordena bien al agente dentro de la celda y al otro lado de la
   pared. Con las paredes completas (modo Arriba) los agentes dentro de una habitación quedan
   tapados por sus paredes frontales; el modo Corte lo resuelve.
+- **Muebles en la vista** (`FurnitureLayer`): un `Node2D` por **celda de la huella** de cada mueble,
+  también colgado de `get_entities_root()` para ordenarse por Y con paredes y agentes; cada trozo
+  dibuja su parte de la caja (cara de arriba elevada la altura del tipo y las dos caras de delante,
+  con almohada en la celda origen de la cama, hojas en la planta y la alfombra plana). El nodo está
+  `SORT_OFFSET` = 1 px por detrás del centro de la celda, así que un agente sobre la misma celda se
+  dibuja delante (el huésped tumbado sobre la cama). Se rehace entero con `furniture_changed`. Los
+  muebles se dibujan siempre enteros: el modo corte solo afecta a las paredes.
+  `FurnitureLayer.top_point(celda, tipo)` da el punto de la cara de arriba (para comprobar por
+  píxeles). `AgentView.is_lying()` es true para un huésped STAYING sobre una celda no pisable (su
+  cama) y entonces se dibuja tumbado. `FurniturePreview` dibuja la huella y los puntos de uso (y el
+  del empleado) en verde o rojo con el coste o el motivo.
 - Los paneles de información (`RoomInfoPanel`, `AgentInfoPanel`) ignoran el ratón para no tapar la
   construcción.
 - En los tests, una función conectada a una señal de `GameState` no debe capturar el propio
@@ -421,7 +534,7 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `HotelStatusLabel`, `AgentInfoPanel` y `StaffPanel` se rehacen en cada fotograma (bastaría unas
   veces por segundo); `PilesLayer` se rehace entero con cada `piles_changed` (un derribo grande son
   N señales y N repasos: convendría agruparlas una vez por fotograma, cuidando que las
-  comprobaciones lo leen al instante); cada empleado libre hace un Dijkstra de todo el mapa en cada
+  comprobaciones lo leen al instante), y lo mismo `FurnitureLayer` con `furniture_changed`; cada empleado libre hace un Dijkstra de todo el mapa en cada
   reparto de tareas, y el reparto se repite con cualquier cambio de estado o del tablón;
   `JobBoard.get_jobs` recorre y ordena todas las tareas en cada `pick` (un índice por clase);
   `GuestRegistry.get_line_length` e `is_checking_in_at` recorren todos los huéspedes.
@@ -439,7 +552,15 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - Tipos de habitación: los botones Dormitorio / Baño de la barra (generados desde
   `data/room_types.json`) activan la herramienta Tipo; clic izquierdo dentro de una habitación le
   asigna el tipo, clic derecho se lo quita. Al pasar el cursor sobre una habitación se resalta y
-  el panel (abajo a la izquierda) muestra sus requisitos con OK / NO.
+  el panel (abajo a la izquierda) muestra sus requisitos con OK / NO (también los muebles exigidos,
+  «Cama: 0/1») y una línea de confort («Confort 5 · Cómoda (+10 €) · Lujosa con 9»).
+- Muebles: el botón «Muebles» abre una segunda fila con un botón por mueble del catálogo
+  («Cama (60 €)»); al abrirla no hay ninguno elegido. Elegir uno activa la herramienta: la vista previa pinta
+  la huella (el origen bajo el cursor) y los puntos de uso en verde con el coste, o en rojo con el
+  motivo («Hace falta suelo», «Ocupado», «Tapa el acceso de otro mueble»...); `R` gira 90°; clic
+  izquierdo coloca y clic derecho quita el mueble bajo el cursor (de cualquier tipo; se vende o se
+  guarda como las demás piezas). Pulsar otra vez el mueble elegido lo suelta y deja la fila abierta;
+  «Muebles», `Esc` u otra herramienta cierran la fila.
 - Agentes (herramienta de desarrollo, botón Agente): clic izquierdo sobre suelo libre crea un
   agente y lo selecciona; sobre un agente, lo selecciona. Clic derecho envía al seleccionado a esa
   celda (se dibuja su ruta), `Supr` lo elimina. Los agentes libres pasean solos. Al personal solo
@@ -463,13 +584,15 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - Exterior: el mapa trae una calle (borde sur), una acera y césped; solo se construye sobre el
   césped (la acera y la calle no admiten suelo ni paredes, salvo puertas y paredes en la línea
   entre césped y acera). Los huéspedes aparecen en los extremos de la acera.
-- Hotel: para que lleguen huéspedes hacen falta una habitación de tipo **Recepción** operativa a la
-  que se llegue desde la acera **por una puerta al exterior** y dormitorios (tipo **Dormitorio**).
+- Hotel: para que lleguen huéspedes hacen falta una habitación de tipo **Recepción** operativa (con
+  un **Mostrador**) a la que se llegue desde la acera **por una puerta al exterior** y dormitorios
+  (tipo **Dormitorio**, cada uno con una **Cama**; un Baño necesita Inodoro y Lavabo).
   Arriba a la derecha, debajo del reloj, un resumen indica qué
   falta o cuántos huéspedes, cuántos esperan y cuántos dormitorios hay libres. Con la herramienta
   Agente se puede seleccionar a un huésped y ver su estado y, si está parado o esperando, por qué
   (nadie en el mostrador, dormitorios ocupados o sucios, sin camino...); el panel de un dormitorio indica quién
-  lo ocupa. Los huéspedes llevan sombrero (y maleta al llegar o irse).
+  lo ocupa. Los huéspedes llevan sombrero (y maleta al llegar o irse) y, alojados, se ven tumbados
+  en la cama.
 - Paredes: el selector de abajo en el centro (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
   rota entre los cuatro modos. Corte es el modo por defecto.
 - Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas, igual

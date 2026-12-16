@@ -85,8 +85,9 @@ Referencias de género: Project Hospital y Prison Architect.
   `furniture_changed(mueble, nivel)` y sube `revision`. `is_walkable` es false en una celda con un
   mueble que bloquea (`get_walk_cost` no cambia; la alfombra cuesta como el suelo). Los muebles no
   cuentan para detectar habitaciones. `GameState.new` recibe el catálogo como **6.º parámetro**
-  (`GameState.new(tamaño, tipos, reglas_de_economía, terreno, reglas_de_personal, muebles)`; null =
-  `FurnitureCatalog.load_default()`).
+  (`GameState.new(tamaño, tipos, reglas_de_economía, terreno, reglas_de_personal, muebles,
+  reglas_de_huéspedes)`; null = `FurnitureCatalog.load_default()`; el 7.º, ver «Necesidades y
+  baños»).
 - **Colocar y quitar muebles**: `FurniturePlacement.check` (función pura) devuelve el primer
   `Problem`: la huella está en el mapa, con suelo, sin otro mueble ni montón; no hay pared ni puerta
   entre dos celdas de la huella (un mueble queda siempre en una sola habitación); cada punto de uso
@@ -184,11 +185,57 @@ Referencias de género: Project Hospital y Prison Architect.
   esperando. Todos estos tiempos son constantes provisionales con comentario.
   `GuestRegistry.wait_reason(huésped)` dice por qué está parado o esperando (`WaitReason`: sin
   camino, nadie en el mostrador, ningún dormitorio operativo, todos ocupados, los libres sucios o
-  ninguno libre alcanzable; sin rutas, barata) y el panel del agente lo explica. Sin valoraciones
-  todavía. `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, habitaciones,
+  ninguno libre alcanzable, y alojado con ganas de ir al baño: sin baño al que llegar o todos
+  ocupados; sin rutas, barata) y el panel del agente lo explica. Al irse deja una nota (ver «Notas y
+  reputación»). `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, habitaciones,
   economía. Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
   `JobSources.sync` llama a `rooms.refresh()` dentro de `staff.tick`, así que si el mapa cambió las
   habitaciones se refrescan antes de `guests.tick` aunque no haya personal (inofensivo y determinista).
+- **Necesidades y baños** (`GuestRules`, `BathroomFinder`, `GuestNeeds`, `sim/`): reglas en
+  `data/guest_rules.json` (`GuestRules`, se carga como los demás catálogos: lo mal formado cae al
+  valor por defecto con un aviso): ganas cada 120-180 min de estancia, 5 min de inodoro y 2 de
+  lavabo, «baño lejos» con más de 10 min de camino, «no pudo ir» a los 30 min con ganas y se va a los
+  60; los puntos de la nota, la reputación y la queja (abajo). **Es opcional** como el personal:
+  `GameState.new(...)` usa `GuestRules.disabled()` (sin ganas, sin cambiar las llegadas y sin
+  descuentos; las notas se calculan igual, solo informan) como **7.º parámetro**, y
+  `new_hotel_game()` usa `GuestRules.load_default()`; `GuestRegistry.rules` las comparte con
+  `GuestRegistry.needs`. `BathroomFinder` (funciones puras) clasifica cada baño **operativo** por
+  adónde dan sus puertas: **privado** de un dormitorio (todas dan a él: solo lo usa su huésped),
+  **público** (alguna da a algo que no es un dormitorio: vestíbulo, otra habitación, exterior) o
+  **entre dormitorios** (solo a dormitorios, pero a varios: lo comparten ellos);
+  `usable_baths_for(dormitorio)` = su privado o, si no tiene, los públicos y los que están entre él y
+  otro. `GuestNeeds` lleva la visita (`Guest.BathPhase`: NONE, WAITING, GOING, TOILET, SINK) **sin
+  salir de STAYING** (limpieza, ocupación, economía y la vista siguen igual; la estancia sigue
+  contando): al tumbarse sortea `urge_minutes_left`; con ganas, busca el baño libre más cercano con
+  inodoro y lavabo alcanzables (un Dijkstra; en WAITING solo se repite cuando cambia el mapa, las
+  habitaciones o una reserva), lo **reserva** (un baño, una persona, aunque tenga varios inodoros) y va
+  al inodoro (`toilet_use_cell`), luego al lavabo (`sink_use_cell`), lo suelta, sortea las próximas
+  ganas y `GuestRegistry._keep_in_bed` lo devuelve a la cama. Sin baño libre espera en la cama
+  (WAITING) y anota «tuvo que esperar al baño» si había alguno alcanzable pero ocupado. Si el baño
+  deja de valer o se bloquea 30 min, lo suelta y vuelve a buscar con las mismas ganas. Con ganas
+  `give_up_minutes` se va antes de tiempo (`left_early`: enfadado, deja nota, ensucia el dormitorio,
+  no paga el resto y **no se le devuelve el anticipo**). Perder la habitación, irse o desaparecer
+  sueltan la reserva y olvidan las ganas (`needs.release`). `bath_user(baño)` y
+  `GuestRegistry.count_bath_waiting(nivel)` (sin baño / ocupados) para la interfaz. Con necesidades,
+  un dormitorio con baño privado suma `private_bath_bonus` (15 €, `room_types.json`) al precio.
+- **Notas y reputación** (`GuestReview`, `Reputation`, `sim/`): al irse (`_start_leaving`, **antes**
+  de pagar y de soltar la habitación) cada huésped deja una nota de 0 a 10 (`GuestReview.evaluate`,
+  función pura) en `guest.review`, y `GuestRegistry` emite `guest_reviewed`. Quien se va enfadado sin
+  habitación pone 1; los demás parten de 7 y suman o restan, en este orden: confort del dormitorio
+  (+1 por nivel: Cómoda +1, Lujosa +2), baño propio +1, espera hasta tener habitación (más de 15
+  min −1, más de 30 −2; `guest.wait_total_minutes` suma desde que llega hasta su primer dormitorio),
+  tuvo que esperar al baño −1, baño lejos −1, no pudo ir −3 y −2 por cada habitación perdida
+  (`rooms_lost`); se recorta a 0..10 y quien se fue antes por no tener baño se queda en 3 como mucho.
+  Cada motivo es un `GuestReview.Item` (motivo, puntos y el nombre del nivel de confort);
+  `GuestRegistry.preview_review` da la nota prevista sin guardarla. Limpieza y precio no son motivos
+  (un dormitorio sucio nunca se asigna; el precio sale de la habitación). `Reputation`
+  (`GameState.reputation`) guarda las últimas 20 notas: su valor es la media **con los huecos a la
+  reputación inicial (5)**, así que una nota sola no la dispara; `motive_summary()` agrupa los motivos
+  (lo que más resta primero; «se fue sin habitación» cuenta 1 − 7 = −6). La reputación multiplica el
+  intervalo entre llegadas (`GuestSpawner.interval_factor` = `Reputation.arrival_factor`:
+  interpolación de 0 → ×3, 5 → ×1, 10 → ×0,6; con la inicial llegan igual que antes, con la misma
+  secuencia del azar). **Queja**: con nota de 4 o menos el huésped paga la mitad de lo que le quedaba
+  (`Economy._on_stay_completed`, «Liquidación del huésped N (queja: −X €)»).
 - **Personal** (`StaffRules`, `StaffType`, `StaffSchedule`, `StaffMember`, `StaffRegistry`, `Job`,
   `JobBoard`, `JobSources`, `RoomCleanliness`, `PiecePiles`, todo en `sim/`): empleados que el
   jugador contrata y programa, y sin los que el hotel se bloquea. Tres puestos definidos en
@@ -302,7 +349,7 @@ Referencias de género: Project Hospital y Prison Architect.
   nuevo). Quien se va enfadado antes de tener habitación no paga. El mantenimiento diario de cada
   habitación con tipo se cobra al cambiar de día (`Economy.update` cobra cada día pendiente).
 - **Guardar y cargar** (`SaveGame`, `SaveReader`, `sim/`): un JSON legible en `user://saves/` con
-  `version` (hoy 4; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
+  `version` (hoy 5; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
   `SaveGame.migrate` las deja sin empleados, dormitorios sucios ni montones y con ceros en las
   categorías nuevas del libro; subirla y añadir el paso en `migrate` si cambia el formato). La 3
   añade las secciones `staff` (empleados, horarios, estados, agentes, tareas reservadas, piezas en
@@ -319,6 +366,16 @@ Referencias de género: Project Hospital y Prison Architect.
   `SaveGame.FURNITURE_MIGRATION_WARNING` («Partida de una versión anterior: los dormitorios,
   recepciones y baños necesitan muebles», que se ve en el aviso de carga): quedan no operativas hasta
   amueblarlas y los huéspedes alojados pierden la habitación (se les devuelve el anticipo).
+  La 5 añade las **necesidades y notas** (por huésped: ganas, fase y baño de la visita, lo que cuenta
+  para la nota y `review` si ya la dejó; `guests.needs` con el azar de las ganas; las reservas de los
+  baños no se guardan, se rehacen de los huéspedes) y la sección `reputation` (las notas de la
+  ventana con sus motivos como `[id de texto, puntos, etiqueta]` y `total_reviews`). `migrate` desde la
+  4 deja a cada huésped sin ganas (le entrarán a los 120 min), sin visita ni anotaciones
+  (`first_room_assigned` si ya tenía dormitorio) y la reputación sin notas. Es un error una fase de
+  baño sin estar alojado, un baño reservado que no existe o que tiene otro huésped, una nota fuera de
+  0..10 o un motivo desconocido. `SaveGame.restore` y `load_slot` reciben también las `GuestRules`
+  (último parámetro; null = sin efectos): **todas** las cargas del juego pasan
+  `GuestRules.load_default()`.
   **Orden de restauración**: el mapa (con sus muebles) antes que piezas colocadas, habitaciones e
   inventario; `cleanliness` y `piles` antes que `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un
   error, y también una última hora devengada (`last_hour_index`) por delante del reloj o más de
@@ -364,6 +421,8 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          RoomType / RoomTypeCatalog / RoomValidator (RoomStatus, RoomCheck),
          MinHeap, Pathfinder, Agent / AgentRegistry / WanderBehavior,
          EntrancePoints, Guest / GuestRegistry / RoomOccupancy / GuestSpawner,
+         GuestRules / BathroomFinder / GuestNeeds (necesidades y baños),
+         GuestReview / Reputation (notas y reputación),
          StaffRules / StaffType / StaffSchedule / StaffMember / StaffRegistry (personal),
          Job / JobBoard / JobSources (tablón de tareas), RoomCleanliness (dormitorios sucios),
          PiecePiles (montones de piezas),
@@ -387,13 +446,16 @@ ui/      BuildToolbar (herramientas, paleta de tipos, fila de Muebles y Agente),
          (día, hora y velocidad), MoneyTexts (importes y textos de dinero), MoneyButton (saldo),
          FinancePanel, NoticeLabel (avisos), RemovalModeBar (Vender/Guardar), InventoryPanel,
          StaffPanel (contratar, despedir, avisos de cobertura), ScheduleEditor (horario 7 x 24),
-         StaffTexts (textos del personal), StartMenu (pantalla de inicio, escena principal),
+         StaffTexts (textos del personal), ReviewTexts (textos de notas, reputación y baños),
+         ReputationButton (reputación junto al saldo), ReputationPanel (opiniones, tecla O),
+         StartMenu (pantalla de inicio, escena principal),
          PauseMenu, SlotPicker, SaveSlotTexts y MenuStyle (menús y ranuras de partida)
 data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, niveles de confort,
          precios de estancia, mantenimiento y capacidad de almacén),
          furniture_types.json (muebles: tamaño, precio, confort, puntos de uso),
          economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
-         staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres)
+         staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres),
+         guest_rules.json (ganas de ir al baño, puntos de la nota, reputación y queja)
 assets/  arte y audio (vacío; el arte provisional se genera por código)
 tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana
 ```
@@ -421,7 +483,11 @@ timeout 600 "$GODOT" --headless --path . --script res://tests/run_tests.gd
 Usar siempre `timeout`: si un script tiene un error de parseo, Godot no termina solo. La suite
 completa tarda unos 3 min, de ahí `timeout 600`.
 Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/test_xxx.gd`
-(`extends TestCase`, métodos `test_*`) y registrarla en `SUITES` de `tests/run_tests.gd`.
+(`extends TestCase`, métodos `test_*`) y registrarla en `SUITES` de `tests/run_tests.gd`. Para
+correr solo algunas suites, sus nombres de archivo tras `--`
+(`... run_tests.gd -- test_guest_needs.gd test_reputation.gd`). **Trampa**: una suite que no compila
+no cuenta como fallo (sale con 0 y un `SCRIPT ERROR` en la salida, y con un error de parseo Godot no
+termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
 
 ### Verificación con ventana (necesita GPU, no es headless)
 
@@ -432,9 +498,14 @@ Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/t
   de los agentes con las paredes (comprobada por el color real de los píxeles, en los dos ejes), los
   muebles (la fila «Muebles» con clics reales y cómo se cierra, la vista previa con el coste o el
   motivo, `R`, colocar y quitar una cama con su coste, «Ocupado», el color de la cama por píxeles y
-  el dormitorio que sin cama no es operativo), el ciclo completo de un huésped (tipos Recepción y
+  el dormitorio que sin cama no es operativo), las necesidades y valoraciones (el botón de
+  reputación inicial, la tecla `O` real abre y cierra el panel de opiniones, un dormitorio con baño
+  propio y su panel, un huésped que se levanta de la cama y llega al inodoro (la vista deja de
+  dibujarlo tumbado), los paneles del huésped y del baño, y su nota en el botón y en el panel), el
+  ciclo completo de un huésped (tipos Recepción y
   Dormitorio, mostrador y camas, llegada por la acera y entrada por una puerta, check-in,
-  alojamiento tumbado en la cama comprobado por la vista y por píxeles, paneles, salida), el exterior (color de cada terreno, construir
+  alojamiento tumbado en la cama comprobado por la vista y por píxeles, paneles, salida; con un baño
+  público para que no se vaya antes de tiempo), el exterior (color de cada terreno, construir
   solo sobre el césped), el modo corte de paredes (tecla C, botones, y la
   visibilidad de un agente por píxeles en los cuatro modos), el dinero (saldo, vista previa con
   coste, fondos insuficientes, demoler), el inventario (V, I, almacén y su capacidad, guardar,
@@ -445,13 +516,13 @@ Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/t
   (dormitorio sucio, la limpiadora y el aviso de cobertura), el operario (un montón que llega al
   almacén, «Vender montones» y las cajas) y reloj. Las habitaciones con tipo se amueblan con
   `HotelFixture.furnish` (o con el mueble en un sitio fijo cuando importan las celdas). Admite
-  hasta treinta rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver las
-  llamadas `_save_args`; la 30.ª es el huésped tumbado). La escena real tiene economía activa, así que
+  hasta treinta y una rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver las
+  llamadas `_save_args`; la 30.ª es el huésped tumbado y la 31.ª el panel de opiniones). La escena real tiene economía activa, así que
   la comprobación del dinero fija un saldo de prueba y deja fondos de sobra al terminar para las
   demás.
   Las comprobaciones de ordenación con las paredes fijan el modo Arriba (con paredes bajas no
   tapan al agente).
-- `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia, reglas_de_personal)`;
+- `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia, reglas_de_personal, reglas_de_huéspedes)`;
   `HotelFixture.staffed_rules()` da las reglas reales de personal, con personal exigido):
   hotel de prueba (vestíbulo de suelo, un punto de llegada, recepción y N dormitorios con puerta,
   amueblados: el mostrador en (10,3) y una cama girada 2 en la columna del este de cada dormitorio;
@@ -459,10 +530,13 @@ Código de salida 1 si algún test falla. Para añadir una suite: crear `tests/t
   coloca los muebles que exige el tipo de una habitación construida a mano (prueba las celdas por y
   y x y los giros 0..3, y se queda con el primer reparto en el que todos los muebles son
   utilizables; devuelve false si no caben o la habitación no tiene tipo; al probar sube
-  `next_furniture_id` y `revision`). Las llegadas automáticas vienen desactivadas;
+  `next_furniture_id` y `revision`). `add_private_bath(state, i)` construye y amuebla el baño privado
+  del dormitorio i (debajo, puerta al punto de uso de la cama) y `add_public_bath(state, rect)` uno
+  público (puerta al oeste; por defecto en (14,2), a unos 10 min de camino del dormitorio 0: justo
+  «lejos»). Las llegadas automáticas vienen desactivadas;
   cada test llama a `guests.arrive`. **Trampa**: los tests (e `interaction_check`) que ponen el reloj a
   mano deben llamar después a `state.staff.sync_clock()`; si no, se devenga y se paga cada hora saltada. `tests/test_street_arrivals.gd` prueba las llegadas desde la
-  acera sobre `GameState.new_hotel_game()`.
+  acera sobre `GameState.new_hotel_game()` (con `GuestRules.disabled()`: su hotel no tiene baños).
 - `tests/capture_view.gd`: captura una escena de demostración con varias habitaciones y agentes
   paseando.
 
@@ -548,7 +622,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   comprobaciones lo leen al instante), y lo mismo `FurnitureLayer` con `furniture_changed`; cada empleado libre hace un Dijkstra de todo el mapa en cada
   reparto de tareas, y el reparto se repite con cualquier cambio de estado o del tablón;
   `JobBoard.get_jobs` recorre y ordena todas las tareas en cada `pick` (un índice por clase);
-  `GuestRegistry.get_line_length` e `is_checking_in_at` recorren todos los huéspedes.
+  `GuestRegistry.get_line_length` e `is_checking_in_at` recorren todos los huéspedes; cada huésped
+  que busca baño hace un Dijkstra (solo al empezar a tener ganas y, esperando, cuando algo cambia), y
+  `BathroomFinder.usable_baths_for` recorre todas las habitaciones del nivel (sin caché).
 - Con `class_name` no se pueden calificar los enums con el nombre corto dentro de la propia clase
   en firmas de funciones (`Edge.Side`, no `Side`).
 
@@ -604,6 +680,15 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   (nadie en el mostrador, dormitorios ocupados o sucios, sin camino...); el panel de un dormitorio indica quién
   lo ocupa. Los huéspedes llevan sombrero (y maleta al llegar o irse) y, alojados, se ven tumbados
   en la cama.
+- Baños y opiniones: los huéspedes alojados van al baño cada 2-3 h de estancia (se levantan de la
+  cama, usan inodoro y lavabo y vuelven); un baño al que solo se entra desde un dormitorio es su
+  **baño propio** (+15 € al precio y +1 a la nota). El panel de un dormitorio dice «Baño propio: sí
+  (+15 €)» o «no»; el de un baño, si es privado, compartido o entre dormitorios y quién lo usa. El
+  resumen avisa de «Faltan baños: N huéspedes sin poder ir» y «Baños ocupados: N esperando». Junto al
+  saldo, «Reputación 7,4 [O]» (rojo por debajo de 4, verde desde 7; «(inicial)» sin notas): al
+  pulsarla o con la tecla `O` se abre el panel de opiniones (reputación, cómo afecta a las
+  llegadas, lo que más pesa y las últimas notas con sus motivos). El panel de un huésped dice qué
+  hace en el baño o por qué espera para ir, y su nota prevista (o la que dejó) con sus motivos.
 - Paredes: el selector de abajo en el centro (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
   rota entre los cuatro modos. Corte es el modo por defecto.
 - Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas, igual
@@ -648,7 +733,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `process_mode = ALWAYS`. Volver al juego, Guardar (elige ranura) y Menú principal (lo no guardado
   se pierde). Dentro, `Esc` vuelve atrás.
 - Verificación con ventana propia: `tests/menu_check.gd` (Nueva partida, Esc en cascada, guardar
-  desde la pausa, Continuar, Cargar, confirmar al sustituir, archivo roto; usa
+  desde la pausa, Continuar (con las reglas reales de personal y de huéspedes), Cargar, confirmar al
+  sustituir, archivo roto; usa
   `user://test_menu_saves`). Admite cuatro capturas tras `--`.
 - **Exportar a Windows**: `export_presets.cfg` tiene el preset «Windows Desktop» (incluye
   `data/*.json`, excluye `tests/*`, pck incrustado en el .exe, salida en `build/windows/`, carpeta

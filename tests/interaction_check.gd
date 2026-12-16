@@ -27,6 +27,7 @@ func _initialize() -> void:
 	await _check_types()
 	await _check_agents()
 	await _check_furniture()
+	await _check_reviews()
 	await _check_guests()
 	await _check_staff()
 	await _check_cleaning()
@@ -657,6 +658,122 @@ func _check_furniture() -> void:
 	await _frames(3)
 
 
+## Necesidades y valoraciones: el botón de reputación y el panel de opiniones (tecla O real), un
+## dormitorio con baño propio, un huésped que se levanta de la cama para ir al baño (la vista deja de
+## dibujarlo tumbado), los paneles del huésped y del baño, y la nota que deja al irse.
+func _check_reviews() -> void:
+	print("== necesidades y valoraciones")
+	var state: GameState = _main.state
+	var camera: IsoCamera = _main.camera
+	var layer: AgentsLayer = _main.agents_layer
+	var agent_panel: AgentInfoPanel = _main.agent_info_panel
+	var room_panel: RoomInfoPanel = _main.room_info_panel
+	var button: ReputationButton = _main.reputation_button
+	var panel: ReputationPanel = _main.reputation_panel
+	var reception_rect := Rect2i(Vector2i(4, 4), Vector2i(4, 3))
+	# El dormitorio y su baño, como en HotelFixture: la cama girada 2 en la columna del este
+	# ((6,9)-(6,10)), sus puntos de uso en la del medio y el baño debajo, con la puerta en (5,11), que
+	# da al punto de uso (5,10).
+	var bedroom_rect := Rect2i(Vector2i(4, 9), Vector2i(3, 2))
+	var bath_rect := Rect2i(Vector2i(4, 11), Vector2i(3, 2))
+	state.spawner.enabled = false
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(2)
+	_check(state.guest_rules.needs_enabled, "la partida real usa las necesidades")
+	_check(button.text == "Reputación 5,0 (inicial)  [O]", "el botón muestra la reputación inicial: '%s'" % button.text)
+	await _press_key(KEY_O)
+	_check(panel.visible and panel.get_plain_text().contains("Todavía no hay opiniones"), "O abre el panel de opiniones: '%s'" % panel.get_plain_text())
+	await _press_key(KEY_O)
+	_check(not panel.visible, "O lo cierra")
+
+	for rect: Rect2i in [reception_rect, bedroom_rect, bath_rect]:
+		state.build.build_room(rect, 0)
+	state.build.place_door(Edge.from_side(Vector2i(4, 5), Edge.Side.WEST), 0)
+	state.build.place_door(Edge.from_side(bedroom_rect.position, Edge.Side.NORTH), 0)
+	state.build.place_door(Edge.from_side(Vector2i(5, 11), Edge.Side.NORTH), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(reception_rect.position, 0).id, GuestRegistry.RECEPTION_TYPE)
+	state.rooms.set_room_type(state.rooms.get_room_at(bedroom_rect.position, 0).id, GuestRegistry.BEDROOM_TYPE)
+	state.rooms.set_room_type(state.rooms.get_room_at(bath_rect.position, 0).id, BathroomFinder.BATHROOM_TYPE)
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(reception_rect.position, 0)), "se pone el mostrador")
+	_check(state.build.place_furniture(GuestRegistry.BED_FURNITURE, Vector2i(6, 9), 2, 0), "se pone la cama")
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(bath_rect.position, 0)), "se amuebla el baño")
+	var bedroom: Room = state.rooms.get_room_at(bedroom_rect.position, 0)
+	var bath: Room = state.rooms.get_room_at(bath_rect.position, 0)
+	_check(BathroomFinder.private_bath_of(bedroom, state.rooms) == bath, "es el baño privado del dormitorio")
+	camera.position = IsoProjection.grid_to_world(Vector2(6, 9))
+	await _frames(3)
+	await _move_mouse_to_grid(_center(Vector2i(4, 10)))
+	_check(room_panel.visible and room_panel.get_plain_text().contains("Baño propio: sí (+15 €)"), "el panel del dormitorio: '%s'" % room_panel.get_plain_text())
+
+	# Un huésped hasta alojarse (sin recepcionista: aquí el mostrador cuenta como atendido).
+	state.guests.desk_staffed = func(_reception_id: int) -> bool: return true
+	var guest: Guest = state.guests.arrive(0)
+	_check(guest != null, "llega un huésped")
+	# Se avanza la simulación a mano (a x1, 0,2 s reales = 0,2 min por paso) y se pausa al acabar.
+	state.clock.set_speed(GameClock.Speed.X1)
+	for i in range(3000):
+		if guest.state == Guest.State.STAYING:
+			break
+		state.tick(0.2)
+	_check(guest.state == Guest.State.STAYING and guest.room_id == bedroom.id, "se aloja en el dormitorio (estado %d)" % guest.state)
+	guest.timer_minutes = 500.0
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(3)
+	_check(layer.get_view(guest.agent_id) != null and layer.get_view(guest.agent_id).is_lying(), "tumbado en la cama")
+
+	# Le entran ganas: se levanta, va a su baño y lo usa.
+	guest.urge_minutes_left = 0.05
+	state.clock.set_speed(GameClock.Speed.X1)
+	state.tick(0.1)
+	_check(guest.bath_phase == Guest.BathPhase.GOING and guest.bath_room_id == bath.id, "se levanta y va a su baño")
+	for i in range(300):
+		if guest.bath_phase == Guest.BathPhase.TOILET:
+			break
+		state.tick(0.1)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(3)
+	_check(guest.bath_phase == Guest.BathPhase.TOILET, "llega al inodoro")
+	_check(not layer.get_view(guest.agent_id).is_lying(), "la vista ya no lo dibuja tumbado")
+	agent_panel.show_agent(guest.agent_id)
+	await _frames(2)
+	var text: String = agent_panel.get_plain_text()
+	_check(text.contains("En el baño") and text.contains("Nota prevista: ") and text.contains("Baño propio +1"), "el panel del huésped: '%s'" % text)
+	await _move_mouse_to_grid(_center(Vector2i(4, 12)))
+	_check(room_panel.get_plain_text().contains("Privado del dormitorio · En uso por el huésped %d" % guest.id), "el panel del baño: '%s'" % room_panel.get_plain_text())
+
+	# Termina la estancia: deja su nota y la reputación ya no es la inicial.
+	guest.timer_minutes = 0.05
+	state.clock.set_speed(GameClock.Speed.X1)
+	for i in range(100):
+		if guest.review != null:
+			break
+		state.tick(0.1)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(3)
+	var score: int = guest.review.score if guest.review != null else -1
+	_check(score >= 7 and ReviewTexts.motives_text(guest.review).contains("Baño propio +1"), "deja su nota al irse (%d, con el baño propio)" % score)
+	_check(button.text == ReviewTexts.reputation_text(state.reputation.get_value(), false) + "  [O]" and not button.text.contains("inicial"), "el botón se actualiza: '%s'" % button.text)
+	await _press_key(KEY_O)
+	_check(panel.get_plain_text().contains("Huésped %d · %d · " % [guest.id, score]), "el panel lista su opinión: '%s'" % panel.get_plain_text())
+	await _send_mouse_motion(Vector2(40.0, 400.0))
+	await _frames(2)
+	_save_args(30)
+	await _press_key(KEY_O)
+
+	# Limpieza.
+	agent_panel.show_agent(0)
+	state.guests.desk_staffed = state.staff.is_desk_staffed
+	for placed in state.agents.get_agents():
+		state.agents.remove(placed.id)
+	for rect: Rect2i in [reception_rect, bedroom_rect, bath_rect]:
+		state.build.demolish_room(rect, 0)
+	state.clock.set_speed(GameClock.Speed.X1)
+	state.clock.total_minutes = GameClock.START_MINUTES
+	state.staff.sync_clock()
+	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
+	await _frames(3)
+
+
 func _check_guests() -> void:
 	print("== huespedes")
 	var state: GameState = _main.state
@@ -682,8 +799,14 @@ func _check_guests() -> void:
 	state.staff.sync_clock()
 	var receptionist: StaffMember = state.staff.hire(&"receptionist")
 	_check(receptionist != null and receptionist.state == StaffMember.State.ARRIVING, "se contrata un recepcionista en turno")
-	for rect: Rect2i in [reception_rect, bedroom_a_rect, bedroom_b_rect]:
+	# Un baño público junto a los dormitorios (puerta al oeste de (18,19), al césped): sin baño, el
+	# huésped se iría antes de tiempo.
+	var bath_rect := Rect2i(Vector2i(18, 19), Vector2i(2, 2))
+	for rect: Rect2i in [reception_rect, bedroom_a_rect, bedroom_b_rect, bath_rect]:
 		state.build.build_room(rect, 0)
+	state.build.place_door(Edge.from_side(bath_rect.position, Edge.Side.WEST), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(bath_rect.position, 0).id, BathroomFinder.BATHROOM_TYPE)
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(bath_rect.position, 0)), "se amuebla el baño (inodoro y lavabo)")
 	state.build.place_door(Edge.from_side(Vector2i(22, 18), Edge.Side.WEST), 0)
 	state.build.place_door(Edge.from_side(bedroom_a_rect.position, Edge.Side.NORTH), 0)
 	state.build.place_door(Edge.from_side(bedroom_b_rect.position, Edge.Side.NORTH), 0)
@@ -800,7 +923,7 @@ func _check_guests() -> void:
 	state.staff.fire(receptionist.id)
 	for placed in state.agents.get_agents():
 		state.agents.remove(placed.id)
-	for rect: Rect2i in [reception_rect, bedroom_a_rect, bedroom_b_rect, closet_rect]:
+	for rect: Rect2i in [reception_rect, bedroom_a_rect, bedroom_b_rect, closet_rect, bath_rect]:
 		state.build.demolish_room(rect, 0)
 	state.clock.set_speed(GameClock.Speed.X1)
 	state.clock.total_minutes = GameClock.START_MINUTES # el avance rápido llevó el reloj al día 2

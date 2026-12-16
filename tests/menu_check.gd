@@ -140,6 +140,7 @@ func _check_continue() -> void:
 	_check(game.state.grid.get_floor_type(MARK_CELL, 0) == CellTypes.FloorType.BASIC, "con lo construido antes de guardar")
 	_check(game.current_slot == SaveSlots.slot_id(3), "y sigue guardando en su ranura")
 	_check(game.state.staff_rules.staff_required, "la partida cargada desde el menú sigue exigiendo personal")
+	_check(game.state.guest_rules.needs_enabled and game.state.guest_rules.complaints_enabled, "y con las necesidades y la reputación de los huéspedes")
 	_check(game.state.staff.get_members().size() == 1, "y conserva al recepcionista contratado")
 	await _frames(2)
 	_save_args(3)

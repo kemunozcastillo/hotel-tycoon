@@ -46,6 +46,12 @@ var crate_left: Color = Color.WHITE
 var crate_right: Color = Color.WHITE
 var crate_outline: Color = Color.BLACK
 
+# --- Muebles ---
+## Construye la receta de un tipo de mueble: (estilo, FurnitureType) -> FurnitureRecipe o null (null
+## = la caja por defecto, del color y la altura del tipo).
+var furniture_builder: Callable = Callable()
+var _recipe_cache: Dictionary = {}
+
 static var _current: ArtStyle = null
 
 
@@ -69,6 +75,21 @@ func floor_index_for(room_type_id: StringName) -> int:
 		if floor_finishes[i].id == finish_id:
 			return i
 	return 0
+
+
+## Cómo se dibuja un tipo de mueble: su receta en este estilo o, si no tiene, una caja de su tamaño,
+## su altura y su color. Se guarda por tipo (id, tamaño, altura y color).
+func furniture_recipe(type: FurnitureType) -> FurnitureRecipe:
+	var key: String = "%s|%s|%d|%s" % [type.id, str(type.size), type.height, type.color.to_html()]
+	var recipe: FurnitureRecipe = _recipe_cache.get(key) as FurnitureRecipe
+	if recipe != null:
+		return recipe
+	if furniture_builder.is_valid():
+		recipe = furniture_builder.call(self, type) as FurnitureRecipe
+	if recipe == null:
+		recipe = FurnitureRecipe.default_for(type)
+	_recipe_cache[key] = recipe
+	return recipe
 
 
 ## Todos los colores que puede tener la cara visible de una pared del eje X (cara, zócalo, moldura,
@@ -127,4 +148,6 @@ static func classic_warm() -> ArtStyle:
 	style.crate_left = Color(0.62, 0.43, 0.20)
 	style.crate_right = Color(0.72, 0.51, 0.26)
 	style.crate_outline = Color(0.25, 0.16, 0.08, 0.9)
+
+	style.furniture_builder = ClassicWarmFurniture.recipe_for
 	return style

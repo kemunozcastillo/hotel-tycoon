@@ -1,17 +1,10 @@
 class_name FurnitureLayer
 extends Node2D
-## Muestra los muebles colocados (`GridMap2D`): un `Node2D` por celda de la huella de cada mueble, con
-## la parte de la caja isométrica que le toca (cara de arriba elevada la altura del tipo y las dos
-## caras de delante). Los nodos cuelgan del nodo con ordenación por Y (`LevelView.get_entities_root()`),
+## Muestra los muebles colocados (`GridMap2D`): un `Node2D` por celda de la huella de cada mueble, que
+## dibuja los trozos de la receta del mueble (`ArtStyle.furniture_recipe`, ver FurnitureRecipe) que
+## caen en su celda. Los nodos cuelgan del nodo con ordenación por Y (`LevelView.get_entities_root()`),
 ## así que se ordenan con paredes y agentes. Solo lee los muebles y se rehace con `furniture_changed`.
 
-const PILLOW_COLOR: Color = Color(0.96, 0.96, 0.92)
-const LEAF_COLOR: Color = Color(0.2, 0.62, 0.25)
-const LEAF_DARK_COLOR: Color = Color(0.12, 0.42, 0.18)
-const OUTLINE_COLOR: Color = Color(0.1, 0.08, 0.06, 0.8)
-## Sombreado de las caras laterales respecto al color del tipo.
-const LEFT_SHADE: float = 0.72
-const RIGHT_SHADE: float = 0.85
 ## El nodo queda un poco por detrás del centro de la celda: un agente sobre la misma celda se
 ## ordena delante del mueble.
 const SORT_OFFSET: float = 1.0
@@ -60,55 +53,26 @@ func _reload() -> void:
 		_entities_root.remove_child(node)
 		node.free()
 	_nodes.clear()
+	var style: ArtStyle = ArtStyle.current()
 	for item: PlacedFurniture in _grid.get_furniture_list(_level):
-		var pillow_cell: Vector2i = _pillow_cell(item)
+		var recipe: FurnitureRecipe = style.furniture_recipe(item.type)
 		for cell: Vector2i in item.cells():
 			var node := Node2D.new()
 			node.position = _node_position(cell)
-			node.draw.connect(_draw_piece.bind(node, item.type, cell == pillow_cell))
+			var pieces: Array[FurnitureRecipe.Piece] = recipe.pieces_for_cell(item.origin, item.rotation, item.type.size, cell)
+			var local_cell: Vector2i = FurnitureRecipe.unrotated_offset(cell - item.origin, item.type.size, item.rotation)
+			node.draw.connect(_draw_piece.bind(node, pieces, recipe, local_cell, item.rotation, style.outline))
 			_entities_root.add_child(node)
 			_nodes[cell] = node
 
 
-## La celda de la huella más cercana al origen (donde va la almohada de la cama).
-static func _pillow_cell(item: PlacedFurniture) -> Vector2i:
-	var best: Vector2i = item.origin
-	var best_distance: int = 1 << 30
-	for cell: Vector2i in item.cells():
-		var distance: int = absi(cell.x - item.origin.x) + absi(cell.y - item.origin.y)
-		if distance < best_distance:
-			best_distance = distance
-			best = cell
-	return best
-
-
-func _draw_piece(node: Node2D, type: FurnitureType, pillow: bool) -> void:
-	var hw: float = IsoProjection.HALF_W
-	var hh: float = IsoProjection.HALF_H
-	var base := Vector2(0.0, SORT_OFFSET) # centro de la celda, en el suelo
-	var lift: float = 0.0 if not type.blocks and type.height <= 1 else float(type.height)
-	var top: Vector2 = base - Vector2(0.0, lift)
-	var top_face := PackedVector2Array([top + Vector2(0, -hh), top + Vector2(hw, 0), top + Vector2(0, hh), top + Vector2(-hw, 0)])
-	if lift > 0.0:
-		var left_face := PackedVector2Array([top + Vector2(-hw, 0), top + Vector2(0, hh), base + Vector2(0, hh), base + Vector2(-hw, 0)])
-		var right_face := PackedVector2Array([top + Vector2(0, hh), top + Vector2(hw, 0), base + Vector2(hw, 0), base + Vector2(0, hh)])
-		node.draw_colored_polygon(left_face, type.color.darkened(1.0 - LEFT_SHADE))
-		node.draw_colored_polygon(right_face, type.color.darkened(1.0 - RIGHT_SHADE))
-		node.draw_polyline(PackedVector2Array([base + Vector2(-hw, 0), base + Vector2(0, hh), base + Vector2(hw, 0)]), OUTLINE_COLOR, 1.0)
-	node.draw_colored_polygon(top_face, type.color)
-	match type.id:
-		&"bed":
-			if pillow:
-				node.draw_colored_polygon(_ellipse(top + Vector2(0, -hh * 0.35), Vector2(14, 5)), PILLOW_COLOR)
-		&"plant":
-			for blob: Vector3 in [Vector3(-6, -4, 7), Vector3(6, -6, 7), Vector3(0, -12, 8)]:
-				node.draw_colored_polygon(_ellipse(top + Vector2(blob.x, blob.y), Vector2(blob.z, blob.z * 0.8)), LEAF_COLOR)
-			node.draw_colored_polygon(_ellipse(top + Vector2(0, -6), Vector2(4, 3)), LEAF_DARK_COLOR)
-
-
-static func _ellipse(center: Vector2, radius: Vector2) -> PackedVector2Array:
-	var points := PackedVector2Array()
-	for i in range(14):
-		var angle: float = TAU * float(i) / 14.0
-		points.append(center + Vector2(cos(angle) * radius.x, sin(angle) * radius.y))
-	return points
+## Dibuja los trozos de una celda (de atrás adelante) y los detalles de la receta. El vértice
+## superior de la celda queda medio rombo por encima del centro (y del punto del nodo, que está
+## SORT_OFFSET por detrás).
+func _draw_piece(node: Node2D, pieces: Array[FurnitureRecipe.Piece], recipe: FurnitureRecipe,
+		local_cell: Vector2i, rotation: int, outline: Color) -> void:
+	var cell_top := Vector2(0.0, SORT_OFFSET - IsoProjection.HALF_H)
+	for piece: FurnitureRecipe.Piece in pieces:
+		IsoBox.draw(node, cell_top, piece.min_corner, piece.max_corner, piece.color, outline, piece.cut_sides)
+	if recipe.decorate.is_valid():
+		recipe.decorate.call(node, cell_top, local_cell, rotation)

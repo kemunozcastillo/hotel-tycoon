@@ -617,11 +617,13 @@ func _check_furniture() -> void:
 	await _click_grid(_center(bed_front), MOUSE_BUTTON_LEFT)
 	_check(state.grid.get_furniture_list(0).size() == 1 and state.ledger.balance == balance, "y el clic no coloca otra ni cobra")
 
-	# Lo que se ve: la cara de arriba de la cama, de su color.
+	# Lo que se ve: la cara de arriba de la cama en la celda de los pies (la colcha), de su color. Girada
+	# 2, la cabecera (la celda origen sin girar) queda en (10,9) y los pies en (10,8).
 	await _send_mouse_motion(away)
 	await _frames(3)
 	var image: Image = root.get_texture().get_image()
-	var bed_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(FurnitureLayer.top_point(bed_front, bed_type))))
+	var bed_foot: Vector2i = bed_origin + FurnitureType.rotate_offset(Vector2i(0, 1), bed_type.size, 2)
+	var bed_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(FurnitureLayer.top_point(bed_foot, bed_type))))
 	_check(_close(bed_pixel, bed_type.color), "la cama se ve de su color (%s)" % str(bed_pixel))
 
 	# Clic derecho la quita (en modo Vender, nueva: se recuperan los 60 €).

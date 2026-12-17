@@ -86,6 +86,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_sound_synth.gd",
 	"res://tests/test_sound_style.gd",
 	"res://tests/test_sound_limiter.gd",
+	"res://tests/test_audio_settings.gd",
 ]
 
 

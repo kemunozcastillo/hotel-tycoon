@@ -11,6 +11,7 @@ var _buttons: Dictionary = {} # nivel -> Button
 
 func setup(levels: Array[int], current: int) -> void:
 	add_theme_stylebox_override("panel", MenuStyle.hud_panel())
+	tooltip_text = "Planta que se ve y en la que se construye [RePág] sube, [AvPág] baja"
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
 	add_child(box)

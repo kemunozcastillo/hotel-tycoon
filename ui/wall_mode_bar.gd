@@ -16,6 +16,7 @@ var _buttons: Dictionary = {} # WallViewMode.Mode -> Button
 func setup(initial_mode: WallViewMode.Mode) -> void:
 	add_theme_stylebox_override("panel", MenuStyle.hud_panel())
 
+	tooltip_text = "Cómo se ven las paredes [C] cambia de modo"
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	add_child(box)

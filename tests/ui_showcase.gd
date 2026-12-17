@@ -61,6 +61,13 @@ func _initialize() -> void:
 	_main.room_info_panel.show_room(room)
 	await _shot("10_negativo_habitacion")
 
+	_main.toggle_center_panel(_main.shortcuts_panel)
+	await _shot("12_atajos")
+	_main.toggle_center_panel(_main.shortcuts_panel)
+	_main.toolbar.get_types_toggle().button_pressed = true
+	await _shot("13_fila_tipos")
+	_main.toolbar.get_types_toggle().button_pressed = false
+
 	_main.pause_menu.open()
 	await _shot("11_pausa")
 	_main.pause_menu.close()

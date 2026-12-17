@@ -58,6 +58,8 @@ var finance_panel: FinancePanel
 var notice_label: NoticeLabel
 var removal_mode_bar: RemovalModeBar
 var inventory_panel: InventoryPanel
+## La ventana de atajos (F1, `?` o el botón «Ayuda»).
+var shortcuts_panel: ShortcutsPanel
 ## Dónde se guardan las partidas (las pruebas lo cambian para no tocar las del jugador).
 var save_directory: String = SaveGame.SAVE_DIR
 ## Si se guarda sola, en la ranura de autoguardado, al empezar cada día de juego.
@@ -218,6 +220,12 @@ func _build() -> void:
 	state.staff.hire_failed.connect(_on_hire_failed)
 	state.staff.schedule_rejected.connect(_on_schedule_rejected)
 
+	shortcuts_panel = ShortcutsPanel.new()
+	hud.add_child(shortcuts_panel)
+	shortcuts_panel.setup()
+	help_button.pressed.connect(toggle_center_panel.bind(shortcuts_panel))
+	_add_tooltips()
+
 	pause_menu = PauseMenu.new()
 	add_child(pause_menu)
 	pause_menu.setup(self)
@@ -304,7 +312,7 @@ func toggle_center_panel(panel: Control) -> void:
 
 
 func _center_panels() -> Array[Control]:
-	var panels: Array[Control] = [finance_panel, inventory_panel, reputation_panel]
+	var panels: Array[Control] = [finance_panel, inventory_panel, reputation_panel, shortcuts_panel]
 	return panels
 
 
@@ -321,6 +329,22 @@ func redo_build() -> void:
 	if build_controller.is_dragging():
 		return
 	notice_label.show_notice(UndoTexts.result_notice(state.redo_build(), false))
+
+
+## Las ayudas al pasar el ratón que dependen de la partida (las de cada panel las pone el panel).
+func _add_tooltips() -> void:
+	staff_button.tooltip_text = HelpTexts.panel_tip("Contratar, despedir y horarios", "P")
+	inventory_button.tooltip_text = HelpTexts.panel_tip("Inventario de piezas", "I")
+	help_button.tooltip_text = HelpTexts.panel_tip("Atajos de teclado", "F1")
+	clock_label.mouse_filter = Control.MOUSE_FILTER_PASS
+	clock_label.tooltip_text = "Día y hora del juego\n[Espacio] pausa   [1] [2] [3] velocidad"
+	toolbar.undo_preview = _undo_tip
+
+
+## La ayuda de Deshacer o Rehacer con lo que haría ahora (la pide la barra al pasar el ratón).
+func _undo_tip(undoing: bool) -> String:
+	var preview: BuildCommands.UndoResult = state.build.preview_undo() if undoing else state.build.preview_redo()
+	return HelpTexts.undo_tip(preview, undoing)
 
 
 func _process(delta: float) -> void:
@@ -479,7 +503,19 @@ func _unhandled_key_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if key == null or not key.pressed or key.echo:
 		return
+	# `?` (según el teclado, con Mayús): la ventana de atajos, como F1.
+	if key.unicode == "?".unicode_at(0):
+		toggle_center_panel(shortcuts_panel)
+		return
+	if key.ctrl_pressed and (key.keycode == KEY_Z or key.keycode == KEY_Y):
+		if key.keycode == KEY_Y or key.shift_pressed:
+			redo_build()
+		else:
+			undo_build()
+		return
 	match key.keycode:
+		KEY_F1:
+			toggle_center_panel(shortcuts_panel)
 		KEY_F:
 			toggle_center_panel(finance_panel)
 		KEY_F5:

@@ -145,6 +145,8 @@ func _unhandled_input(event: InputEvent) -> void:
 			_show_main()
 		else:
 			close()
+	elif _game.shortcuts_panel != null and _game.shortcuts_panel.is_open():
+		_game.shortcuts_panel.set_open(false) # Esc cierra antes la ventana de atajos
 	elif not _game.build_controller.has_cancelable_action():
 		open()
 	else:

@@ -13,7 +13,7 @@ func setup(progress: StarProgress) -> void:
 	_progress = progress
 	flat = true
 	focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
-	tooltip_text = "Metas para la siguiente estrella (G)"
+	tooltip_text = "Metas para la siguiente estrella [G]"
 	visible = progress.enabled
 	add_theme_color_override("font_color", STAR_COLOR)
 	add_theme_color_override("font_hover_color", STAR_COLOR.lightened(0.2))

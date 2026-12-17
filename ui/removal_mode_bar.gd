@@ -13,6 +13,7 @@ var _buttons: Dictionary = {} # Inventory.RemovalMode -> Button
 func setup(initial_mode: Inventory.RemovalMode) -> void:
 	add_theme_stylebox_override("panel", MenuStyle.hud_panel())
 
+	tooltip_text = "Qué se hace con lo que quitas [V] alterna"
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	add_child(box)

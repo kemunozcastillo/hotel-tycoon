@@ -14,7 +14,7 @@ func setup(ledger: Ledger, clock: GameClock) -> void:
 	flat = true
 	focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
 	alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	tooltip_text = "Finanzas (F)"
+	tooltip_text = "Finanzas: ingresos y gastos por día [F]"
 	ledger.balance_changed.connect(func(_balance: int) -> void: _throttle.mark_dirty())
 	_refresh()
 

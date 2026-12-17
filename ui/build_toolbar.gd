@@ -50,6 +50,9 @@ var _types_group: ButtonGroup
 var _undo_button: Button
 var _redo_button: Button
 var _history: BuildHistory = null
+## `func(undoing: bool) -> String`: la ayuda de Deshacer/Rehacer con lo que harían ahora (la pone
+## main.gd; se pide al pasar el ratón y al cambiar el historial). Vacío = ayuda fija.
+var undo_preview: Callable = Callable()
 
 
 func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: FurnitureCatalog = null,
@@ -77,6 +80,7 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 	box.add_child(VSeparator.new())
 	if not catalog.get_types().is_empty():
 		_types_toggle = _make_button(box, _group, "Tipos")
+		_types_toggle.tooltip_text = "Tipos de habitación: elige uno y haz clic en una habitación"
 		_types_toggle.toggled.connect(_on_types_toggle_toggled)
 		_types_row = _make_row()
 		_types_row.visible = false
@@ -89,6 +93,7 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 	# Muebles: un botón que abre una segunda fila con un botón por mueble.
 	if furniture != null and not furniture.get_types().is_empty():
 		_furniture_toggle = _make_button(box, _group, "Muebles")
+		_furniture_toggle.tooltip_text = "Muebles: camas, mostradores, baños, escaleras..."
 		_furniture_toggle.toggled.connect(_on_furniture_toggle_toggled)
 		_furniture_row = _make_row()
 		_furniture_row.visible = false
@@ -104,6 +109,7 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 	# Ascensores: un botón que abre una fila con un botón por modelo (los bloqueados, desactivados).
 	if elevators != null and elevators.count() > 0:
 		_elevator_toggle = _make_button(box, _group, "Ascensores")
+		_elevator_toggle.tooltip_text = "Ascensores: se construyen planta a planta"
 		_elevator_toggle.toggled.connect(_on_elevator_toggle_toggled)
 		_elevator_row = _make_row()
 		_elevator_row.visible = false
@@ -133,8 +139,10 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 	hint_row.add_child(_hint)
 	_undo_button = _make_action_button(hint_row, "Deshacer")
 	_undo_button.pressed.connect(func() -> void: undo_requested.emit())
+	_undo_button.mouse_entered.connect(_refresh_history_buttons)
 	_redo_button = _make_action_button(hint_row, "Rehacer")
 	_redo_button.pressed.connect(func() -> void: redo_requested.emit())
+	_redo_button.mouse_entered.connect(_refresh_history_buttons)
 	_history = history
 	if history != null:
 		history.changed.connect(_refresh_history_buttons)
@@ -184,6 +192,12 @@ func get_redo_button() -> Button:
 func _refresh_history_buttons() -> void:
 	_undo_button.disabled = _history == null or not _history.can_undo()
 	_redo_button.disabled = _history == null or not _history.can_redo()
+	if undo_preview.is_null():
+		_undo_button.tooltip_text = "Deshacer la última construcción [Ctrl+Z]"
+		_redo_button.tooltip_text = "Rehacer [Ctrl+Y]"
+	else:
+		_undo_button.tooltip_text = undo_preview.call(true)
+		_redo_button.tooltip_text = undo_preview.call(false)
 
 
 ## «Tipos» abre o cierra su fila, como «Muebles».
@@ -222,8 +236,7 @@ func refresh_elevator_locks() -> void:
 		var button: Button = _elevator_buttons[type_id]
 		button.text = ElevatorTexts.button_text(type, unlocked)
 		button.disabled = not unlocked
-		button.tooltip_text = "Construir: %s" % type.display_name if unlocked \
-				else "Se desbloquea con %d estrellas" % type.required_stars
+		button.tooltip_text = HelpTexts.elevator_tip(type, unlocked)
 
 
 ## «Ascensores» abre o cierra su fila, como «Muebles».
@@ -252,7 +265,7 @@ func _on_elevator_button_toggled(pressed: bool, type_id: StringName) -> void:
 
 func _add_furniture_button(parent: Control, group: ButtonGroup, type: FurnitureType) -> void:
 	var button: Button = _make_button(parent, group, FurnitureTexts.button_text(type))
-	button.tooltip_text = "Colocar: %s" % type.display_name
+	button.tooltip_text = HelpTexts.furniture_tip(type, true)
 	button.toggled.connect(_on_furniture_button_toggled.bind(type.id))
 	_furniture_buttons[type.id] = button
 
@@ -275,10 +288,9 @@ func refresh_locks() -> void:
 		button.disabled = locked
 		if locked:
 			button.text = "%s %s" % [type.display_name, FurnitureTexts.stars_text(type.required_stars)]
-			button.tooltip_text = "Se desbloquea con %d estrellas" % type.required_stars
 		else:
 			button.text = FurnitureTexts.button_text(type)
-			button.tooltip_text = "Colocar: %s" % type.display_name
+		button.tooltip_text = HelpTexts.furniture_tip(type, not locked)
 
 
 ## «Muebles» abre o cierra la fila. Al abrirla no hay mueble elegido; al cerrarla se suelta la herramienta.
@@ -317,13 +329,14 @@ func _change_tool_keeping_row(new_tool: BuildController.Tool) -> void:
 
 func _add_tool_button(parent: Control, group: ButtonGroup, label: String, build_tool: BuildController.Tool) -> void:
 	var button: Button = _make_button(parent, group, label)
+	button.tooltip_text = HelpTexts.tool_tip(build_tool)
 	button.toggled.connect(_on_tool_button_toggled.bind(build_tool))
 	_tool_buttons[build_tool] = button
 
 
 func _add_type_button(parent: Control, group: ButtonGroup, type: RoomType) -> void:
 	var button: Button = _make_button(parent, group, type.display_name)
-	button.tooltip_text = "Asignar tipo: %s" % type.display_name
+	button.tooltip_text = HelpTexts.room_type_tip(type, _furniture)
 	button.toggled.connect(_on_type_button_toggled.bind(type.id))
 	_type_buttons[type.id] = button
 

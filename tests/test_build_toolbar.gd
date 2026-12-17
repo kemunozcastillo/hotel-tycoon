@@ -104,7 +104,7 @@ func test_locked_furniture_buttons_are_disabled() -> void:
 	var sofa: Button = toolbar.get_furniture_button(&"sofa")
 	assert_true(sofa.disabled)
 	assert_eq(sofa.text, "Sofá ★★★★")
-	assert_eq(sofa.tooltip_text, "Se desbloquea con 4 estrellas")
+	assert_eq(sofa.tooltip_text, "Sofá: Se desbloquea con ★★★★")
 	var bed: Button = toolbar.get_furniture_button(&"bed")
 	assert_false(bed.disabled)
 	assert_eq(bed.text, FurnitureTexts.button_text(state.furniture.get_type(&"bed")))

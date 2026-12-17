@@ -94,6 +94,23 @@ func test_measures_operational_rooms() -> void:
 	assert_near(progress.goal_value(_goal({"kind": "operational_rooms", "room_type": "bedroom", "target": 1})), 1.0)
 
 
+## Las habitaciones cuentan en cualquier planta, no solo en la baja.
+func test_measures_operational_rooms_on_every_floor() -> void:
+	var state := GameState.new()
+	state.grid.add_level(1)
+	var rect := Rect2i(2, 2, 2, 2)
+	state.build.fill_rect_floor(rect, 0)
+	state.build.build_room(rect, 1)
+	assert_true(state.build.place_door(Edge.between(Vector2i(2, 2), Vector2i(1, 2)), 1))
+	state.rooms.refresh()
+	var room: Room = state.rooms.get_room_at(Vector2i(2, 2), 1)
+	assert_true(room != null)
+	assert_true(state.rooms.set_room_type(room.id, &"storage"))
+	assert_true(state.rooms.get_status(room).is_operational())
+	var goal: StarGoal = _goal({"kind": "operational_rooms", "room_type": "storage", "target": 1})
+	assert_near(_progress_for(state).goal_value(goal), 1.0)
+
+
 func test_measures_reception_reachable() -> void:
 	var goal: StarGoal = _goal({"kind": "reception_reachable", "target": 1})
 	assert_near(_progress_for(HotelFixture.build(1)).goal_value(goal), 1.0)

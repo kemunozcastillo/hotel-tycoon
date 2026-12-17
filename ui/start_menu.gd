@@ -45,6 +45,10 @@ func _ready() -> void:
 	_quit_button = MenuStyle.button("Salir")
 	_quit_button.pressed.connect(func() -> void: get_tree().quit())
 	_main_box.add_child(_quit_button)
+	var sound_box := SoundSettingsBox.new()
+	_main_box.add_child(sound_box)
+	sound_box.setup(AudioSettings.current())
+	HotelAudio.ensure(get_tree()) # la música empieza ya en el menú
 
 	_picker = SlotPicker.new()
 	_picker.visible = false

@@ -18,7 +18,8 @@ signal goal_completed(star: int, goal_index: int)
 ## Se ganó una estrella: `stars` son las que tiene ahora (con `stars == max_stars()`, el final).
 signal star_earned(stars: int)
 
-## Nivel del mapa en el que se miden las metas.
+## Planta de la calle: la de los puntos de llegada, desde donde se mide si se llega a la recepción.
+## Las habitaciones se cuentan en todas las plantas.
 const LEVEL: int = 0
 
 var enabled: bool = false
@@ -255,14 +256,13 @@ func _refresh_day_income() -> void:
 	_last_seen_day = today
 
 
-## Las habitaciones operativas de ese tipo.
+## Las habitaciones operativas de ese tipo, en todas las plantas del hotel.
 func _operational_rooms(type_id: StringName) -> Array[Room]:
 	var result: Array[Room] = []
-	if not _grid.has_level(LEVEL):
-		return result
-	for room: Room in _rooms.get_rooms(LEVEL):
-		if room.type_id == type_id and _rooms.get_status(room).is_operational():
-			result.append(room)
+	for level: int in _grid.get_levels():
+		for room: Room in _rooms.get_rooms(level):
+			if room.type_id == type_id and _rooms.get_status(room).is_operational():
+				result.append(room)
 	return result
 
 

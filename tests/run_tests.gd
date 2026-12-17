@@ -101,6 +101,13 @@ const SUITES: Array[String] = [
 	"res://tests/test_guest_needs.gd",
 	"res://tests/test_save_reviews.gd",
 	"res://tests/test_review_texts.gd",
+	"res://tests/test_sound_synth.gd",
+	"res://tests/test_sound_style.gd",
+	"res://tests/test_sound_limiter.gd",
+	"res://tests/test_audio_settings.gd",
+	"res://tests/test_game_audio.gd",
+	"res://tests/test_music_player.gd",
+	"res://tests/test_sound_settings_box.gd",
 ]
 
 

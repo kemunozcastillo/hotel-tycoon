@@ -65,6 +65,8 @@ var initial_state: GameState = null
 ## Aviso que mostrar al empezar (los avisos de la partida cargada desde la pantalla de inicio).
 var initial_notice: String = ""
 var pause_menu: PauseMenu
+## Los sonidos de la partida (los reproduce HotelAudio, que vive aparte, en la raíz).
+var game_audio: GameAudio
 
 
 func _ready() -> void:
@@ -257,6 +259,10 @@ func _build() -> void:
 	add_child(pause_menu)
 	pause_menu.setup(self)
 
+	game_audio = GameAudio.new()
+	add_child(game_audio)
+	game_audio.setup(state, level_stack.current_level, HotelAudio.ensure(get_tree()).play_effect)
+
 
 func _process(delta: float) -> void:
 	state.tick(delta)
@@ -377,6 +383,8 @@ func _on_level_changed(level: int) -> void:
 	cursor.set_level(level)
 	build_controller.set_level(level)
 	floor_bar.set_current(level)
+	if game_audio != null:
+		game_audio.set_level(level)
 	_refresh_hovered_room()
 
 

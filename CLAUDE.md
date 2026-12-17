@@ -620,7 +620,8 @@ data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, ni
          guest_rules.json (ganas de ir al baño, puntos de la nota, reputación y queja)
 assets/  music/ (las dos pistas de música, CC0, con su procedencia en assets/music/CREDITS.md); el arte
          y los efectos de sonido se generan por código (ver «Estilo visual» y «Sonido»)
-tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana
+tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana;
+         tests/tools/: partidas simuladas sin ventana para equilibrar cifras (ver «Partidas simuladas»)
 ```
 
 ## Cómo ejecutar
@@ -651,6 +652,45 @@ correr solo algunas suites, sus nombres de archivo tras `--`
 (`... run_tests.gd -- test_guest_needs.gd test_reputation.gd`). **Trampa**: una suite que no compila
 no cuenta como fallo (sale con 0 y un `SCRIPT ERROR` en la salida, y con un error de parseo Godot no
 termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
+
+### Partidas simuladas (equilibrio de cifras)
+
+`tests/tools/sim_playthrough.gd` juega partidas enteras sin ventana desde
+`GameState.new_hotel_game()` (las reglas reales de `data/`) y escribe un informe. Sirve para ver si
+la economía y las estrellas están equilibradas antes y después de tocar `data/*.json`.
+
+```bash
+timeout 1800 "$GODOT" --headless --path . --script res://tests/tools/sim_playthrough.gd -- \
+    --days 30 --seeds 1,2,3 --strategy all --out docs/balance/actual
+```
+
+- Opciones: `--days` (30), `--seeds` (1; cada semilla es otra partida, reproducible: misma semilla y
+  estrategia → mismo `days.csv`), `--strategy` (`basica`, `24h`, `confort` o `all`), `--step` (0,5
+  min de juego por tick; con 0,1 tarda el doble y da cifras parecidas), `--out` (carpeta relativa al
+  proyecto o absoluta) y `--title`. Una partida de 30 días tarda de 30 s a 4 min (más cuanto más
+  grande es el hotel); se pueden lanzar varias en paralelo con la misma `--out` (una por estrategia
+  o semilla): el `README.md` junta todas las de la carpeta.
+- Salida: por partida, `<estrategia>-s<semilla>/report.md` (resumen, dinero por categoría, estrellas
+  con su día, rachas en negativo, motivos de las notas, cuellos de botella, lo que falta para la
+  siguiente estrella, tabla por día y lo que hizo el jugador), `days.csv` (una fila por día) y
+  `summary.json`; y un `README.md` comparativo de toda la carpeta. Los informes del ajuste de cifras
+  están en `docs/balance/` (`antes/`, `despues/` y su `README.md` con las conclusiones).
+- El jugador (`tests/tools/playthrough_strategy.gd`) solo usa los comandos del jugador
+  (`BuildCommands`, `RoomRegistry.set_room_type`, `StaffRegistry.hire / set_hours`) y decide una vez
+  por hora de juego; construye por «proyectos» (recepción, cada dormitorio, cada baño) que empieza si
+  el saldo cubre su coste más una reserva (300 € más un día de mantenimiento y sueldos; la apertura,
+  recepción + baño + 3 dormitorios, sin reserva) y que reintenta a la hora siguiente si un paso falla.
+  `basica`: no toca los horarios (1 recepcionista y limpiadoras de 08 a 16 de lunes a viernes);
+  `24h`: con 3 dormitorios cubre mostrador y limpieza las 24 h con turnos de 8 h (un equipo de
+  limpieza por cada 6 dormitorios); `confort`: como `24h` con dormitorios de 6x3 y los muebles de
+  confort en cuanto se desbloquean. Todas hacen hasta 14 dormitorios y un baño por cada 5.
+- Los planos (`tests/tools/playthrough_layout.gd`): recepción de 6x5 junto a la acera, pasillo de 2
+  hacia el norte y ranuras de 3 filas a cada lado; los giros de los muebles se buscan para que la
+  huella y los puntos de uso queden donde dice el plano. `tests/test_playthrough_layout.gd` comprueba
+  (sin dinero ni reloj) que las estrategias dejan todo operativo.
+- `tests/tools/playthrough_report.gd` mide (una muestra por hora y totales por día) y escribe.
+- Para probar cifras sin tocar `data/`: copiar el proyecto a otra carpeta, cambiar allí los JSON e
+  importar (`--import`) antes de lanzar las partidas con `--path` a esa copia.
 
 ### Verificación con ventana (necesita GPU, no es headless)
 

@@ -1,0 +1,55 @@
+{
+	"star_levels": [
+		{
+			"name": "Primeros pasos",
+			"reward": 300,
+			"goals": [
+				{"kind": "operational_rooms", "room_type": "reception", "target": 1, "text": "Recepción operativa"},
+				{"kind": "reception_reachable", "target": 1},
+				{"kind": "operational_rooms", "room_type": "bedroom", "target": 1, "text": "Dormitorio operativo"},
+				{"kind": "operational_rooms", "room_type": "bathroom", "target": 1, "text": "Baño operativo"},
+				{"kind": "staff_count", "staff_type": "receptionist", "target": 1, "text": "Recepcionista contratado"},
+				{"kind": "guests_served", "target": 1}
+			]
+		},
+		{
+			"name": "Hostal",
+			"reward": 500,
+			"goals": [
+				{"kind": "operational_rooms", "room_type": "bedroom", "target": 3, "text": "Dormitorios operativos"},
+				{"kind": "guests_served", "target": 10},
+				{"kind": "reputation", "target": 5.5}
+			]
+		},
+		{
+			"name": "Hotel acogedor",
+			"reward": 1000,
+			"goals": [
+				{"kind": "operational_rooms", "room_type": "bedroom", "target": 6, "text": "Dormitorios operativos"},
+				{"kind": "reputation", "target": 6.0},
+				{"kind": "day_income", "target": 400},
+				{"kind": "comfort_rooms", "comfort_level": "Cómoda", "target": 1}
+			]
+		},
+		{
+			"name": "Gran hotel",
+			"reward": 1500,
+			"goals": [
+				{"kind": "operational_rooms", "room_type": "bedroom", "target": 10, "text": "Dormitorios operativos"},
+				{"kind": "reputation", "target": 7.0},
+				{"kind": "day_income", "target": 800},
+				{"kind": "comfort_rooms", "comfort_level": "Cómoda", "target": 3}
+			]
+		},
+		{
+			"name": "Hotel de lujo",
+			"reward": 2500,
+			"goals": [
+				{"kind": "operational_rooms", "room_type": "bedroom", "target": 14, "text": "Dormitorios operativos"},
+				{"kind": "reputation", "target": 8.0},
+				{"kind": "day_income", "target": 1500},
+				{"kind": "comfort_rooms", "comfort_level": "Lujosa", "target": 2}
+			]
+		}
+	]
+}

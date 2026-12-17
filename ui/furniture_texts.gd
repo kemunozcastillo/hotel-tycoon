@@ -4,7 +4,7 @@ extends RefCounted
 
 
 ## Por qué no se puede colocar el mueble ahí (vacío si se puede).
-static func problem_text(problem: FurniturePlacement.Problem, _type: FurnitureType) -> String:
+static func problem_text(problem: FurniturePlacement.Problem, type: FurnitureType) -> String:
 	match problem:
 		FurniturePlacement.Problem.NO_FLOOR:
 			return "Hace falta suelo"
@@ -20,7 +20,19 @@ static func problem_text(problem: FurniturePlacement.Problem, _type: FurnitureTy
 			return "No queda sitio para usarlo"
 		FurniturePlacement.Problem.COVERS_SPOT:
 			return "Tapa el acceso de otro mueble"
+		FurniturePlacement.Problem.LOCKED:
+			return locked_text(type.required_stars if type != null else 0)
 	return ""
+
+
+## «Se desbloquea con ★★★».
+static func locked_text(required_stars: int) -> String:
+	return "Se desbloquea con %s" % stars_text(required_stars)
+
+
+## Tantas estrellas llenas como `count`: «★★★».
+static func stars_text(count: int) -> String:
+	return "★".repeat(maxi(count, 0))
 
 
 ## Texto del botón de la barra: «Cama (60 €)».

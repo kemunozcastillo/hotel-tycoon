@@ -8,6 +8,8 @@ extends RefCounted
 ## (alto - 1 - y, x) y el marco pasa a alto x ancho.
 
 const MAX_SIDE: int = 4
+## Lo más que puede pedir `required_stars` (las estrellas del hotel van de 0 a 5).
+const MAX_REQUIRED_STARS: int = 5
 
 var id: StringName = &""
 var display_name: String = ""
@@ -30,6 +32,8 @@ var has_staff_spot: bool = false
 var staff_spot: Vector2i = Vector2i.ZERO
 ## Posición en el catálogo (lo pone FurnitureCatalog).
 var index: int = 0
+## Estrellas que necesita el hotel para poder colocarlo (0 = desde el principio; ver StarProgress).
+var required_stars: int = 0
 
 
 ## Crea un tipo a partir de un diccionario del JSON. Si es inválido devuelve null y añade los
@@ -81,6 +85,9 @@ static func from_dict(data: Dictionary, errors: Array[String]) -> FurnitureType:
 	type.price = _read_int(data, "price", 0, label, errors)
 	type.comfort = _read_int(data, "comfort", 0, label, errors)
 	type.height = _read_int(data, "height", 16, label, errors)
+	type.required_stars = _read_int(data, "required_stars", 0, label, errors)
+	if type.required_stars > MAX_REQUIRED_STARS:
+		errors.append("'%s': 'required_stars' debe estar entre 0 y %d" % [label, MAX_REQUIRED_STARS])
 
 	if data.has("use_spots"):
 		var raw_spots: Variant = data["use_spots"]

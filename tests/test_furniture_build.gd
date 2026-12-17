@@ -218,3 +218,32 @@ func test_staffed_store_leaves_furniture_in_a_pile_at_origin() -> void:
 	# Y un mueble no se puede colocar sobre el montón.
 	assert_eq(state.build.placement_problem(_type(state, &"plant"), Vector2i(2, 2), 0, 0),
 			FurniturePlacement.Problem.PILE)
+
+
+func test_locked_furniture_cannot_be_placed() -> void:
+	var state := _state()
+	state.build.stars_provider = func() -> int: return 2
+	var sofa: FurnitureType = _type(state, &"sofa")
+	assert_eq(state.build.placement_problem(sofa, Vector2i(2, 2), 0, 0), FurniturePlacement.Problem.LOCKED)
+	assert_true(state.build.plan_place_furniture(sofa, Vector2i(2, 2), 0, 0).is_empty())
+	assert_false(state.build.place_furniture(&"sofa", Vector2i(2, 2), 0, 0))
+	assert_true(state.grid.get_furniture_at(Vector2i(2, 2), 0) == null)
+	assert_eq(state.ledger.balance, 2000)
+	assert_true(state.build.place_furniture(&"nightstand", Vector2i(6, 6), 0, 0), "pide 2: ya se puede")
+
+
+func test_locked_furniture_from_inventory_is_also_rejected() -> void:
+	var state := _state(true)
+	state.build.stars_provider = func() -> int: return 3
+	var sofa: FurnitureType = _type(state, &"sofa")
+	var kind: int = state.piece_kinds.furniture_kind(sofa)
+	state.inventory.add(kind, USED, 1)
+	assert_eq(state.build.placement_problem(sofa, Vector2i(2, 2), 0, 0), FurniturePlacement.Problem.LOCKED)
+	assert_false(state.build.place_furniture(&"sofa", Vector2i(2, 2), 0, 0))
+	assert_eq(state.inventory.count(kind, USED), 1, "el inventario no cambia")
+
+
+func test_without_stars_provider_nothing_is_locked() -> void:
+	var state := _state()
+	assert_true(state.build.stars_provider.is_null())
+	assert_true(state.build.place_furniture(&"sofa", Vector2i(2, 2), 0, 0))

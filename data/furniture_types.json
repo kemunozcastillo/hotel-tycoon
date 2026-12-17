@@ -4,10 +4,10 @@
 		{"id": "desk", "name": "Mostrador", "plural": "Mostradores", "feminine": false, "color": "#8a5a32", "size": [2, 1], "price": 80, "comfort": 0, "height": 18, "use_spots": [[0, 1]], "staff_spot": [0, -1]},
 		{"id": "toilet", "name": "Inodoro", "plural": "Inodoros", "feminine": false, "color": "#e8eef2", "size": [1, 1], "price": 40, "comfort": 0, "height": 14, "use_spots": [[0, 1]]},
 		{"id": "sink", "name": "Lavabo", "plural": "Lavabos", "feminine": false, "color": "#d8e4ea", "size": [1, 1], "price": 30, "comfort": 0, "height": 16, "use_spots": [[0, 1]]},
-		{"id": "nightstand", "name": "Mesilla", "plural": "Mesillas", "feminine": true, "color": "#9c7350", "size": [1, 1], "price": 20, "comfort": 2, "height": 10},
-		{"id": "wardrobe", "name": "Armario", "plural": "Armarios", "feminine": false, "color": "#7a5236", "size": [1, 1], "price": 45, "comfort": 3, "height": 30},
-		{"id": "sofa", "name": "Sofá", "plural": "Sofás", "feminine": false, "color": "#5a7bb5", "size": [1, 2], "price": 70, "comfort": 3, "height": 12},
+		{"id": "nightstand", "required_stars": 2, "name": "Mesilla", "plural": "Mesillas", "feminine": true, "color": "#9c7350", "size": [1, 1], "price": 20, "comfort": 2, "height": 10},
+		{"id": "wardrobe", "required_stars": 3, "name": "Armario", "plural": "Armarios", "feminine": false, "color": "#7a5236", "size": [1, 1], "price": 45, "comfort": 3, "height": 30},
+		{"id": "sofa", "required_stars": 4, "name": "Sofá", "plural": "Sofás", "feminine": false, "color": "#5a7bb5", "size": [1, 2], "price": 70, "comfort": 3, "height": 12},
 		{"id": "plant", "name": "Planta", "plural": "Plantas", "feminine": true, "color": "#3f8f3f", "size": [1, 1], "price": 15, "comfort": 1, "height": 22},
-		{"id": "rug", "name": "Alfombra", "plural": "Alfombras", "feminine": true, "color": "#b0473f", "size": [1, 1], "price": 25, "comfort": 1, "blocks": false, "height": 1}
+		{"id": "rug", "required_stars": 2, "name": "Alfombra", "plural": "Alfombras", "feminine": true, "color": "#b0473f", "size": [1, 1], "price": 25, "comfort": 1, "blocks": false, "height": 1}
 	]
 }

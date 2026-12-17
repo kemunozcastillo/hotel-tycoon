@@ -12,6 +12,14 @@ func test_problem_texts() -> void:
 	assert_eq(FurnitureTexts.problem_text(FurniturePlacement.Problem.SPOT_BLOCKED, bed), "No queda sitio para usarlo")
 	assert_eq(FurnitureTexts.problem_text(FurniturePlacement.Problem.COVERS_SPOT, bed), "Tapa el acceso de otro mueble")
 	assert_eq(FurnitureTexts.problem_text(FurniturePlacement.Problem.NONE, bed), "")
+	var sofa: FurnitureType = FurnitureCatalog.load_default().get_type(&"sofa")
+	assert_eq(FurnitureTexts.problem_text(FurniturePlacement.Problem.LOCKED, sofa), "Se desbloquea con ★★★★")
+
+
+func test_star_texts() -> void:
+	assert_eq(FurnitureTexts.stars_text(2), "★★")
+	assert_eq(FurnitureTexts.stars_text(0), "")
+	assert_eq(FurnitureTexts.locked_text(3), "Se desbloquea con ★★★")
 
 
 func test_button_text() -> void:

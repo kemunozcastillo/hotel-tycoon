@@ -23,6 +23,9 @@ signal funds_insufficient(required_balance: int, balance: int)
 var pile_sink: PiecePiles = null
 ## Los montones del mapa (los pone GameState siempre): un mueble no se coloca sobre un montón.
 var piles: PiecePiles = null
+## Estrellas que tiene el hotel (`Callable() -> int`; lo conecta GameState solo con el progreso por
+## estrellas activo). Vacío = sin límite: ningún mueble está bloqueado.
+var stars_provider: Callable = Callable()
 
 var _grid: GridMap2D
 var _rules: EconomyRules
@@ -93,7 +96,12 @@ func remove_furniture(id: int) -> bool:
 
 
 ## El motivo por el que no se puede colocar (NONE si se puede).
+## Un mueble que pide más estrellas de las que tiene el hotel está bloqueado (LOCKED) venga de la
+## tienda o del inventario; se comprueba antes que las reglas de colocación.
 func placement_problem(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> FurniturePlacement.Problem:
+	if type != null and type.required_stars > 0 and not stars_provider.is_null() \
+			and (stars_provider.call() as int) < type.required_stars:
+		return FurniturePlacement.Problem.LOCKED
 	return FurniturePlacement.check(_grid, piles, type, origin, rotation, level)
 
 

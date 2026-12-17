@@ -8,7 +8,9 @@ extends RefCounted
 ##     pared ni puerta entre él y la celda de la huella con la que linda.
 ##  4. Si el mueble bloquea, no tapa un punto de uso o de empleado de otro mueble ya colocado.
 
-enum Problem { NONE, OUT_OF_BOUNDS, NO_FLOOR, OCCUPIED, PILE, CROSSES_WALL, SPOT_BLOCKED, COVERS_SPOT }
+## LOCKED (va al final para no mover los demás valores) no lo devuelve `check`: lo añade
+## BuildCommands.placement_problem cuando el hotel aún no tiene las estrellas que pide el mueble.
+enum Problem { NONE, OUT_OF_BOUNDS, NO_FLOOR, OCCUPIED, PILE, CROSSES_WALL, SPOT_BLOCKED, COVERS_SPOT, LOCKED }
 
 const _STEPS: Array[Vector2i] = [Vector2i(1, 0), Vector2i(-1, 0), Vector2i(0, 1), Vector2i(0, -1)]
 

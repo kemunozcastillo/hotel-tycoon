@@ -50,3 +50,18 @@ func test_malformed_entries_are_dropped_with_warnings() -> void:
 	var catalog := FurnitureCatalog.parse(text)
 	assert_eq(catalog.count(), 1)
 	assert_eq(catalog.warnings.size(), 4)
+
+
+func test_required_stars_from_json() -> void:
+	var catalog: FurnitureCatalog = FurnitureCatalog.load_default()
+	var expected: Dictionary = {&"bed": 0, &"desk": 0, &"toilet": 0, &"sink": 0, &"plant": 0,
+			&"nightstand": 2, &"rug": 2, &"wardrobe": 3, &"sofa": 4}
+	for id: StringName in expected:
+		assert_eq(catalog.get_type(id).required_stars, expected[id] as int, str(id))
+	var bad := FurnitureCatalog.parse('{"furniture_types": [' \
+			+ '{"id": "a", "name": "A", "size": [1, 1], "required_stars": 9},' \
+			+ '{"id": "b", "name": "B", "size": [1, 1], "required_stars": 1.5},' \
+			+ '{"id": "c", "name": "C", "size": [1, 1], "required_stars": 5}]}')
+	assert_eq(bad.count(), 1, "solo vale 0..5")
+	assert_eq(bad.get_type(&"c").required_stars, 5)
+	assert_eq(bad.warnings.size(), 2, str(bad.warnings))

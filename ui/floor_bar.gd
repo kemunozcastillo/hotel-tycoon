@@ -1,26 +1,26 @@
 class_name FloorBar
 extends PanelContainer
-## Selector de planta (Sótano, Baja, 1, 2...) abajo a la derecha, con `AvPág` y `RePág` para bajar y
-## subir. Solo emite la planta elegida; no conoce la vista que la muestra.
+## Selector de planta (Sótano, Baja, 1, 2...) abajo en el centro, encima de «Al quitar» y del
+## selector de paredes, con `AvPág` y `RePág` para bajar y subir. Solo emite la planta elegida; no
+## conoce la vista que la muestra.
 
 ## El jugador eligió una planta.
 signal level_selected(level: int)
 
-const MARGIN: float = 8.0
+## Distancia desde el borde de abajo: por encima de RemovalModeBar (que está sobre WallModeBar).
+const BOTTOM_OFFSET: float = RemovalModeBar.BOTTOM_OFFSET + 46.0
 
 var _buttons: Dictionary = {} # nivel -> Button
 
 
 func setup(levels: Array[int], current: int) -> void:
-	anchor_left = 1.0
-	anchor_right = 1.0
+	anchor_left = 0.5
+	anchor_right = 0.5
 	anchor_top = 1.0
 	anchor_bottom = 1.0
-	offset_left = -MARGIN
-	offset_right = -MARGIN
-	offset_top = -MARGIN
-	offset_bottom = -MARGIN
-	grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	offset_top = -BOTTOM_OFFSET
+	offset_bottom = -BOTTOM_OFFSET
+	grow_horizontal = Control.GROW_DIRECTION_BOTH
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)

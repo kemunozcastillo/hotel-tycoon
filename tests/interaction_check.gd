@@ -36,6 +36,7 @@ func _initialize() -> void:
 	await _check_inventory()
 	await _check_hauling()
 	await _check_exterior()
+	await _check_floors()
 	await _check_saves()
 	await _check_clock()
 
@@ -1755,6 +1756,175 @@ func _check_exterior() -> void:
 	controller.set_tool(BuildController.Tool.NONE)
 	state.build.demolish_room(rect, 0)
 	state.clock.set_speed(GameClock.Speed.X1)
+	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
+	await _frames(3)
+
+
+func _check_floors() -> void:
+	print("== plantas")
+	var state: GameState = _main.state
+	var controller: BuildController = _main.build_controller
+	var toolbar: BuildToolbar = _main.toolbar
+	var camera: IsoCamera = _main.camera
+	var stack: LevelStack = _main.level_stack
+	var bar: FloorBar = _main.floor_bar
+	var layer: AgentsLayer = _main.agents_layer
+	var agent_panel: AgentInfoPanel = _main.agent_info_panel
+	var row: int = TerrainGenerator.sidewalk_row_of(state.grid.size)
+	state.spawner.enabled = false
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	camera.zoom = Vector2.ONE
+	camera.position = IsoProjection.grid_to_world(Vector2(9, 10))
+	await _frames(3)
+
+	# Cambiar de planta con las teclas y con los botones.
+	_check(stack.current_level == 0 and bar.get_level_button(0).button_pressed, "se empieza en la planta baja")
+	await _press_key(KEY_PAGEUP)
+	_check(stack.current_level == 1 and bar.get_level_button(1).button_pressed and stack.get_level_view(1).visible, "RePág sube a la planta 1")
+	await _press_key(KEY_PAGEDOWN)
+	await _press_key(KEY_PAGEDOWN)
+	_check(stack.current_level == -1 and controller.get_level() == -1, "AvPág baja al sótano (y se construye ahí)")
+	await _click_button(bar.get_level_button(2))
+	_check(stack.current_level == 2 and not stack.get_level_view(0).visible and stack.get_level_view(1).visible, "el botón de la planta 2: se ve ella y, atenuada, la 1")
+	await _click_button(bar.get_level_button(0))
+	_check(stack.current_level == 0, "y el de la baja vuelve")
+
+	# Suelo arriba solo con apoyo: una sala en la planta baja y, encima, suelo dentro y no fuera.
+	var hall := Rect2i(Vector2i(6, 6), Vector2i(5, 5))
+	controller.set_tool(BuildController.Tool.ROOM)
+	await _drag_grid([_center(hall.position), _center(hall.end - Vector2i.ONE)], MOUSE_BUTTON_LEFT)
+	_check(state.rooms.get_room_at(hall.position, 0) != null, "una sala en la planta baja")
+	await _click_button(bar.get_level_button(1))
+	await _click_button(toolbar.get_tool_button(BuildController.Tool.FLOOR))
+	await _click_grid(_center(Vector2i(8, 8)), MOUSE_BUTTON_LEFT)
+	await _click_grid(_center(Vector2i(14, 8)), MOUSE_BUTTON_LEFT)
+	_check(state.grid.get_floor_type(Vector2i(8, 8), 1) == CellTypes.FloorType.BASIC, "encima de la sala sí hay suelo en la planta 1")
+	_check(state.grid.get_floor_type(Vector2i(14, 8), 1) == CellTypes.FloorType.NONE, "sin apoyo debajo, no")
+	# La planta de debajo se ve atenuada: la misma celda de la sala cambia de color al subir.
+	var dim_cell := Vector2i(9, 9)
+	await _send_mouse_motion(Vector2(40.0, 400.0))
+	await _frames(3)
+	var upper_pixel: Color = _pixel_at_cell(root.get_texture().get_image(), dim_cell)
+	await _click_button(bar.get_level_button(0))
+	await _send_mouse_motion(Vector2(40.0, 400.0))
+	await _frames(3)
+	var ground_pixel: Color = _pixel_at_cell(root.get_texture().get_image(), dim_cell)
+	_check(not _close(upper_pixel, ground_pixel) and upper_pixel.get_luminance() < ground_pixel.get_luminance(),
+			"desde arriba, la sala de abajo se ve atenuada (%s frente a %s)" % [str(upper_pixel), str(ground_pixel)])
+	_save_args(31)
+
+	# Sótano: se excava bajo el césped, no bajo la acera.
+	await _click_button(bar.get_level_button(-1))
+	controller.set_tool(BuildController.Tool.FLOOR)
+	await _click_grid(_center(Vector2i(8, 8)), MOUSE_BUTTON_LEFT)
+	await _click_grid(_center(Vector2i(8, row)), MOUSE_BUTTON_LEFT)
+	_check(state.grid.get_floor_type(Vector2i(8, 8), -1) == CellTypes.FloorType.BASIC, "el sótano bajo el césped")
+	_check(state.grid.get_floor_type(Vector2i(8, row), -1) == CellTypes.FloorType.NONE, "bajo la acera no se excava")
+	_check(stack.get_level_view(-1).is_dirt(Vector2i(9, 8)), "lo que queda por excavar se ve como tierra")
+	await _click_grid(_center(Vector2i(8, 8)), MOUSE_BUTTON_RIGHT)
+
+	# Una escalera de la planta baja a la 1 (con la fila de muebles y clics reales).
+	state.build.fill_rect_floor(hall, 1)
+	await _click_button(bar.get_level_button(0))
+	await _click_button(toolbar.get_furniture_toggle())
+	await _click_button(toolbar.get_furniture_button(&"stairs"))
+	controller.furniture_rotation = 0
+	await _click_grid(_center(Vector2i(8, 8)), MOUSE_BUTTON_LEFT)
+	_save_args(33)
+	var stairs: PlacedFurniture = state.grid.get_furniture_at(Vector2i(8, 8), 0)
+	_check(stairs != null and stairs.has_climb() and state.grid.get_furniture_at(Vector2i(8, 9), 1) == stairs, "la escalera ocupa su hueco en las dos plantas")
+	_check(state.grid.link_between(Vector3i(8, 10, 0), Vector3i(8, 7, 1)) != null, "y une la entrada de abajo con la salida de arriba")
+
+	# Un ascensor de tres plantas, una a una con la fila de ascensores.
+	state.build.fill_rect_floor(hall, 2)
+	await _click_button(toolbar.get_elevator_toggle())
+	_check(toolbar.get_elevator_button(&"basic").text == "Ascensor básico (300 €/planta)", "la fila de ascensores con su precio")
+	await _click_button(toolbar.get_elevator_button(&"basic"))
+	var shaft := Vector2i(6, 6)
+	for level in range(0, 3):
+		await _click_button(bar.get_level_button(level))
+		await _move_mouse_to_grid(_center(shaft))
+		_check(_main.furniture_preview.is_active() and _main.furniture_preview.get_text().contains("€"), "vista previa con el coste en la planta %d: '%s'" % [level, _main.furniture_preview.get_text()])
+		await _click_grid(_center(shaft), MOUSE_BUTTON_LEFT)
+	var elevator: Elevator = state.grid.get_elevator_at(shaft, 0)
+	_check(elevator != null and elevator.min_level == 0 and elevator.max_level == 2, "un ascensor de la planta baja a la 2")
+	_check(stack.get_elevator_layer(2).get_shaft_node(shaft) != null, "se dibuja su hueco en cada planta")
+	await _frames(2)
+	_save_args(32)
+	controller.set_tool(BuildController.Tool.NONE)
+	await _click_button(bar.get_level_button(0))
+
+	# Un huésped con dormitorio en la planta 1 sube en ascensor. Recepción en la baja (con su
+	# recepcionista en turno) y el dormitorio arriba, sobre un suelo apoyado en la planta baja.
+	state.clock.total_minutes = GameClock.START_MINUTES + 60.0
+	state.staff.sync_clock()
+	var receptionist: StaffMember = state.staff.hire(&"receptionist")
+	var reception_rect := Rect2i(Vector2i(22, 17), Vector2i(4, 3))
+	state.build.build_room(reception_rect, 0)
+	state.build.place_door(Edge.from_side(Vector2i(22, 18), Edge.Side.WEST), 0)
+	state.build.place_furniture(GuestRegistry.DESK_FURNITURE, Vector2i(24, 18), 0, 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(reception_rect.position, 0).id, GuestRegistry.RECEPTION_TYPE)
+	var support := Rect2i(Vector2i(14, 8), Vector2i(8, 8))
+	state.build.fill_rect_floor(support, 0)
+	state.build.fill_rect_floor(support, 1)
+	var bedroom_rect := Rect2i(Vector2i(17, 9), Vector2i(3, 2))
+	state.build.build_room(bedroom_rect, 1)
+	state.build.place_door(Edge.from_side(bedroom_rect.position, Edge.Side.NORTH), 1)
+	state.rooms.set_room_type(state.rooms.get_room_at(bedroom_rect.position, 1).id, GuestRegistry.BEDROOM_TYPE)
+	_check(HotelFixture.furnish(state, state.rooms.get_room_at(bedroom_rect.position, 1)), "una cama en el dormitorio de la planta 1")
+	var lift_shaft := Vector2i(15, 14)
+	for level in range(0, 2):
+		state.build.place_elevator(&"basic", lift_shaft, 0, level)
+	await _frames(3)
+	_check(_main.hotel_status_label.text.contains("Dormitorios libres 1/1"), "el resumen cuenta el dormitorio de arriba: '%s'" % _main.hotel_status_label.text)
+	var guest: Guest = state.guests.arrive(0)
+	_check(guest != null, "llega un huésped")
+	var guest_agent: Agent = state.agents.get_agent(guest.agent_id)
+	controller.set_tool(BuildController.Tool.AGENT)
+	controller.select_agent(guest.agent_id)
+	state.clock.set_speed(GameClock.Speed.X3)
+	var riding: bool = await _wait_until(func() -> bool: return guest_agent.state == Agent.State.RIDING, 3000)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	await _frames(2)
+	_check(riding and agent_panel.get_plain_text().contains("En el ascensor"), "sube en el ascensor y el panel lo dice: '%s'" % agent_panel.get_plain_text())
+	_check(not layer.get_view(guest.agent_id).visible, "dentro de la cabina no se dibuja")
+	state.clock.set_speed(GameClock.Speed.X3)
+	var stayed: bool = await _wait_until(func() -> bool: return guest.state == Guest.State.STAYING, 2000)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	_check(stayed and guest_agent.level == 1, "se aloja en la planta 1 (estado %d, planta %d)" % [guest.state, guest_agent.level])
+	_check(layer.get_view(guest.agent_id).get_parent() == stack.get_entities_root(1), "su vista cuelga de la planta 1")
+	await _click_button(bar.get_level_button(1))
+	camera.position = IsoProjection.grid_to_world(guest_agent.position)
+	await _send_mouse_motion(Vector2(40.0, 400.0))
+	await _frames(4)
+	var body: Vector2 = _screen_of_world(layer.get_view(guest.agent_id).lying_body_point())
+	var body_pixel: Color = root.get_texture().get_image().get_pixelv(Vector2i(body))
+	_save_args(34)
+	_check(_close(body_pixel, AgentView.body_color_of(guest_agent)), "se le ve tumbado en la cama de la planta 1 (%s)" % str(body_pixel))
+	_check(agent_panel.get_plain_text().contains("Alojado"), "el panel del huésped: '%s'" % agent_panel.get_plain_text())
+
+	# Limpieza.
+	controller.set_tool(BuildController.Tool.NONE)
+	state.staff.fire(receptionist.id)
+	for placed in state.agents.get_agents():
+		state.agents.remove(placed.id)
+	await _click_button(bar.get_level_button(0))
+	for level in range(0, 2):
+		state.build.remove_elevator_at(lift_shaft, level)
+	for level in range(0, 3):
+		state.build.remove_elevator_at(shaft, level)
+	state.build.remove_furniture(stairs.id)
+	state.build.demolish_room(bedroom_rect, 1)
+	state.build.clear_rect_floor(support, 1)
+	state.build.clear_rect_floor(support, 0)
+	for level in [2, 1]:
+		state.build.clear_rect_floor(hall, level)
+	state.build.demolish_room(hall, 0)
+	state.build.demolish_room(reception_rect, 0)
+	_check(state.grid.get_elevators().is_empty() and state.grid.get_stairs().is_empty(), "todo recogido")
+	state.clock.set_speed(GameClock.Speed.X1)
+	state.clock.total_minutes = GameClock.START_MINUTES
+	state.staff.sync_clock()
 	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
 	await _frames(3)
 

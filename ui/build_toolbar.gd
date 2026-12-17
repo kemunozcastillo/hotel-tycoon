@@ -5,6 +5,9 @@ extends PanelContainer
 
 const HINT_TEXT: String = "Izq.: construir   Der.: quitar   Mayús+arrastrar: rectángulo   Esc: salir"
 const FURNITURE_HINT_TEXT: String = "Izq.: colocar   Der.: quitar   R: girar   Esc: salir"
+## Ancho máximo de las filas de muebles y ascensores: más largas saltan de línea, para no meterse
+## debajo del saldo y del resumen (arriba a la derecha).
+const ROW_MAX_WIDTH: float = 720.0
 const ELEVATOR_HINT_TEXT: String = "Izq.: construir esta planta   Der.: quitar esta planta   R: girar la puerta   Esc: salir"
 
 var _controller: BuildController
@@ -13,7 +16,7 @@ var _tool_buttons: Dictionary = {} # BuildController.Tool -> Button
 var _type_buttons: Dictionary = {} # StringName (id del tipo) -> Button
 var _furniture_buttons: Dictionary = {} # StringName (id del mueble) -> Button
 var _furniture_toggle: Button
-var _furniture_row: HBoxContainer
+var _furniture_row: HFlowContainer
 # true mientras la fila de muebles está abierta (botón «Muebles» pulsado).
 var _furniture_open: bool = false
 # true mientras un cambio de herramienta lo provoca la propia fila de muebles.
@@ -25,7 +28,7 @@ var _hint: Label
 var _elevator_buttons: Dictionary = {} # StringName (id del modelo) -> Button
 var _elevator_types: Dictionary = {} # StringName -> ElevatorType
 var _elevator_toggle: Button
-var _elevator_row: HBoxContainer
+var _elevator_row: HFlowContainer
 var _elevator_open: bool = false
 var _elevator_group: ButtonGroup
 ## `Callable(type: ElevatorType) -> bool`: si el modelo está desbloqueado (vacío = todos).
@@ -60,8 +63,7 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 		box.add_child(VSeparator.new())
 		_furniture_toggle = _make_button(box, _group, "Muebles")
 		_furniture_toggle.toggled.connect(_on_furniture_toggle_toggled)
-		_furniture_row = HBoxContainer.new()
-		_furniture_row.add_theme_constant_override("separation", 8)
+		_furniture_row = _make_row()
 		_furniture_row.visible = false
 		_furniture_group = ButtonGroup.new()
 		_furniture_group.allow_unpress = true
@@ -73,8 +75,7 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 	if elevators != null and elevators.count() > 0:
 		_elevator_toggle = _make_button(box, _group, "Ascensores")
 		_elevator_toggle.toggled.connect(_on_elevator_toggle_toggled)
-		_elevator_row = HBoxContainer.new()
-		_elevator_row.add_theme_constant_override("separation", 8)
+		_elevator_row = _make_row()
 		_elevator_row.visible = false
 		_elevator_group = ButtonGroup.new()
 		_elevator_group.allow_unpress = true
@@ -99,6 +100,16 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 	controller.room_type_selected.connect(_on_selection_changed)
 	controller.furniture_selected.connect(_on_selection_changed)
 	controller.elevator_selected.connect(_on_selection_changed)
+
+
+## Una fila que salta de línea al llegar a ROW_MAX_WIDTH.
+static func _make_row() -> HFlowContainer:
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_theme_constant_override("v_separation", 4)
+	row.custom_minimum_size.x = ROW_MAX_WIDTH
+	row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	return row
 
 
 func get_tool_button(build_tool: BuildController.Tool) -> Button:

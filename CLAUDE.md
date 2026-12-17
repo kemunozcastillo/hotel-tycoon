@@ -17,8 +17,10 @@ Referencias de género: Project Hospital y Prison Architect.
 
 ## Modelo de la cuadrícula
 
-- Una celda es un `Vector2i`; el piso (nivel) es un `int` aparte. Hoy solo existe el nivel 0,
-  pero la API (`GridMap2D`) ya admite varios niveles.
+- Una celda es un `Vector2i`; el piso (nivel) es un `int` aparte. `GameState.new(...)` solo tiene el
+  nivel 0 (los tests de otras fases siguen igual); la partida real (`new_hotel_game`) tiene el sótano
+  y cuatro plantas (−1..4, `GridMap2D.MIN_HOTEL_LEVEL` / `MAX_HOTEL_LEVEL`). Ver «Plantas, escaleras
+  y ascensores».
 - **Suelo** por celda. **Paredes y puertas por arista** (no por celda), para que una habitación
   de 2x2 ocupe 2x2. Cada celda "posee" su arista norte (eje X) y su arista oeste (eje Y); las
   aristas sur y este son las de la celda vecina. Ver `sim/edge.gd`. Una arista es
@@ -74,7 +76,7 @@ Referencias de género: Project Hospital y Prison Architect.
   formado con un aviso) y da a cada tipo un `index` (orden del archivo). Hoy: cama 1x2 (60 €,
   confort 1, se usa por un lado largo), mostrador 2x1 (80 €, el cliente delante y el empleado
   detrás), inodoro y lavabo (se usan por delante), mesilla, armario, sofá, planta y alfombra (la
-  única que no bloquea). Precios y confort son provisionales. **Giro** 0..3 en cuartos de vuelta:
+  única que no bloquea), y la escalera (ver «Plantas, escaleras y ascensores»). Precios y confort son provisionales. **Giro** 0..3 en cuartos de vuelta:
   (x, y) de un marco ancho x alto pasa a (alto - 1 - y, x) y el marco a alto x ancho;
   `FurnitureType.footprint / use_cells / staff_cell(origen, giro)` dan las celdas ya giradas (la
   huella empieza en el origen, la celda bajo el cursor). Un `PlacedFurniture` tiene id estable,
@@ -149,7 +151,13 @@ Referencias de género: Project Hospital y Prison Architect.
   paso diagonal solo es válido si los dos pasos ortogonales que lo rodean también lo son (no se
   cortan esquinas). La puerta se cruza, la pared no. `find_path` devuelve la ruta con origen y
   destino incluidos (vacía si no hay camino o se supera `DEFAULT_MAX_EXPANSIONS`). El origen
-  puede no ser pisable (un agente sobre suelo recién quitado debe poder salir).
+  puede no ser pisable (un agente sobre suelo recién quitado debe poder salir). Entre plantas:
+  `find_route` / `route_costs` / `is_route_step_legal` sobre nodos `Vector3i(x, y, nivel)`, con los
+  enlaces de escaleras y ascensores (ver «Plantas, escaleras y ascensores»); `find_path` y
+  `reachable_costs` son el mismo núcleo sin enlaces y dan exactamente lo de siempre. **Caché de
+  pasos**: `GridMap2D.step_data(nivel)` guarda por revisión qué pasos (8 bits) se pueden dar desde
+  cada celda y su coste, preguntando una vez por celda a `is_walkable` / `get_walk_cost`; el buscador
+  solo lee eso (un Dijkstra de 3 plantas de 32x32 pasó de ~650 ms a ~60 ms).
 - **Agentes** (`Agent`, `AgentRegistry`): se mueven por una ruta a `Agent.DEFAULT_SPEED` = 2
   celdas por **minuto de juego** (el reloj manda: pausa = quietos, x3 = el triple). Posición
   continua en coordenadas de cuadrícula (centro de celda = x+0.5, y+0.5). Si el mapa cambia
@@ -157,7 +165,64 @@ Referencias de género: Project Hospital y Prison Architect.
   al cambiar el mapa) si ya no hay camino. Sin colisiones entre agentes. `WanderBehavior` es el
   comportamiento **provisional**: los agentes libres con `wanders` esperan 1-4 minutos y van a
   una celda alcanzable a <= 12 celdas; se sustituirá por necesidades y tareas. Tiene semilla
-  (`state.wander.set_seed`) para pruebas reproducibles.
+  (`state.wander.set_seed`) para pruebas reproducibles. Con varias plantas, la ruta es `path` (celdas)
+  más `path_levels` (la planta de cada una); `set_destination(id, celda, nivel)` (sin nivel, el suyo).
+- **Plantas, escaleras y ascensores** (`TravelProfile`, `FloorLink`, `Elevator`, `ElevatorType`,
+  `ElevatorCatalog`, `ElevatorPlacement`, `ElevatorCabin`, `ElevatorSystem`, todo en `sim/`):
+  - **Apoyo**: `is_buildable_cell` en una planta n > 0 exige suelo en (celda, n − 1); en el sótano,
+    que el terreno de esa celda en la planta 0 se pueda construir (césped sí, acera y calle no). No
+    se quita un suelo que sostiene otro (`GridMap2D.supports_above`); quitar suelo retira antes, en
+    cascada, las paredes y puertas de la planta de encima que se quedan sin apoyo
+    (`BuildCommands._with_dependents`). El suelo del sótano cuesta `build_prices.basement_floor`
+    (25): la diferencia con el suelo normal es un suplemento (`BuildOp.extra_cost`, «excavación»)
+    que se paga aunque la pieza salga del inventario.
+  - **Escalera**: un mueble más (`stairs` en `furniture_types.json`, 1x2, 120 €) con
+    `"climb": {"exit": [0, -1]}`: se entra por su punto de uso en la planta n y se sale por la salida
+    en la n + 1, donde ocupa la misma huella (el hueco: `get_furniture_at` la devuelve en las dos
+    plantas; `get_upper_parts(nivel)`, `get_stairs_exiting_at`). Colocación: problemas
+    `NO_UPPER_LEVEL`, `NO_UPPER_FLOOR`, `EXIT_BLOCKED`; quitar el suelo de arriba bajo la huella o la
+    salida la retira.
+  - **Ascensores**: modelos en `data/elevator_types.json` (básico, montacargas solo personal, rápido
+    y panorámico +1 a la nota: capacidad, velocidad en plantas por minuto, `door_minutes`,
+    `price_per_level`, `daily_upkeep` por planta y día, `required_stars`). Un `Elevator` (inmutable)
+    es un hueco 1x1 que ocupa la misma celda de `min_level` a `max_level`, con la puerta hacia
+    `rotation` y el rellano delante (`landing_cell`). Se construye planta a planta
+    (`BuildCommands.place_elevator / remove_elevator_at`): amplía o une el del mismo modelo y giro
+    pegado arriba o abajo, y quitar una planta lo recorta o lo parte (la parte de abajo conserva el
+    id; `GridMap2D.reshape_elevators`, señales `elevator_changed` y `shaft_changed`). No pasa por el
+    inventario: cada planta cuesta `price_per_level` y al quitarla se vende siempre (nueva o usada,
+    `PlacedPieces.elevator_condition`). El mantenimiento entra en `Economy.daily_upkeep`. **Desbloqueo**:
+    un único punto, `BuildCommands.elevator_unlocked: Callable(required_stars) -> bool` (vacío =
+    todos desbloqueados); está para conectarlo a la progresión del hotel.
+  - **Rutas**: `GridMap2D.get_links(celda, nivel)` (caché por revisión) da los enlaces: escalera
+    (entrada ↔ salida, si se pisan y no los separa una pared de la huella) y ascensor (rellano ↔
+    rellano de cada otra planta servida). Coste (`Pathfinder.link_cost`): escalera
+    `STAIRS_LENGTH` (3) × `STAIRS_COST` (1,5) × `stairs_factor` del perfil; ascensor, los minutos
+    previstos (`Elevator.travel_estimate`: espera media fija + viaje) × 2. Perfiles
+    (`TravelProfile`, guardado en `Agent.profile`): huésped (escalera ×3, sin montacargas), personal
+    y por defecto (×1); sin `ElevatorSystem` enganchado (`AgentRegistry.ride_requested` vacío) no se
+    usan ascensores.
+  - **Agentes**: en una escalera caminan en línea recta de la entrada a la salida más despacio
+    (`on_stairs`, `stairs_from`; la planta cambia a mitad y `climb` dice la altura para la vista);
+    ante un ascensor piden la cabina (`ride_requested`) y esperan en el rellano (`WAITING_ELEVATOR`);
+    `ElevatorSystem` los sube (`board`, `RIDING`, su posición es el hueco), los lleva (`ride_to`) y
+    los deja (`alight`). Si el mapa cambia, la ruta se valida con los enlaces; si el ascensor ya no
+    vale, anulan la llamada (`ride_cancelled`) y recalculan.
+  - **Cabina** (`ElevatorSystem`, `GameState.elevators`): control colectivo: con gente dentro sigue
+    en su sentido y para donde alguien baja o espera para ir en ese sentido (si cabe); vacía, va a la
+    llamada más cercana por delante en su sentido (o a la más lejana, donde da la vuelta); sin
+    llamadas se queda quieta. Bajan, suben por orden de llamada hasta `capacity` y abre
+    `door_minutes`. Al quitar, recortar o partir un ascensor, quien va dentro sale en la planta servida
+    más cercana (o en el hueco) y recalcula. `GameState.tick`: …, agentes, **ascensores**, habitaciones…
+  - **Huéspedes y personal**: llegan y se van por la planta 0 (`guest.level` / `member.level` es la
+    planta de llegada; la actual es la del agente) y todas sus búsquedas (recepción, dormitorio, baño,
+    tareas, almacén) usan `route_costs` sobre **todas** las plantas (de abajo arriba y por id). Los
+    objetivos llevan planta (`target_level`). Un baño propio está en la planta de su dormitorio; los
+    públicos de cualquier planta valen (`BathroomFinder.usable_baths_for`). Notas: más de
+    `elevator_wait_minutes` (5) esperando el ascensor en total resta `motives.elevator_wait` (−1);
+    viajar en el panorámico suma su `review_bonus` (`guest.elevator_bonus`, motivo `elevator_bonus`).
+    Contadores del hotel entero: `count_bedrooms_all`, `get_waiting_count_all`,
+    `count_bath_waiting_all`, `count_elevator_waiting`, `StaffTexts.cleaning_warning_all`...
 - **Huéspedes** (`Guest`, `GuestRegistry`, `RoomOccupancy`, `GuestSpawner`, `EntrancePoints`): un
   `Guest` es la parte "de hotel" de un `Agent` (su cuerpo; `wanders = false`). Ciclo: llega por un
   **punto de llegada** (`EntrancePoints`: hoy los dos extremos de la acera, que pone
@@ -187,8 +252,8 @@ Referencias de género: Project Hospital y Prison Architect.
   camino, nadie en el mostrador, ningún dormitorio operativo, todos ocupados, los libres sucios o
   ninguno libre alcanzable, y alojado con ganas de ir al baño: sin baño al que llegar o todos
   ocupados; sin rutas, barata) y el panel del agente lo explica. Al irse deja una nota (ver «Notas y
-  reputación»). `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, habitaciones,
-  economía. Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
+  reputación»). `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, ascensores,
+  habitaciones, economía. Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
   `JobSources.sync` llama a `rooms.refresh()` dentro de `staff.tick`, así que si el mapa cambió las
   habitaciones se refrescan antes de `guests.tick` aunque no haya personal (inofensivo y determinista).
 - **Necesidades y baños** (`GuestRules`, `BathroomFinder`, `GuestNeeds`, `sim/`): reglas en
@@ -402,6 +467,18 @@ Referencias de género: Project Hospital y Prison Architect.
   descarta la partida entera; un tipo de habitación que ya no existe solo da un aviso. El guardado
   escribe un `.tmp` y lo renombra. Las funciones que tocan disco aceptan una carpeta (los tests usan
   `user://test_saves`).
+  La **7** añade las plantas: en `grid`, `elevators` (`[id, tipo, x, y, giro, planta mín, planta
+  máx]`) y `next_elevator_id` (las escaleras van con los muebles); los agentes guardan la ruta como
+  tríos `[x, y, planta]`, `destination_level`, `profile` (texto), `climb`, `on_stairs` y
+  `stairs_from`; los huéspedes y empleados, `target_level`; los huéspedes, `elevator_wait_minutes` y
+  `elevator_bonus`; y la sección `elevators` (las cabinas: posición, sentido, puertas, pasajeros
+  `[agente, destino]`, llamadas `[agente, planta, destino, orden]`), restaurada después de los
+  agentes. El paso de `migrate` a la 7 es autocontenido (no depende de la 6): añade los niveles −1 y
+  1..4 vacíos que falten, sin ascensores ni cabinas, pasa las rutas a tríos con la planta del agente
+  y pone el perfil según de quién es el cuerpo (huésped, empleado o despedido que sale, o por
+  defecto). Es un error un pasajero o una llamada de un agente que no existe o no está en ese estado,
+  una planta que el ascensor no sirve o un agente en un ascensor que no figura en ninguna cabina; un
+  modelo de ascensor que ya no existe quita el ascensor con un aviso.
 - Convención de ejes de la cuadrícula: X crece hacia abajo-derecha en pantalla, Y hacia
   abajo-izquierda (rombo 2:1 de 64x32, `TileSet.TILE_LAYOUT_DIAMOND_DOWN`).
 
@@ -435,6 +512,8 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          Economy (dinero, costes, inventario y pagos), StorageCapacity (capacidad del almacén),
          SaveGame / SaveReader (guardar y cargar la partida), SaveSlots (ranuras de partida),
          TerrainType / TerrainCatalog / TerrainGenerator (terreno exterior),
+         TravelProfile / FloorLink (rutas entre plantas), ElevatorType / ElevatorCatalog / Elevator /
+         ElevatorPlacement / ElevatorCabin / ElevatorSystem (ascensores),
          GameClock, GameState (raíz de la simulación)
 view/    main.tscn/main.gd (`HotelGame`, la partida), IsoProjection (única que conoce el rombo 64x32),
          ArtStyle (estilo visual: paleta, acabados de suelo, recetas de muebles), FloorFinish,
@@ -445,8 +524,10 @@ view/    main.tscn/main.gd (`HotelGame`, la partida), IsoProjection (única que 
          AgentsLayer / AgentView (uniformes del personal, huésped tumbado),
          FurnitureLayer (muebles), FurniturePreview (vista previa de un mueble),
          BuildController, WallStyle / WallViewMode / WallVisibility (alturas y modo corte de
-         paredes)
-ui/      BuildToolbar (herramientas, paleta de tipos, fila de Muebles y Agente), WallModeBar,
+         paredes), LevelStack (todas las plantas: la actual y la de debajo atenuada),
+         ElevatorLayer (huecos y puertas de ascensor)
+ui/      BuildToolbar (herramientas, paleta de tipos, filas de Muebles y Ascensores, y Agente), WallModeBar,
+         FloorBar (selector de planta), FloorTexts y ElevatorTexts (textos de plantas y ascensores),
          RoomInfoPanel, AgentInfoPanel, HotelStatusLabel, RoomTexts, GuestTexts y FurnitureTexts
          (textos en español), ClockLabel
          (día, hora y velocidad), MoneyTexts (importes y textos de dinero), MoneyButton (saldo),
@@ -461,6 +542,7 @@ data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, ni
          furniture_types.json (muebles: tamaño, precio, confort, puntos de uso),
          economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
          staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres),
+         elevator_types.json (modelos de ascensor: capacidad, velocidad, precio, desbloqueo),
          guest_rules.json (ganas de ir al baño, puntos de la nota, reputación y queja)
 assets/  arte y audio (vacío; el arte se genera por código, ver «Estilo visual»)
 tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana
@@ -522,8 +604,14 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
   (dormitorio sucio, la limpiadora y el aviso de cobertura), el operario (un montón que llega al
   almacén, «Vender montones» y las cajas) y reloj. Las habitaciones con tipo se amueblan con
   `HotelFixture.furnish` (o con el mueble en un sitio fijo cuando importan las celdas). Admite
-  hasta treinta y una rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver las
-  llamadas `_save_args`; la 30.ª es el huésped tumbado y la 31.ª el panel de opiniones). La escena real tiene economía activa, así que
+  hasta treinta y cinco rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver
+  las llamadas `_save_args`; la 30.ª es el huésped tumbado, la 31.ª el panel de opiniones, la 32.ª la
+  planta de debajo atenuada, la 33.ª el ascensor de tres plantas, la 34.ª la escalera recién puesta y
+  la 35.ª el huésped tumbado en la planta 1). Las plantas (`_check_floors`):
+  `AvPág`/`RePág` y los botones del selector, suelo arriba con y sin apoyo, la planta de debajo
+  atenuada por píxeles, el sótano bajo el césped y no bajo la acera, una escalera y un ascensor de 3
+  plantas con clics (vista previa con coste) y un huésped con dormitorio en la planta 1 que sube en
+  ascensor (el panel lo dice, no se dibuja dentro de la cabina y se le ve tumbado arriba). La escena real tiene economía activa, así que
   la comprobación del dinero fija un saldo de prueba y deja fondos de sobra al terminar para las
   demás.
   Las comprobaciones de ordenación con las paredes fijan el modo Arriba (con paredes bajas no
@@ -686,7 +774,18 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   Arriba lo tapan las paredes frontales.
 - En el modo arista, el punto del ratón se interpreta sobre el plano del suelo, no sobre la
   altura de la pared.
-- Hay un solo nivel visible (0). `GridMap2D` y `LevelView` ya reciben el nivel como parámetro.
+- **Vista por plantas** (`LevelStack`, en `main.gd`): una `LevelView` por nivel con su tinte de
+  habitaciones, muebles, montones y huecos de ascensor (`ElevatorLayer`); se ve la planta actual y,
+  gris y semitransparente (`ArtStyle.lower_level_modulate`) y con las paredes en Bajas, la de debajo;
+  las demás se ocultan. **Todas se dibujan en la misma posición de pantalla** (bajo cada celda se ve
+  la misma celda de la planta de debajo: así se ve dónde hay apoyo) y cambiar de planta no mueve la
+  cámara. El modo de paredes elegido es el de la planta actual. `AgentsLayer.setup_levels` cuelga
+  cada `AgentView` del nodo de entidades de la planta de su agente y lo cambia al cambiar de planta;
+  dentro de la cabina no se dibuja y en la escalera sube `climb × IsoProjection.LEVEL_HEIGHT` (64 px).
+  `FurnitureLayer` dibuja en cada planta el hueco con barandilla de las escaleras que suben a ella. En
+  el sótano, lo que se puede excavar se ve como tierra (`TilesetFactory.DIRT_SOURCE_ID`,
+  `LevelView.is_dirt`). `main.gd` mantiene `level_view`, `room_overlay`, `piles_layer` y
+  `furniture_layer` apuntando a la planta actual.
 - **Rendimiento** (hoy va bien en 32x32). Ya resuelto: `PiecePiles.total_items_on` lleva la cuenta
   por nivel y `StaffRegistry` no calcula rutas si no hay ninguna tarea libre de la clase del
   empleado (`JobBoard.has_free`); el estado de las habitaciones y las celdas de mostrador y cama
@@ -699,7 +798,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `JobBoard.get_jobs` recorre y ordena todas las tareas en cada `pick` (un índice por clase);
   `GuestRegistry.get_line_length` e `is_checking_in_at` recorren todos los huéspedes; cada huésped
   que busca baño hace un Dijkstra (solo al empezar a tener ganas y, esperando, cuando algo cambia), y
-  `BathroomFinder.usable_baths_for` recorre todas las habitaciones del nivel (sin caché).
+  `BathroomFinder.usable_baths_for` recorre todas las habitaciones del hotel (sin caché). Con varias
+  plantas, `route_costs` de 3 plantas llenas de 32x32 tarda ~60 ms (`tests/test_floor_performance.gd`
+  vigila que no se dispare).
 - Con `class_name` no se pueden calificar los enums con el nombre corto dentro de la propia clase
   en firmas de funciones (`Edge.Side`, no `Side`).
 
@@ -767,6 +868,17 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   hace en el baño o por qué espera para ir, y su nota prevista (o la que dejó) con sus motivos.
 - Paredes: el selector de abajo en el centro (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
   rota entre los cuatro modos. Corte es el modo por defecto.
+- Plantas: el selector de abajo en el centro, encima de «Al quitar» (Sótano, Baja, 1..4), o
+  `RePág` / `AvPág` suben y bajan de planta; se construye en la que se ve. Arriba solo hay suelo donde hay suelo debajo; el sótano se
+  excava bajo el césped (más caro). La **Escalera** está en la fila de Muebles (une la planta con la
+  de encima). Las filas de Muebles y Ascensores saltan de línea a los 720 px
+  (`BuildToolbar.ROW_MAX_WIDTH`) para no quedar debajo del saldo. «Ascensores» abre una fila con un
+  botón por modelo («Ascensor básico (300 €/planta)»;
+  los bloqueados, desactivados con «★N»): clic izquierdo construye esa planta del ascensor (amplía el
+  del mismo modelo y giro de encima o debajo), clic derecho la quita, `R` gira la puerta. Al pasar el
+  ratón por un hueco, el panel dice el modelo, las plantas que sirve, la ocupación y quién espera. Los
+  huéspedes cogen el ascensor (la escalera, con maleta, les cuesta el triple); el personal, lo que
+  le salga más a cuenta. El resumen avisa de «N esperando el ascensor» si llevan más de 5 min.
 - Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas, igual
   que `F`. Al arrastrar una forma, la vista previa muestra su coste o lo que devuelve (en rojo si no
   hay fondos, y entonces no se construye nada y sale un aviso). Abajo, sobre el selector de paredes,
@@ -778,8 +890,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - Partida: el juego arranca en la pantalla de inicio (Continuar, Nueva partida, Cargar, Salir).
   `F5` guarda en la ranura de la partida, `F9` la carga (sustituye la partida actual sin pedir
   confirmación) y `Mayús+F9` carga el autoguardado, que se escribe solo al empezar cada día de juego en otra ranura.
-  Al cargar se rehace toda la vista (`main.gd`: `_build()`) y se conservan la cámara y el modo de
-  paredes. Un archivo roto o inexistente avisa y no cambia nada. `Esc`, si no cancela nada de la
+  Al cargar se rehace toda la vista (`main.gd`: `_build()`) y se conservan la cámara, el modo de
+  paredes y la planta. Un archivo roto o inexistente avisa y no cambia nada. `Esc`, si no cancela nada de la
   construcción, abre el menú de pausa (ver «Pantalla de inicio, partidas y exportación»).
 - Reloj: `Espacio` pausa, `1` / `2` / `3` velocidades.
 

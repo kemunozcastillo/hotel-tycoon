@@ -5,6 +5,7 @@ extends PanelContainer
 const PANEL_WIDTH: float = 300.0
 const MARGIN: float = 8.0
 
+var _throttle := RefreshThrottle.new()
 var _registry: AgentRegistry
 var _guests: GuestRegistry
 var _staff: StaffRegistry
@@ -80,9 +81,16 @@ func _on_agent_changed(agent: Agent) -> void:
 		_refresh()
 
 
-func _process(_delta: float) -> void:
+## Rehace el texto ya (las comprobaciones lo leen al instante).
+func refresh_now() -> void:
+	_refresh()
+
+
+func _process(delta: float) -> void:
 	# Los tiempos de un huésped o un empleado (espera, estancia, turno) cambian con el reloj, sin
-	# ninguna señal.
+	# ninguna señal: unas veces por segundo basta (los cambios de estado llegan por señal al momento).
+	if not _throttle.should_refresh(delta):
+		return
 	if visible and (_guests.get_guest_by_agent(_agent_id) != null or _staff.get_member_by_agent(_agent_id) != null):
 		_refresh()
 

@@ -5,6 +5,7 @@ extends Button
 
 var _ledger: Ledger
 var _clock: GameClock
+var _throttle := RefreshThrottle.new()
 
 
 func setup(ledger: Ledger, clock: GameClock) -> void:
@@ -14,11 +15,19 @@ func setup(ledger: Ledger, clock: GameClock) -> void:
 	focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
 	alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	tooltip_text = "Finanzas (F)"
+	ledger.balance_changed.connect(func(_balance: int) -> void: _throttle.mark_dirty())
 	_refresh()
 
 
-func _process(_delta: float) -> void:
-	_refresh() # también cambia al empezar un día, sin que haya movimientos
+## Rehace el texto ya (las comprobaciones lo leen al instante).
+func refresh_now() -> void:
+	_refresh()
+
+
+func _process(delta: float) -> void:
+	# Con cada movimiento y, sin ellos, unas veces por segundo (al empezar un día cambia «hoy»).
+	if _throttle.should_refresh(delta):
+		_refresh()
 
 
 func _refresh() -> void:

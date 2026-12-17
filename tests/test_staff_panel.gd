@@ -205,27 +205,27 @@ func test_a_failed_hire_suggests_how_to_get_money() -> void:
 	panel.set_open(true)
 	assert_false(panel.get_plain_text().contains("No llega el dinero"), "antes de intentarlo no dice nada")
 	panel.get_hire_button(RECEPTIONIST).pressed.emit()
-	panel._process(0.0)
+	panel.refresh_now()
 	assert_true(panel.get_plain_text().contains("No llega el dinero (faltan 40 €). Espera a cobrar las estancias"),
 			panel.get_plain_text())
 	state.piles.add(Vector2i(4, 12), 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 1)
-	panel._process(0.0)
+	panel.refresh_now()
 	assert_true(panel.get_plain_text().contains("Vende piezas del inventario o montones (I)"), panel.get_plain_text())
 	state.ledger.balance = 30
-	panel._process(0.0)
+	panel.refresh_now()
 	assert_true(panel.get_plain_text().contains("faltan 20 €"), "sigue la cuenta: " + panel.get_plain_text())
 	state.ledger.balance = 1000
-	panel._process(0.0)
+	panel.refresh_now()
 	assert_false(panel.get_plain_text().contains("No llega el dinero"), "con dinero desaparece")
 	state.ledger.balance = 10
 	panel.get_hire_button(RECEPTIONIST).pressed.emit()
 	panel.set_open(false)
 	panel.set_open(true)
-	panel._process(0.0)
+	panel.refresh_now()
 	assert_false(panel.get_plain_text().contains("No llega el dinero"), "al cerrar el panel se olvida")
 	panel.get_hire_button(RECEPTIONIST).pressed.emit()
 	state.ledger.balance = 1000
 	panel.get_hire_button(&"cleaner").pressed.emit()
-	panel._process(0.0)
+	panel.refresh_now()
 	assert_false(panel.get_plain_text().contains("No llega el dinero"), "al contratar se olvida")
 	panel.free()

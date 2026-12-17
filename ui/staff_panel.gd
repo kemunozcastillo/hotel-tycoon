@@ -34,6 +34,7 @@ const FIRE_TEXT: String = "Despedir"
 const DIM: Color = Color(1, 1, 1, 0.75)
 const WARNING_COLOR: Color = Color(1.0, 0.7, 0.55)
 
+var _throttle := RefreshThrottle.new()
 var _staff: StaffRegistry
 var _rules: StaffRules
 var _clock: GameClock
@@ -133,6 +134,11 @@ func setup(staff: StaffRegistry, rules: StaffRules, clock: GameClock, inventory:
 	staff.staff_hired.connect(_forget_failed_hire)
 	staff.staff_fired.connect(_on_staff_changed)
 	staff.staff_state_changed.connect(_on_member_state_changed)
+	# La pista de «No llega el dinero» depende de lo que hay para vender.
+	if inventory != null:
+		inventory.stock_changed.connect(_throttle.mark_dirty)
+	if piles != null:
+		piles.piles_changed.connect(_throttle.mark_dirty)
 	visible = false
 
 
@@ -229,7 +235,13 @@ func _process(delta: float) -> void:
 		if _confirm_left <= 0.0:
 			_cancel_confirm()
 	# El estado, las horas y la cobertura cambian con el reloj y con el editor de horario, sin
-	# señal propia; son pocas filas y solo se reasigna el texto que cambia.
+	# señal propia: unas veces por segundo (o al momento si una señal lo marca).
+	if _throttle.should_refresh(delta):
+		_refresh_texts()
+
+
+## Rehace los textos ya (las comprobaciones los leen al instante).
+func refresh_now() -> void:
 	_refresh_texts()
 
 
@@ -270,11 +282,13 @@ func _cancel_confirm() -> void:
 
 
 func _on_staff_changed(_member: StaffMember) -> void:
+	_throttle.mark_dirty()
 	if visible:
 		_rebuild_members()
 
 
 func _on_member_state_changed(member: StaffMember) -> void:
+	_throttle.mark_dirty()
 	if visible and _state_labels.has(member.id):
 		(_state_labels[member.id] as Label).text = _state_line(member)
 

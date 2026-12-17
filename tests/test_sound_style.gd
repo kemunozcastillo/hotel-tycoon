@@ -64,6 +64,12 @@ func test_error_cooldown() -> void:
 		assert_true(style.effect(id).cooldown >= SoundStyle.DEFAULT_COOLDOWN, "%s pausa mínima" % id)
 
 
+func test_brush_effects_cooldown() -> void:
+	var style: SoundStyle = SoundStyle.classic()
+	for id: StringName in [&"place_floor", &"place_wall", &"place_door", &"place_furniture", &"remove", &"coins"]:
+		assert_near(style.effect(id).cooldown, 0.1, "%s como mucho 10 por segundo" % id)
+
+
 func test_priorities() -> void:
 	var style: SoundStyle = SoundStyle.classic()
 	assert_eq(style.effect(SoundStyle.CLICK).priority, 1)

@@ -38,9 +38,9 @@ func test_cooldown_drops_repeats() -> void:
 	limiter.request(SoundStyle.PLACE_FLOOR)
 	assert_eq(limiter.flush(0.0).size(), 1)
 	limiter.request(SoundStyle.PLACE_FLOOR)
-	assert_eq(limiter.flush(0.03).size(), 0, "demasiado pronto")
+	assert_eq(limiter.flush(0.05).size(), 0, "demasiado pronto")
 	limiter.request(SoundStyle.PLACE_FLOOR)
-	assert_eq(limiter.flush(0.07).size(), 1)
+	assert_eq(limiter.flush(0.11).size(), 1)
 
 
 func test_drag_painting_has_rhythm() -> void:
@@ -49,7 +49,21 @@ func test_drag_painting_has_rhythm() -> void:
 	for frame in 60:
 		limiter.request(SoundStyle.PLACE_FLOOR)
 		played += limiter.flush(frame / 60.0).size()
-	assert_true(played >= 8 and played <= 17, "%d golpes en un segundo" % played)
+	assert_true(played >= 5 and played <= 10, "%d golpes en un segundo (ni ametralladora ni silencio)" % played)
+
+
+func test_drag_removing_with_sale_has_rhythm() -> void:
+	# Quitar arrastrando en modo Vender: cada celda pide `remove` y `coins`.
+	var limiter := _limiter()
+	var removes: int = 0
+	var coins: int = 0
+	for frame in 60:
+		limiter.request(SoundStyle.REMOVE)
+		limiter.request(SoundStyle.COINS)
+		for play in limiter.flush(frame / 60.0):
+			removes += 1 if play.id == SoundStyle.REMOVE else 0
+			coins += 1 if play.id == SoundStyle.COINS else 0
+	assert_true(removes <= 10 and coins <= 10, "%d golpes y %d monedas en un segundo" % [removes, coins])
 
 
 func test_error_cooldown() -> void:

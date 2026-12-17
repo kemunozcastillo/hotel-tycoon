@@ -28,6 +28,10 @@ const GOAL_COMPLETED: StringName = &"goal_completed"
 
 ## Pausa mínima por defecto entre dos veces el mismo efecto (segundos).
 const DEFAULT_COOLDOWN: float = 0.06
+## Pausa mínima de lo que se repite al arrastrar (construir, quitar, vender): como mucho 10 por
+## segundo, para que pintar o derribar arrastrando no suene a ametralladora.
+const BRUSH_COOLDOWN: float = 0.1
+const BRUSH_IDS: Array[StringName] = [PLACE_FLOOR, PLACE_WALL, PLACE_DOOR, PLACE_FURNITURE, REMOVE, COINS]
 ## Lo que puede durar un efecto corriente (los largos son `remove_big` y `goal_completed`).
 const MAX_SHORT_SECONDS: float = 0.6
 ## Cuántas peticiones de `remove` en un fotograma lo convierten en `remove_big`.
@@ -126,6 +130,8 @@ static func classic() -> SoundStyle:
 	style._add(GOAL_COMPLETED, -7.0, 7, [
 		_v(TRIANGLE, 523, 523, 0.0, 0.005, 0.18, 0.5), _v(TRIANGLE, 659, 659, 0.15, 0.005, 0.18, 0.5),
 		_v(TRIANGLE, 784, 784, 0.3, 0.005, 0.6, 0.6), _v(SINE, 1568, 1568, 0.3, 0.005, 0.5, 0.2)])
+	for id in BRUSH_IDS:
+		style.effect(id).cooldown = BRUSH_COOLDOWN
 	return style
 
 

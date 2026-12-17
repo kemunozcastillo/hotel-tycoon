@@ -617,7 +617,7 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   seno/triángulo/cuadrada suave/ruido con barrido de frecuencia, ataque lineal y caída exponencial;
   22 050 Hz, mono, 16 bits; pico normalizado a 0,9; el ruido con semilla) y la convierte en
   `AudioStreamWAV`. `SoundStyle` (como `ArtStyle`) tiene, por id, la receta, el volumen, la pausa
-  mínima entre repeticiones (0,06 s; `error` 0,4) y la prioridad (0..10), y guarda los sonidos
+  mínima entre repeticiones (0,06 s; 0,1 s lo que se repite al arrastrar: construir, quitar y `coins`, como mucho 10 por segundo; `error` 0,4) y la prioridad (0..10), y guarda los sonidos
   generados. Ids: `place_floor/wall/door/furniture`, `remove`, `remove_big`, `error`, `cash`,
   `coins`, `guest_arrived`, `desk_bell`, `guest_left`, `good_review`, `bad_review`, `hired`,
   `speed`, `pause`, `click`, `star_earned`, `goal_completed`. Los efectos duran ≤ 0,6 s salvo

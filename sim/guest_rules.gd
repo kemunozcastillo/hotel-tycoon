@@ -27,6 +27,14 @@ var reputation_affects_arrivals: bool = true
 ## Si es false, una nota baja no aplica descuento.
 var complaints_enabled: bool = true
 
+## Minutos entre una llegada automática y la siguiente, antes del factor de la reputación (se sortea
+## entre ambos).
+var arrival_interval_min: float = 15.0
+var arrival_interval_max: float = 45.0
+## Minutos que se aloja un huésped en su dormitorio (se sortea entre ambos).
+var stay_min_minutes: float = 120.0
+var stay_max_minutes: float = 360.0
+
 ## Minutos de estancia entre unas ganas y las siguientes (se sortea entre ambos).
 var urge_interval_min: float = 120.0
 var urge_interval_max: float = 180.0
@@ -92,11 +100,18 @@ static func load_file(path: String, report_warnings: bool = true) -> GuestRules:
 
 ## Las mismas cifras que el archivo pero sin ningún efecto: sin ganas de ir al baño, sin cambiar las
 ## llegadas y sin descuentos (lo usa `GameState.new` por defecto). Las notas se siguen calculando.
+## Las llegadas y las estancias duran lo de siempre (los valores por defecto del código, no los del
+## archivo), así las pruebas de otras fases no dependen de cómo se equilibre el juego.
 static func disabled() -> GuestRules:
 	var rules: GuestRules = load_file(DEFAULT_PATH, false)
 	rules.needs_enabled = false
 	rules.reputation_affects_arrivals = false
 	rules.complaints_enabled = false
+	var classic := GuestRules.new()
+	rules.arrival_interval_min = classic.arrival_interval_min
+	rules.arrival_interval_max = classic.arrival_interval_max
+	rules.stay_min_minutes = classic.stay_min_minutes
+	rules.stay_max_minutes = classic.stay_max_minutes
 	return rules
 
 
@@ -115,6 +130,21 @@ static func parse(text: String) -> GuestRules:
 	rules.needs_enabled = rules._read_bool(dict, "needs_enabled", true)
 	rules.reputation_affects_arrivals = rules._read_bool(dict, "reputation_affects_arrivals", true)
 	rules.complaints_enabled = rules._read_bool(dict, "complaints_enabled", true)
+
+	var arrival_min: float = rules._read_number(dict, "arrival_interval_min", 15.0, 1.0)
+	var arrival_max: float = rules._read_number(dict, "arrival_interval_max", 45.0, 1.0)
+	if arrival_min > arrival_max:
+		rules.warnings.append("'arrival_interval_min' no puede ser mayor que 'arrival_interval_max'")
+	else:
+		rules.arrival_interval_min = arrival_min
+		rules.arrival_interval_max = arrival_max
+	var stay_min: float = rules._read_number(dict, "stay_min_minutes", 120.0, 1.0)
+	var stay_max: float = rules._read_number(dict, "stay_max_minutes", 360.0, 1.0)
+	if stay_min > stay_max:
+		rules.warnings.append("'stay_min_minutes' no puede ser mayor que 'stay_max_minutes'")
+	else:
+		rules.stay_min_minutes = stay_min
+		rules.stay_max_minutes = stay_max
 
 	var urge_min: float = rules._read_number(dict, "urge_interval_min", 120.0, 1.0)
 	var urge_max: float = rules._read_number(dict, "urge_interval_max", 180.0, 1.0)

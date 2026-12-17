@@ -32,7 +32,8 @@ const PATIENCE_MINUTES: float = 60.0
 const BLOCKED_PATIENCE_MINUTES: float = 30.0
 ## Máximo de huéspedes esperando a la vez (llegando, en cola, en check-in o sin habitación).
 const MAX_WAITING: int = 4
-## Duración de la estancia, al azar entre estos dos valores (2 a 6 horas de juego).
+## Duración de la estancia de siempre (2 a 6 horas de juego): el valor por defecto de
+## `GuestRules.stay_min_minutes / stay_max_minutes`, que es lo que se usa.
 const STAY_MIN_MINUTES: float = 120.0
 const STAY_MAX_MINUTES: float = 360.0
 
@@ -422,8 +423,9 @@ func is_checking_in_at(reception_id: int) -> bool:
 
 ## Hace llegar a un huésped por una entrada válida al azar. Devuelve null si no se puede: no hay
 ## entrada válida, no hay recepción operativa y alcanzable desde ella, o ya hay demasiados
-## huéspedes esperando.
-func arrive(level: int) -> Guest:
+## huéspedes esperando. Con `only_if_open` (las llegadas automáticas) tampoco llega si nadie atiende
+## el mostrador de esa recepción: el hotel está «cerrado» (con personal exigido; sin él, nunca).
+func arrive(level: int, only_if_open: bool = false) -> Guest:
 	if get_waiting_count(level) >= MAX_WAITING:
 		return null
 	var entrances: Array[Vector2i] = _entrances.get_valid(level)
@@ -432,6 +434,8 @@ func arrive(level: int) -> Guest:
 	var entrance: Vector2i = entrances[rng.randi_range(0, entrances.size() - 1)]
 	var reception: Room = _pick_reception(entrance, level)
 	if reception == null:
+		return null
+	if only_if_open and not _is_desk_staffed(reception.id):
 		return null
 	var agent: Agent = _agents.spawn(entrance, level)
 	if agent == null:
@@ -524,7 +528,7 @@ func tick(game_minutes: float) -> void:
 					if agent.get_cell() == use and agent.level == room.level:
 						# Junto a la cama: se tumba en ella.
 						_agents.place(agent.id, bed_rest_cell(room, _grid))
-						guest.timer_minutes = rng.randf_range(STAY_MIN_MINUTES, STAY_MAX_MINUTES)
+						guest.timer_minutes = rng.randf_range(rules.stay_min_minutes, rules.stay_max_minutes)
 						_set_state(guest, Guest.State.STAYING)
 						needs.start_stay(guest)
 					elif not _send(guest, use, room.level): # la cama cambió mientras llegaba

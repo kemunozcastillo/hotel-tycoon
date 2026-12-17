@@ -1,9 +1,12 @@
 class_name GuestSpawner
 extends RefCounted
-## Decide cuándo llega el siguiente huésped: cada 15 a 45 minutos de juego, al azar. Solo manda
-## llegar; si no se puede (sin entrada, sin recepción operativa, demasiada cola), esa llegada se
-## pierde y se espera a la siguiente. Los tiempos son provisionales.
+## Decide cuándo llega el siguiente huésped: cada `GuestRules.arrival_interval_min` a `_max` minutos
+## de juego (por defecto 15 a 45), al azar, por el factor de la reputación. Solo manda
+## llegar; si no se puede (sin entrada, sin recepción operativa, demasiada cola o, con personal
+## exigido, nadie en el mostrador: el hotel está «cerrado»), esa llegada se pierde y se espera a la
+## siguiente. Los tiempos son provisionales.
 
+## El intervalo de siempre (el de las reglas sin efectos y el valor por defecto de GuestRules).
 const MIN_INTERVAL_MINUTES: float = 15.0
 const MAX_INTERVAL_MINUTES: float = 45.0
 
@@ -42,13 +45,14 @@ func tick(game_minutes: float) -> void:
 		return
 	_minutes_left -= game_minutes
 	if _minutes_left <= 0.0:
-		_guests.arrive(_level)
+		_guests.arrive(_level, true)
 		_schedule_next()
 
 
 func _schedule_next() -> void:
 	var factor: float = 1.0 if interval_factor.is_null() else float(interval_factor.call())
-	_minutes_left = rng.randf_range(MIN_INTERVAL_MINUTES, MAX_INTERVAL_MINUTES) * factor
+	var rules: GuestRules = _guests.rules
+	_minutes_left = rng.randf_range(rules.arrival_interval_min, rules.arrival_interval_max) * factor
 
 
 # --- Guardado -----------------------------------------------------------------------------------

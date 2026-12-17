@@ -274,3 +274,28 @@ func test_not_required_means_check_in_without_staff() -> void:
 	var elapsed: float = HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.GOING_TO_ROOM, 30.0)
 	assert_true(elapsed > 0.0, "check-in sin recepcionista")
 	assert_eq(state.staff.get_members().size(), 0)
+
+
+# --- Hotel cerrado ---------------------------------------------------------------------------
+
+## Con personal exigido y nadie en el mostrador, las llegadas automáticas se pierden: el hotel está
+## «cerrado» (si no, esperarían 60 min y se irían con un 1). Llamar a `arrive` a mano sigue trayendo
+## al huésped, que espera en la cola como siempre.
+func test_nobody_arrives_while_the_desk_is_unstaffed() -> void:
+	var state := _hotel()
+	state.spawner.enabled = true
+	HotelFixture.run(state, GuestSpawner.MAX_INTERVAL_MINUTES * 3.0)
+	assert_eq(state.guests.total_arrived, 0, "sin recepcionista no llega nadie")
+	assert_true(state.guests.arrive(0) != null, "a mano sí llega")
+
+	var open := _hotel()
+	open.spawner.enabled = true
+	_receptionist_at_work(open)
+	HotelFixture.run(open, GuestSpawner.MAX_INTERVAL_MINUTES * 3.0)
+	assert_true(open.guests.total_arrived > 0, "con el mostrador atendido llegan (%d)" % open.guests.total_arrived)
+
+
+func test_without_required_staff_the_desk_never_closes() -> void:
+	var state: GameState = HotelFixture.build(1, 1, true)
+	HotelFixture.run(state, GuestSpawner.MAX_INTERVAL_MINUTES * 3.0)
+	assert_true(state.guests.total_arrived > 0, "sin personal exigido llegan igual")

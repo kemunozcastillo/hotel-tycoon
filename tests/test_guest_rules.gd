@@ -83,3 +83,50 @@ func test_room_type_reads_the_private_bath_bonus() -> void:
 	var errors: Array[String] = []
 	RoomType.from_dict({"id": "x", "name": "X", "private_bath_bonus": -5}, errors)
 	assert_eq(errors.size(), 1, str(errors))
+
+
+# --- Llegadas y estancias ------------------------------------------------------------------------
+
+func test_arrival_and_stay_times_are_read() -> void:
+	var rules: GuestRules = GuestRules.parse('{"arrival_interval_min": 20, "arrival_interval_max": 60, "stay_min_minutes": 180, "stay_max_minutes": 480}')
+	assert_eq(rules.warnings, [] as Array[String])
+	assert_eq(rules.arrival_interval_min, 20.0)
+	assert_eq(rules.arrival_interval_max, 60.0)
+	assert_eq(rules.stay_min_minutes, 180.0)
+	assert_eq(rules.stay_max_minutes, 480.0)
+
+	var code := GuestRules.new()
+	assert_eq(code.arrival_interval_min, GuestSpawner.MIN_INTERVAL_MINUTES, "por defecto, las de siempre")
+	assert_eq(code.arrival_interval_max, GuestSpawner.MAX_INTERVAL_MINUTES)
+	assert_eq(code.stay_min_minutes, GuestRegistry.STAY_MIN_MINUTES)
+	assert_eq(code.stay_max_minutes, GuestRegistry.STAY_MAX_MINUTES)
+
+	var swapped: GuestRules = GuestRules.parse('{"arrival_interval_min": 60, "arrival_interval_max": 20, "stay_min_minutes": 500, "stay_max_minutes": 100}')
+	assert_eq(swapped.warnings.size(), 2, str(swapped.warnings))
+	assert_eq(swapped.arrival_interval_min, GuestSpawner.MIN_INTERVAL_MINUTES)
+	assert_eq(swapped.stay_max_minutes, GuestRegistry.STAY_MAX_MINUTES)
+
+
+## Sin efectos (lo que usa `GameState.new` por defecto) las llegadas y las estancias son las de
+## siempre aunque el archivo diga otra cosa: así no cambian las pruebas de otras fases.
+func test_disabled_keeps_the_classic_times() -> void:
+	var rules: GuestRules = GuestRules.disabled()
+	assert_eq(rules.arrival_interval_min, GuestSpawner.MIN_INTERVAL_MINUTES)
+	assert_eq(rules.arrival_interval_max, GuestSpawner.MAX_INTERVAL_MINUTES)
+	assert_eq(rules.stay_min_minutes, GuestRegistry.STAY_MIN_MINUTES)
+	assert_eq(rules.stay_max_minutes, GuestRegistry.STAY_MAX_MINUTES)
+
+
+func test_the_spawner_and_the_stay_use_the_rules() -> void:
+	var rules := GuestRules.disabled()
+	rules.arrival_interval_min = 100.0
+	rules.arrival_interval_max = 100.0
+	rules.stay_min_minutes = 30.0
+	rules.stay_max_minutes = 30.0
+	var state := HotelFixture.build(1, 3, true, null, null, rules)
+	assert_near(state.spawner.get_minutes_until_next(), 100.0, "la próxima llegada, a los 100 min")
+	var guest: Guest = state.guests.arrive(0)
+	var stayed: float = HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.STAYING, 120.0)
+	assert_true(stayed >= 0.0, "se aloja")
+	var stay: float = HotelFixture.run_until(state, func() -> bool: return guest.state == Guest.State.LEAVING, 120.0)
+	assert_near(stay, 30.0, "la estancia dura 30 min", 0.3)

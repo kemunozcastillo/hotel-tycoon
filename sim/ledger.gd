@@ -14,9 +14,10 @@ enum Category {
 	UPKEEP, ## Mantenimiento diario de las habitaciones (sale).
 	WAGES, ## Sueldos del personal (sale). Va al final: las partidas guardan la categoría por índice.
 	HIRING, ## Coste de contratar personal (sale).
+	AWARD, ## Premio por ganar una estrella (entra; ver StarProgress).
 }
 
-const CATEGORY_COUNT: int = 8
+const CATEGORY_COUNT: int = 9
 ## Cuántos movimientos recientes se conservan (los totales por día se conservan todos).
 const MAX_TRANSACTIONS: int = 300
 ## Cota de cordura para los importes al cargar una partida.

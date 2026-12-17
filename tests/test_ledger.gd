@@ -104,4 +104,13 @@ func test_wages_and_hiring_are_expenses_of_the_day() -> void:
 	assert_eq(ledger.get_day_expenses(1), 110)
 	assert_eq(ledger.get_day_total(1, Ledger.Category.WAGES), -60)
 	assert_eq(ledger.get_day_total(1, Ledger.Category.HIRING), -50)
-	assert_eq(Ledger.CATEGORY_COUNT, 8)
+	assert_eq(Ledger.CATEGORY_COUNT, 9)
+
+
+func test_awards_are_income_of_the_day() -> void:
+	var ledger := _ledger(1000)
+	ledger.record(Ledger.Category.AWARD, 300, "Premio: 1 estrella(s)")
+	assert_eq(ledger.balance, 1300)
+	assert_eq(ledger.get_day_income(1), 300)
+	assert_eq(ledger.get_day_total(1, Ledger.Category.AWARD), 300)
+	assert_eq(Ledger.Category.AWARD as int, 8, "va al final: las partidas guardan la categoría por índice")

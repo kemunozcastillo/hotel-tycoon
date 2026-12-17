@@ -49,6 +49,8 @@ static func category_label(category: Ledger.Category) -> String:
 			return "Sueldos"
 		Ledger.Category.HIRING:
 			return "Contratación"
+		Ledger.Category.AWARD:
+			return "Premios"
 		_:
 			return "Mantenimiento"
 

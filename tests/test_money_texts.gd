@@ -39,6 +39,7 @@ func test_every_category_has_a_distinct_label() -> void:
 func test_new_categories_have_labels() -> void:
 	assert_eq(MoneyTexts.category_label(Ledger.Category.WAGES), "Sueldos")
 	assert_eq(MoneyTexts.category_label(Ledger.Category.HIRING), "Contratación")
+	assert_eq(MoneyTexts.category_label(Ledger.Category.AWARD), "Premios")
 
 
 func test_clock_text() -> void:

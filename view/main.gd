@@ -10,6 +10,8 @@ const CLOCK_LABEL_WIDTH: float = 240.0
 const STATUS_LABEL_WIDTH: float = 520.0
 const MONEY_ROW_HEIGHT: float = 30.0 # la fila del saldo, entre el reloj y el resumen del hotel
 const MONEY_ROW_SEPARATION: int = 8
+## Cuánto dura el aviso de una estrella ganada.
+const STAR_NOTICE_SECONDS: float = 6.0
 
 var state: GameState
 var level_view: LevelView
@@ -33,6 +35,8 @@ var wall_mode_bar: WallModeBar
 var money_button: MoneyButton
 var reputation_button: ReputationButton
 var reputation_panel: ReputationPanel
+var stars_button: StarsButton
+var stars_panel: StarsPanel
 var staff_button: Button
 var staff_panel: StaffPanel
 var schedule_editor: ScheduleEditor
@@ -55,9 +59,13 @@ var pause_menu: PauseMenu
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(BACKGROUND_COLOR)
+	var new_game: bool = initial_state == null
 	state = initial_state if initial_state != null else GameState.new_hotel_game()
 	initial_state = null
 	_build()
+	# En una partida nueva el panel de metas empieza abierto: es la guía de primeros pasos.
+	if new_game and state.stars.enabled:
+		stars_panel.set_open(true)
 
 
 ## Crea todo lo visual (y sus conexiones) a partir de `state`. Se llama al empezar y al cargar una
@@ -164,6 +172,9 @@ func _build() -> void:
 	staff_button.focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
 	staff_button.tooltip_text = "Contratar, despedir y horarios (P)"
 	money_row.add_child(staff_button)
+	stars_button = StarsButton.new()
+	money_row.add_child(stars_button)
+	stars_button.setup(state.stars)
 	reputation_button = ReputationButton.new()
 	money_row.add_child(reputation_button)
 	reputation_button.setup(state.reputation)
@@ -181,10 +192,18 @@ func _build() -> void:
 	reputation_panel.setup(state.reputation)
 	reputation_button.pressed.connect(reputation_panel.toggle)
 
+	stars_panel = StarsPanel.new()
+	hud.add_child(stars_panel)
+	stars_panel.setup(state.stars, state.furniture, state.room_types, state.staff_rules)
+	stars_panel.set_top_anchor(toolbar)
+	stars_button.pressed.connect(stars_panel.toggle)
+
 	notice_label = NoticeLabel.new()
 	hud.add_child(notice_label)
 	notice_label.setup()
 	state.build.funds_insufficient.connect(_on_funds_insufficient)
+	state.stars.goal_completed.connect(_on_goal_completed)
+	state.stars.star_earned.connect(_on_star_earned)
 
 	wall_mode_bar = WallModeBar.new()
 	hud.add_child(wall_mode_bar)
@@ -298,6 +317,21 @@ func _on_funds_insufficient(required_balance: int, balance: int) -> void:
 	notice_label.show_notice(MoneyTexts.insufficient_text(required_balance, balance))
 
 
+func _on_goal_completed(star: int, goal_index: int) -> void:
+	var level: StarLevel = state.stars.get_levels().get_level(star)
+	if level == null or goal_index < 0 or goal_index >= level.goals.size():
+		return
+	notice_label.show_notice(StarTexts.goal_completed_notice(level.goals[goal_index], state.room_types,
+			state.staff_rules))
+
+
+func _on_star_earned(stars: int) -> void:
+	var level: StarLevel = state.stars.get_levels().get_level(stars)
+	var reward: int = level.reward if level != null else 0
+	notice_label.show_notice(StarTexts.star_earned_notice(stars, StarTexts.unlocked_by(stars, state.furniture),
+			reward, state.stars.max_stars()), STAR_NOTICE_SECONDS)
+
+
 func _on_agent_selected(agent_id: int) -> void:
 	agents_layer.set_selected(agent_id)
 	agent_info_panel.show_agent(agent_id)
@@ -317,7 +351,7 @@ func _refresh_hovered_room() -> void:
 
 ## Atajos: Espacio pausa/reanuda el reloj; 1, 2 y 3 eligen la velocidad; C cambia el modo de
 ## visualización de las paredes; F abre y cierra las finanzas; I el inventario; P el personal; O las
-## opiniones de los huéspedes;
+## opiniones de los huéspedes; G las metas de la siguiente estrella;
 ## V alterna entre vender y guardar lo que se quita; F5 guarda la partida en su ranura, F9 la carga
 ## y Mayús+F9 carga el autoguardado. Esc (cuando no cancela nada de la construcción) lo atiende
 ## PauseMenu.
@@ -341,6 +375,8 @@ func _unhandled_key_input(event: InputEvent) -> void:
 			toggle_staff_panel()
 		KEY_O:
 			reputation_panel.toggle()
+		KEY_G:
+			stars_panel.toggle()
 		KEY_V:
 			if not key.ctrl_pressed:
 				state.inventory.removal_mode = (Inventory.RemovalMode.STORE

@@ -19,6 +19,11 @@ func _initialize() -> void:
 	# Construir cuesta dinero: las comprobaciones largas parten de mucho saldo. Las de economía
 	# (al final) lo ajustan a lo que necesiten.
 	_main.state.ledger.record(Ledger.Category.SALE, 10000000, "fondos de prueba")
+	# Partida nueva: el panel de metas empieza abierto. Después se fijan las 5 estrellas para que las
+	# comprobaciones de siempre puedan colocar cualquier mueble (`_check_stars` las baja a mano).
+	await _check_stars_guide()
+	_main.state.stars.debug_set_stars(5)
+	_main.toolbar.refresh_locks()
 
 	await _check_hover()
 	await _check_camera()
@@ -36,6 +41,7 @@ func _initialize() -> void:
 	await _check_inventory()
 	await _check_hauling()
 	await _check_exterior()
+	await _check_stars()
 	await _check_saves()
 	await _check_clock()
 
@@ -609,7 +615,7 @@ func _check_furniture() -> void:
 	_check(layer.get_piece_count() == 2, "la vista dibuja la cama en sus dos celdas (%d)" % layer.get_piece_count())
 	text = panel.get_plain_text()
 	_check(text.contains("Cama: 1/1") and text.contains("Operativa") and not text.contains("No operativa"), "con la cama el dormitorio pasa a operativo: '%s'" % text)
-	_check(text.contains("Confort 1 · Básica"), "y el panel muestra su confort: '%s'" % text)
+	_check(text.contains("Confort 1 (muebles 1) · Básica"), "y el panel muestra su confort: '%s'" % text)
 
 	# Otra cama encima: «Ocupado» en rojo, y el clic no coloca nada ni cobra.
 	await _move_mouse_to_grid(_center(bed_front))
@@ -1678,6 +1684,89 @@ func _click_button(button: Button) -> void:
 	await _send_mouse_motion(position)
 	await _send_mouse_button(MOUSE_BUTTON_LEFT, true, position)
 	await _send_mouse_button(MOUSE_BUTTON_LEFT, false, position)
+
+
+## Al empezar una partida nueva: el panel de metas está abierto con los primeros pasos y la tecla G
+## real lo cierra y lo abre (captura 32.ª: el panel abierto). Se deja cerrado para que no tape el
+## mapa en las comprobaciones por píxeles.
+func _check_stars_guide() -> void:
+	print("== estrellas: guía de primeros pasos")
+	var panel: StarsPanel = _main.stars_panel
+	var button: StarsButton = _main.stars_button
+	await _frames(2)
+	_check(panel.is_open() and panel.get_plain_text().contains("Siguiente: ★ Primeros pasos"),
+			"en una partida nueva el panel de metas empieza abierto: '%s'" % panel.get_plain_text())
+	_check(panel.get_plain_text().contains("○ Recepción operativa: 0/1"), "con las metas de la 1.ª estrella")
+	_check(button.visible and button.text == "☆☆☆☆☆  [G]", "el botón de estrellas junto al reloj: '%s'" % button.text)
+	await _press_key(KEY_G)
+	_check(not panel.is_open(), "G cierra el panel de metas")
+	await _press_key(KEY_G)
+	_check(panel.is_open(), "G lo vuelve a abrir")
+	await _frames(2)
+	_save_args(31)
+	await _click_button(button)
+	_check(not panel.is_open(), "pulsar las estrellas lo cierra")
+
+
+## Con 1 estrella el sofá está bloqueado (botón desactivado, la vista previa lo dice y un clic real no
+## lo coloca); ganar la 2.ª da su premio, avisa y desbloquea la mesilla; ganar la 5.ª saca la pantalla
+## de final, que para el reloj hasta pulsar «Seguir jugando» (captura 33.ª). Deja las 5 estrellas.
+func _check_stars() -> void:
+	print("== estrellas")
+	var state: GameState = _main.state
+	var stars: StarProgress = state.stars
+	var toolbar: BuildToolbar = _main.toolbar
+	var controller: BuildController = _main.build_controller
+	var preview: FurniturePreview = _main.furniture_preview
+	var camera: IsoCamera = _main.camera
+	var away := Vector2(40.0, 400.0)
+	var cell := Vector2i(27, 7)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	state.build.fill_rect_floor(Rect2i(Vector2i(26, 6), Vector2i(3, 3)), 0)
+	camera.position = IsoProjection.grid_to_world(_center(cell))
+	stars.debug_set_stars(1)
+	toolbar.refresh_locks()
+	await _frames(3)
+
+	var sofa_button: Button = toolbar.get_furniture_button(&"sofa")
+	_check(sofa_button.disabled and sofa_button.text == "Sofá ★★★★", "con 1 estrella el sofá está bloqueado: '%s'" % sofa_button.text)
+	_check(not toolbar.get_furniture_button(&"bed").disabled, "la cama no")
+	controller.select_furniture(&"sofa")
+	await _move_mouse_to_grid(_center(cell))
+	_check(preview.is_active() and not preview.is_ok() and preview.get_text() == "Se desbloquea con ★★★★",
+			"la vista previa dice cuándo se desbloquea: '%s'" % preview.get_text())
+	await _click_grid(_center(cell), MOUSE_BUTTON_LEFT)
+	_check(state.grid.get_furniture_at(cell, 0) == null, "un clic real no coloca el sofá bloqueado")
+	controller.set_tool(BuildController.Tool.NONE)
+	await _send_mouse_motion(away)
+
+	# Se gana la 2.ª estrella: premio, aviso con lo desbloqueado, botón y mesilla disponible.
+	var balance: int = state.ledger.balance
+	stars.debug_complete_goals()
+	await _frames(3)
+	_check(stars.get_stars() == 2, "con las metas cumplidas se gana la 2.ª estrella (%d)" % stars.get_stars())
+	_check(_main.stars_button.text == "★★☆☆☆  [G]", "el botón la muestra: '%s'" % _main.stars_button.text)
+	_check(_main.notice_label.visible and _main.notice_label.text.contains("Mesilla, Alfombra"),
+			"el aviso nombra lo desbloqueado: '%s'" % _main.notice_label.text)
+	_check(state.ledger.balance == balance + 500, "y se cobra el premio (%d -> %d)" % [balance, state.ledger.balance])
+	_check(not toolbar.get_furniture_button(&"nightstand").disabled, "la mesilla ya se puede elegir")
+	_check(sofa_button.disabled, "el sofá sigue bloqueado")
+
+	# La 5.ª: pantalla de final con el reloj parado; «Seguir jugando» la cierra y lo reanuda.
+	stars.debug_set_stars(4)
+	stars.debug_complete_goals()
+	state.clock.set_speed(GameClock.Speed.X2)
+	await _frames(3)
+	var victory: VictoryPanel = _main.victory_panel
+	_check(stars.is_complete() and victory.is_open(), "con 5 estrellas sale la pantalla de final")
+	_check(state.clock.is_paused(), "y el reloj se para")
+	_check(victory.get_plain_text().contains("¡Hotel de 5 estrellas!"), "'%s'" % victory.get_plain_text())
+	_check(not sofa_button.disabled, "el sofá ya está desbloqueado")
+	_save_args(32)
+	await _click_button(victory.get_continue_button())
+	_check(not victory.is_open() and state.clock.speed == GameClock.Speed.X2,
+			"«Seguir jugando» la cierra y devuelve la velocidad (%d)" % state.clock.speed)
+	state.clock.set_speed(GameClock.Speed.PAUSED)
 
 
 func _check_clock() -> void:

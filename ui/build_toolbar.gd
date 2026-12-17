@@ -63,7 +63,7 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 		rows.add_child(_furniture_row)
 		for type: FurnitureType in furniture.get_types():
 			_add_furniture_button(_furniture_row, _furniture_group, type)
-		_refresh_locks()
+		refresh_locks()
 		if stars != null:
 			stars.star_earned.connect(_on_star_earned)
 
@@ -105,11 +105,12 @@ func _add_furniture_button(parent: Control, group: ButtonGroup, type: FurnitureT
 
 
 func _on_star_earned(_stars_now: int) -> void:
-	_refresh_locks()
+	refresh_locks()
 
 
-## Desactiva los muebles bloqueados («Sofá ★★★★») y deja los demás con su precio.
-func _refresh_locks() -> void:
+## Desactiva los muebles bloqueados («Sofá ★★★★») y deja los demás con su precio. Se llama sola al
+## ganar una estrella; las pruebas con ventana la llaman tras fijar las estrellas a mano.
+func refresh_locks() -> void:
 	if _furniture == null:
 		return
 	for type: FurnitureType in _furniture.get_types():

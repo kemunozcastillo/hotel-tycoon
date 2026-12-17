@@ -1,6 +1,6 @@
 class_name StarsButton
 extends Button
-## Las estrellas del hotel siempre a la vista, junto a la reputación: «★★☆☆☆  [G]». Al pulsarlo se
+## Las estrellas del hotel siempre a la vista, a la izquierda del reloj: «★★☆☆☆  [G]». Al pulsarlo se
 ## abre el panel de metas. Oculto si la partida no tiene progreso por estrellas. Solo lee
 ## StarProgress y se refresca con su señal.
 

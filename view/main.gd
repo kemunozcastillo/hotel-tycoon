@@ -147,6 +147,16 @@ func _build() -> void:
 	clock_label.offset_top = HUD_MARGIN
 	hud.add_child(clock_label)
 	clock_label.setup(state.clock)
+	# Las estrellas, en la fila del reloj (a su izquierda): en la del saldo no caben.
+	stars_button = StarsButton.new()
+	stars_button.anchor_left = 1.0
+	stars_button.anchor_right = 1.0
+	stars_button.offset_right = -CLOCK_LABEL_WIDTH - HUD_MARGIN
+	stars_button.offset_left = stars_button.offset_right
+	stars_button.offset_top = HUD_MARGIN - 4.0
+	stars_button.grow_horizontal = Control.GROW_DIRECTION_BEGIN
+	hud.add_child(stars_button)
+	stars_button.setup(state.stars)
 
 	hotel_status_label = HotelStatusLabel.new()
 	hotel_status_label.anchor_left = 1.0
@@ -173,9 +183,6 @@ func _build() -> void:
 	staff_button.focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
 	staff_button.tooltip_text = "Contratar, despedir y horarios (P)"
 	money_row.add_child(staff_button)
-	stars_button = StarsButton.new()
-	money_row.add_child(stars_button)
-	stars_button.setup(state.stars)
 	reputation_button = ReputationButton.new()
 	money_row.add_child(reputation_button)
 	reputation_button.setup(state.reputation)

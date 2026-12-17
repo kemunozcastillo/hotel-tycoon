@@ -69,12 +69,14 @@ Referencias de género: Project Hospital y Prison Architect.
   ocupan celdas y cortan el paso. Catálogo en `data/furniture_types.json` (`id`, `name`, `plural`,
   `feminine` (para los textos), `color`, `size` = `[ancho, alto]` sin girar (1..4), `price` en €,
   `comfort`, `blocks` (por defecto true), `height` (px: la altura con que se dibuja), `use_spots` (celdas
-  desde las que se usa, relativas al origen sin girar y fuera de la huella) y `staff_spot` opcional
-  (solo el mostrador)); `FurnitureCatalog` lo carga como los demás catálogos (descarta lo mal
+  desde las que se usa, relativas al origen sin girar y fuera de la huella), `staff_spot` opcional
+  (solo el mostrador) y `required_stars` (0..5, por defecto 0: las estrellas que pide para colocarse;
+  ver «Objetivos y estrellas»)); `FurnitureCatalog` lo carga como los demás catálogos (descarta lo mal
   formado con un aviso) y da a cada tipo un `index` (orden del archivo). Hoy: cama 1x2 (60 €,
   confort 1, se usa por un lado largo), mostrador 2x1 (80 €, el cliente delante y el empleado
   detrás), inodoro y lavabo (se usan por delante), mesilla, armario, sofá, planta y alfombra (la
-  única que no bloquea). Precios y confort son provisionales. **Giro** 0..3 en cuartos de vuelta:
+  única que no bloquea). Precios y confort son provisionales. Desde el principio: cama, mostrador,
+  inodoro, lavabo y planta; mesilla y alfombra piden 2 estrellas, el armario 3 y el sofá 4. **Giro** 0..3 en cuartos de vuelta:
   (x, y) de un marco ancho x alto pasa a (alto - 1 - y, x) y el marco a alto x ancho;
   `FurnitureType.footprint / use_cells / staff_cell(origen, giro)` dan las celdas ya giradas (la
   huella empieza en el origen, la celda bajo el cursor). Un `PlacedFurniture` tiene id estable,
@@ -86,8 +88,8 @@ Referencias de género: Project Hospital y Prison Architect.
   mueble que bloquea (`get_walk_cost` no cambia; la alfombra cuesta como el suelo). Los muebles no
   cuentan para detectar habitaciones. `GameState.new` recibe el catálogo como **6.º parámetro**
   (`GameState.new(tamaño, tipos, reglas_de_economía, terreno, reglas_de_personal, muebles,
-  reglas_de_huéspedes)`; null = `FurnitureCatalog.load_default()`; el 7.º, ver «Necesidades y
-  baños»).
+  reglas_de_huéspedes, estrellas)`; null = `FurnitureCatalog.load_default()`; el 7.º, ver «Necesidades
+  y baños»; el 8.º, «Objetivos y estrellas»).
 - **Colocar y quitar muebles**: `FurniturePlacement.check` (función pura) devuelve el primer
   `Problem`: la huella está en el mapa, con suelo, sin otro mueble ni montón; no hay pared ni puerta
   entre dos celdas de la huella (un mueble queda siempre en una sola habitación); cada punto de uso
@@ -112,7 +114,7 @@ Referencias de género: Project Hospital y Prison Architect.
   (`required_furniture`: `{"bed": 1}` el dormitorio, `{"desk": 1}` la recepción,
   `{"toilet": 1, "sink": 1}` el baño; el almacén nada; un id que no está en el catálogo se ignora
   con un aviso, `RoomTypeCatalog.check_furniture`) y definir `comfort_levels` (`name`,
-  `min_comfort`, `stay_bonus`; el dormitorio: Cómoda con 4, +10 €, y Lujosa con 9, +25 €; sin
+  `min_comfort`, `stay_bonus`; el dormitorio: Cómoda con 6, +10 €, y Lujosa con 13, +25 €; sin
   alcanzar ninguno es «Básica»). `RoomValidator` añade, tras los demás, un `RoomCheck`
   `REQUIRED_FURNITURE` por mueble exigido (ordenados por id): cumple si hay tantos
   **utilizables**, es decir, con un punto de uso (y el del empleado, si tiene) pisable al que se
@@ -128,8 +130,15 @@ Referencias de género: Project Hospital y Prison Architect.
   guarda en la propia `Room` para una revisión del mapa; y `GuestRegistry` no repite la comprobación
   de la cama de un huésped (`_keep_in_bed`, `_follow_bed`) mientras no cambien su estado, la revisión
   y su celda. Los requisitos de muebles **se aplican siempre** (no son opcionales como el personal).
-  El confort de una habitación es la suma del de sus muebles (`RoomFurniture.comfort`, utilizables
-  o no); `Economy.stay_price_of` suma el `stay_bonus` del nivel más alto alcanzado y el precio queda
+  **Confort** (`RoomComfort`, función pura con su desglose `Breakdown`): la suma de tres partes,
+  (1) el confort de cada **tipo** de mueble presente **una vez** (dos plantas suman lo de una;
+  utilizables o no), (2) el tamaño: +1 por cada `comfort_cells_step` celdas por encima de `min_area`
+  (dormitorio: 5) y (3) el baño propio: +`private_bath_comfort` (dormitorio: 2) si tiene baño privado,
+  **solo con las necesidades activas** (como su plus de precio). Los dos campos son de
+  `room_types.json` (enteros >= 0, por defecto 0). Lo usan el precio, la nota, el panel («Confort 7
+  (muebles 5 · tamaño 1 · baño propio 1) · Cómoda (+10 €) · Lujosa con 13») y las metas de
+  estrellas. Así Cómoda llega con lo de la 2.ª estrella y Lujosa necesita el sofá (4.ª) y además un
+  dormitorio grande o con baño propio. `Economy.stay_price_of` suma el `stay_bonus` del nivel más alto alcanzado y el precio queda
   fijado al asignar el dormitorio. `RoomRegistry` escucha `furniture_changed` y emite `room_changed`
   de la habitación afectada, así que huéspedes, tablón, almacén y vista reaccionan como a un cambio
   de forma.
@@ -188,7 +197,7 @@ Referencias de género: Project Hospital y Prison Architect.
   ninguno libre alcanzable, y alojado con ganas de ir al baño: sin baño al que llegar o todos
   ocupados; sin rutas, barata) y el panel del agente lo explica. Al irse deja una nota (ver «Notas y
   reputación»). `GameState.tick` ordena: spawner, **personal**, huéspedes, paseo, agentes, habitaciones,
-  economía. Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
+  economía y **estrellas** (`stars.update()`, al final). Los sueldos no los cobra la economía sino `StaffRegistry` (en `tick` / `_pay_day`).
   `JobSources.sync` llama a `rooms.refresh()` dentro de `staff.tick`, así que si el mapa cambió las
   habitaciones se refrescan antes de `guests.tick` aunque no haya personal (inofensivo y determinista).
 - **Necesidades y baños** (`GuestRules`, `BathroomFinder`, `GuestNeeds`, `sim/`): reglas en
@@ -239,6 +248,40 @@ Referencias de género: Project Hospital y Prison Architect.
   interpolación de 0 → ×3, 5 → ×1, 10 → ×0,6; con la inicial llegan igual que antes, con la misma
   secuencia del azar). **Queja**: con nota de 4 o menos el huésped paga la mitad de lo que le quedaba
   (`Economy._on_stay_completed`, «Liquidación del huésped N (queja: −X €)»).
+- **Objetivos y estrellas** (`StarGoal`, `StarLevel`, `StarLevels`, `StarProgress`, `sim/`): el hotel
+  empieza sin estrellas y sube hasta 5 cumpliendo metas; cada estrella da un **premio** en el libro
+  (`Ledger.Category.AWARD`, «Premios», nota «Premio: N estrella(s)»; 300/500/1000/1500/2500 €) y
+  **desbloquea muebles** (`FurnitureType.required_stars`). La 1.ª son los **primeros pasos** (recepción
+  operativa, puerta a la acera, dormitorio, baño, recepcionista y un huésped atendido). Con 5 sale la
+  pantalla de final y se sigue jugando; no hay derrota. Catálogo en `data/star_levels.json` (la
+  posición es la estrella; `name`, `reward`, `goals` con `kind`, su parámetro, `target` y un `text`
+  opcional para el panel); `StarLevels` lo carga como los demás (una meta mal formada se descarta con
+  aviso, un nivel sin metas válidas entero y los siguientes suben un puesto, más de `MAX_STARS` = 5
+  sobran, un `reward` mal escrito cae a 0) y `check_catalogs(tipos, reglas_de_personal)` (lo llama
+  `GameState`) descarta las que nombran un tipo de habitación, un puesto o un nivel de confort del
+  dormitorio que no existen. Tipos de meta (`StarGoal.Kind`, medidos en el nivel 0):
+  `operational_rooms` (habitaciones operativas de un `room_type`), `reception_reachable`
+  (`GuestRegistry.is_reception_reachable`), `staff_count` (contratados de un `staff_type`, en turno o
+  no), `guests_served` (`total_left_happy`), `reputation` (`Reputation.get_value()`; 5,5 / 6 / 7 / 8
+  porque la inicial ya es 5), `day_income` (el mejor día de **anticipos + liquidaciones**: ni ventas ni
+  devoluciones) y `comfort_rooms` (dormitorios operativos con ese nivel de confort o uno mayor, con
+  `RoomComfort`). `StarProgress.update()` (al final de `GameState.tick`, en **cada** tick para que
+  sea determinista) mide solo las metas no tachadas de la siguiente estrella; una meta cumplida **se
+  tacha y se queda tachada** aunque el valor baje, las estrellas nunca se pierden y se gana **una
+  estrella por llamada**. El mejor día se guarda y cada tick mira los días desde el último visto
+  (`_last_seen_day`, no se guarda) hasta hoy, así que un cobro anotado en el día que acaba de terminar
+  cuenta. **Señales** (para la interfaz y el sonido): `goal_completed(star, goal_index)` (meta
+  tachada; `star` es la que se persigue, 1..5) y `star_earned(stars)` (con `stars == max_stars()`, el
+  final). `recognize_existing()` da en cascada, sin premios ni señales, las que ya se cumplen (la
+  migración); `debug_set_stars(n)` y `debug_complete_goals()` son solo para las comprobaciones con
+  ventana. **Es opcional**: `GameState.new(...)` usa `StarLevels.disabled()` (nada bloqueado, sin
+  metas ni premios; `is_unlocked` siempre true) como **8.º parámetro** y `new_hotel_game()` usa
+  `StarLevels.load_default()`. **Bloqueo**: con el progreso activo, `GameState` pone
+  `BuildCommands.stars_provider = stars.get_stars` y `BuildCommands.placement_problem` devuelve
+  `FurniturePlacement.Problem.LOCKED` (al final del enum; `FurniturePlacement.check` no lo devuelve)
+  **antes** que las demás reglas si el mueble pide más estrellas, así que ni la tienda ni el inventario
+  ni la API se lo saltan (lo colocado no se toca; quitar y vender sigue igual); la vista previa dice
+  «Se desbloquea con ★★★★» (`FurnitureTexts.locked_text`).
 - **Personal** (`StaffRules`, `StaffType`, `StaffSchedule`, `StaffMember`, `StaffRegistry`, `Job`,
   `JobBoard`, `JobSources`, `RoomCleanliness`, `PiecePiles`, todo en `sim/`): empleados que el
   jugador contrata y programa, y sin los que el hotel se bloquea. Tres puestos definidos en
@@ -261,7 +304,7 @@ Referencias de género: Project Hospital y Prison Architect.
   viernes). **Sueldo por hora programada**: cada hora del reloj se devenga `hourly_wage` a quien la
   tenía marcada, esté o no en el hotel (el horario es el contrato); `StaffRegistry` suma el día y
   él mismo lo cobra al cambiar de día (`_pay_day`, no `Economy.update`) en un movimiento `WAGES` («Sueldos»). Con
-  `without_costs()` no se cobra nada. `Ledger` tiene ya 8 categorías; los sueldos y el
+  `without_costs()` no se cobra nada. `Ledger` tiene ya 9 categorías (la última, `AWARD`, «Premios»); los sueldos y el
   mantenimiento pueden dejar el saldo en negativo, contratar no.
 - **Empleados** (`StaffMember.State`): `OFF_DUTY` (sin agente), `ARRIVING`, `IDLE` (se queda
   quieto, no pasea), `GOING_TO_JOB`, `WORKING`, `CARRYING` (el operario lleva piezas al almacén) y
@@ -320,7 +363,8 @@ Referencias de género: Project Hospital y Prison Architect.
   (construir gratis, sin cobros) para que los tests de otras fases no necesiten dinero; el juego real
   pasa `EconomyRules.load_default()` (`view/main.gd`) y los tests de economía pasan sus reglas
   (`HotelFixture.build(..., reglas)`). `Ledger` guarda el saldo y los movimientos por categoría
-  (construcción, venta, anticipo, liquidación, anticipo devuelto, mantenimiento) con totales por
+  (construcción, venta, anticipo, liquidación, anticipo devuelto, mantenimiento, sueldos, contratación
+  y premios) con totales por
   día; el saldo solo baja de 0 por mantenimiento o devoluciones, nunca por construir.
 - **Construir cuesta**: `BuildCommands` funciona en tres pasos, **plan → presupuesto → ejecución**:
   cada orden se convierte en una lista de `BuildOp`, `BuildQuote.evaluate` la simula en orden (coste,
@@ -352,7 +396,7 @@ Referencias de género: Project Hospital y Prison Architect.
   nuevo). Quien se va enfadado antes de tener habitación no paga. El mantenimiento diario de cada
   habitación con tipo se cobra al cambiar de día (`Economy.update` cobra cada día pendiente).
 - **Guardar y cargar** (`SaveGame`, `SaveReader`, `sim/`): un JSON legible en `user://saves/` con
-  `version` (hoy 5; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
+  `version` (hoy 6; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
   `SaveGame.migrate` las deja sin empleados, dormitorios sucios ni montones y con ceros en las
   categorías nuevas del libro; subirla y añadir el paso en `migrate` si cambia el formato). La 3
   añade las secciones `staff` (empleados, horarios, estados, agentes, tareas reservadas, piezas en
@@ -379,6 +423,18 @@ Referencias de género: Project Hospital y Prison Architect.
   0..10 o un motivo desconocido. `SaveGame.restore` y `load_slot` reciben también las `GuestRules`
   (último parámetro; null = sin efectos): **todas** las cargas del juego pasan
   `GuestRules.load_default()`.
+  La 6 añade la sección `stars` (`enabled`, `stars`, `done` (las metas tachadas de la siguiente) y
+  `best_day_income`); el catálogo no se guarda: `SaveGame.restore` lee `enabled` **antes** de crear
+  el `GameState` y le pasa `StarLevels.load_default()` o `StarLevels.disabled()` (sin parámetros
+  nuevos), y restaura `stars` al final. Es un error lo mal escrito (estrellas fuera de 0..5, metas
+  negativas o repetidas, mejor día negativo, falta la sección); si el catálogo cambió se recorta con
+  un aviso (más estrellas que niveles, y entonces sin metas tachadas; metas que la siguiente ya no
+  tiene). `migrate` desde la 5 activa siempre las estrellas con `recognize: true` (al cargar se mira
+  todo el libro para el mejor día y `recognize_existing()` reconoce en cascada las que ya cumple,
+  **sin premios ni señales**; si reconoce alguna, `LoadResult.warnings` empieza con
+  «Partida de una versión anterior: se le reconocen N estrella(s)»,
+  `SaveGame.STARS_MIGRATION_WARNING_FORMAT`) y rellena con un 0 los días del libro de 8 categorías
+  (`_pad_ledger_days(datos, tamaño_anterior)`: 6 desde la 2, 8 desde la 5; otro tamaño se rechaza).
   **Orden de restauración**: el mapa (con sus muebles) antes que piezas colocadas, habitaciones e
   inventario; `cleanliness` y `piles` antes que `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un
   error, y también una última hora devengada (`last_hour_index`) por delante del reloj o más de
@@ -425,7 +481,8 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          MinHeap, Pathfinder, Agent / AgentRegistry / WanderBehavior,
          EntrancePoints, Guest / GuestRegistry / RoomOccupancy / GuestSpawner,
          GuestRules / BathroomFinder / GuestNeeds (necesidades y baños),
-         GuestReview / Reputation (notas y reputación),
+         GuestReview / Reputation (notas y reputación), RoomComfort (confort de una habitación),
+         StarGoal / StarLevel / StarLevels / StarProgress (objetivos y estrellas),
          StaffRules / StaffType / StaffSchedule / StaffMember / StaffRegistry (personal),
          Job / JobBoard / JobSources (tablón de tareas), RoomCleanliness (dormitorios sucios),
          PiecePiles (montones de piezas),
@@ -454,11 +511,14 @@ ui/      BuildToolbar (herramientas, paleta de tipos, fila de Muebles y Agente),
          StaffPanel (contratar, despedir, avisos de cobertura), ScheduleEditor (horario 7 x 24),
          StaffTexts (textos del personal), ReviewTexts (textos de notas, reputación y baños),
          ReputationButton (reputación junto al saldo), ReputationPanel (opiniones, tecla O),
+         StarTexts (textos de las estrellas), StarsButton (estrellas junto al reloj), StarsPanel
+         (metas de la siguiente estrella, tecla G), VictoryPanel (pantalla de 5 estrellas),
          StartMenu (pantalla de inicio, escena principal),
          PauseMenu, SlotPicker, SaveSlotTexts y MenuStyle (menús y ranuras de partida)
 data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, niveles de confort,
          precios de estancia, mantenimiento y capacidad de almacén),
-         furniture_types.json (muebles: tamaño, precio, confort, puntos de uso),
+         furniture_types.json (muebles: tamaño, precio, confort, puntos de uso, estrellas que piden),
+         star_levels.json (estrellas: nombre, premio y metas),
          economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
          staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres),
          guest_rules.json (ganas de ir al baño, puntos de la nota, reputación y queja)
@@ -512,7 +572,12 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
   Dormitorio, mostrador y camas, llegada por la acera y entrada por una puerta, check-in,
   alojamiento tumbado en la cama comprobado por la vista y por píxeles, paneles, salida; con un baño
   público para que no se vaya antes de tiempo), el exterior (color de cada terreno, construir
-  solo sobre el césped), el modo corte de paredes (tecla C, botones, y la
+  solo sobre el césped), las estrellas (al empezar el panel de metas está abierto y la tecla `G` real
+  lo cierra y lo abre; luego se fijan 5 estrellas para que las demás comprobaciones coloquen
+  cualquier mueble (`debug_set_stars` + `BuildToolbar.refresh_locks`); con 1 el sofá sale
+  desactivado, la vista previa dice «Se desbloquea con ★★★★» y un clic real no lo coloca; ganar la
+  2.ª da el premio, el aviso y la mesilla; la 5.ª abre la pantalla de final, que para el reloj, y
+  «Seguir jugando» con clic real la cierra), el modo corte de paredes (tecla C, botones, y la
   visibilidad de un agente por píxeles en los cuatro modos), el dinero (saldo, vista previa con
   coste, fondos insuficientes, demoler), el inventario (V, I, almacén y su capacidad, guardar,
   reutilizar gratis, vender, derribar el almacén), guardar y cargar (F5, F9, Mayús+F9, archivo roto,
@@ -522,13 +587,14 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
   (dormitorio sucio, la limpiadora y el aviso de cobertura), el operario (un montón que llega al
   almacén, «Vender montones» y las cajas) y reloj. Las habitaciones con tipo se amueblan con
   `HotelFixture.furnish` (o con el mueble en un sitio fijo cuando importan las celdas). Admite
-  hasta treinta y una rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver las
-  llamadas `_save_args`; la 30.ª es el huésped tumbado y la 31.ª el panel de opiniones). La escena real tiene economía activa, así que
+  hasta treinta y tres rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver las
+  llamadas `_save_args`; la 30.ª es el huésped tumbado, la 31.ª el panel de opiniones, la 32.ª el
+  panel de metas al empezar y la 33.ª la pantalla de final). La escena real tiene economía activa, así que
   la comprobación del dinero fija un saldo de prueba y deja fondos de sobra al terminar para las
   demás.
   Las comprobaciones de ordenación con las paredes fijan el modo Arriba (con paredes bajas no
   tapan al agente).
-- `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia, reglas_de_personal, reglas_de_huéspedes)`;
+- `tests/hotel_fixture.gd` (`HotelFixture.build(n_dormitorios, semilla, llegadas_automaticas, reglas_de_economia, reglas_de_personal, reglas_de_huéspedes, estrellas)`;
   `HotelFixture.staffed_rules()` da las reglas reales de personal, con personal exigido):
   hotel de prueba (vestíbulo de suelo, un punto de llegada, recepción y N dormitorios con puerta,
   amueblados: el mostrador en (10,3) y una cama girada 2 en la columna del este de cada dormitorio;
@@ -765,6 +831,13 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   pulsarla o con la tecla `O` se abre el panel de opiniones (reputación, cómo afecta a las
   llegadas, lo que más pesa y las últimas notas con sus motivos). El panel de un huésped dice qué
   hace en el baño o por qué espera para ir, y su nota prevista (o la que dejó) con sus motivos.
+- Estrellas: arriba a la derecha, a la izquierda del reloj, «★★☆☆☆ [G]»; al pulsarlo o con la
+  tecla `G` se abre el panel de metas (a la izquierda, bajo la barra; en una partida nueva empieza
+  abierto: es la guía de primeros pasos) con la siguiente estrella, cada meta con su marca (✓ cumplida, ○ pendiente) y su progreso,
+  el premio y lo que desbloquea. Al cumplir una meta o ganar una estrella sale un aviso («¡Tu hotel ya
+  tiene ★★★! Desbloqueado: Armario. Premio: +1.000 €»). En la fila de Muebles, lo bloqueado sale
+  desactivado con las estrellas que pide («Sofá ★★★★»). Con 5 estrellas sale la pantalla de final
+  (resumen de la partida, el reloj en pausa) y «Seguir jugando» la cierra.
 - Paredes: el selector de abajo en el centro (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
   rota entre los cuatro modos. Corte es el modo por defecto.
 - Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas, igual

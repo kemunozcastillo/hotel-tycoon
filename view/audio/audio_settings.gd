@@ -58,6 +58,6 @@ func apply() -> void:
 
 
 static func _volume(value: Variant, fallback: float) -> float:
-	if value is float or value is int:
+	if (value is float or value is int) and not is_nan(float(value)):
 		return clampf(float(value), 0.0, 1.0)
 	return fallback

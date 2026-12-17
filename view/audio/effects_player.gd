@@ -27,12 +27,6 @@ func _init() -> void:
 		_priorities.append(-1)
 
 
-## Genera ya todos los sonidos, para que el primero de cada uno no tarde.
-func _ready() -> void:
-	for id in _style.ids():
-		_style.stream(id)
-
-
 func play(id: StringName, pitch: float = 1.0) -> void:
 	_limiter.request(id, pitch)
 
@@ -47,6 +41,9 @@ func played_since(frame: int) -> Array[StringName]:
 
 
 func _process(_delta: float) -> void:
+	# Un sonido nuevo por fotograma hasta tenerlos todos (generarlos de golpe paraba el menú unos
+	# 0,4 s); el que se pida antes de tiempo se genera al pedirlo.
+	_style.warm_up_next()
 	var plays: Array[SoundLimiter.Play] = _limiter.flush(Time.get_ticks_msec() / 1000.0)
 	if plays.is_empty():
 		return

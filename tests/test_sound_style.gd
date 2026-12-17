@@ -85,6 +85,28 @@ func test_stream_is_cached() -> void:
 	assert_true(SoundStyle.current() == SoundStyle.current())
 
 
+func test_warm_up_generates_one_at_a_time() -> void:
+	var style: SoundStyle = SoundStyle.classic()
+	assert_eq(style.generated_count(), 0, "nada generado al empezar")
+	assert_true(style.warm_up_next())
+	assert_eq(style.generated_count(), 1, "uno por llamada")
+	var calls: int = 1
+	while style.warm_up_next():
+		calls += 1
+	assert_eq(calls, SPEC_IDS.size())
+	assert_eq(style.generated_count(), SPEC_IDS.size())
+	assert_false(style.warm_up_next(), "ya no queda nada")
+
+
+func test_warm_up_skips_already_generated() -> void:
+	var style: SoundStyle = SoundStyle.classic()
+	style.stream(SoundStyle.CLICK)
+	var calls: int = 0
+	while style.warm_up_next():
+		calls += 1
+	assert_eq(calls, SPEC_IDS.size() - 1)
+
+
 func test_unknown_id() -> void:
 	var style: SoundStyle = SoundStyle.classic()
 	assert_true(style.effect(&"nada") == null)

@@ -631,7 +631,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   quitado (mira el mapa tras `cell_changed`), pared/puerta/arista vacía (`edge_changed`), mueble
   puesto o quitado (`furniture_changed`), `funds_insufficient`, `hire_failed` y `schedule_rejected`
   (`error`), anticipo y liquidación (`cash`), venta de piezas (`coins`; sueldos, mantenimiento y
-  devoluciones no suenan), llegada, check-in (`desk_bell`) y salida de huéspedes, nota ≥ 9
+  devoluciones no suenan), llegada, timbre al empezar el check-in en el mostrador (`desk_bell`, por
+  `guest_state_changed` a CHECKING_IN; no por `guest_checked_in`, que también salta al reasignar
+  dormitorio) y salida de huéspedes, nota ≥ 9
   (`good_review`) o ≤ 4 (`bad_review`), contratar (`hired`) y la velocidad (`speed`, más agudo cuanto
   más rápido; `pause`). Pide los efectos a un `Callable` sumidero `(id, pitch)`: en el juego
   `HotelAudio.play_effect`, en los tests uno que los anota. Conecta con métodos, así que al cargar
@@ -643,7 +645,7 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `main.gd`; una sola instancia en `static var`; se añade diferido). Así la música no se corta al
   pasar del menú a la partida y no hace falta autoload ni tocar `project.godot`. `process_mode =
   ALWAYS`: suena con el menú de pausa abierto. Dentro: `EffectsPlayer` (8 `AudioStreamPlayer` en el
-  canal `Effects`, genera todos los sonidos al empezar; `played` guarda lo último que sonó con su
+  canal `Effects`; genera un sonido por fotograma hasta tenerlos todos (`SoundStyle.warm_up_next`: de golpe paraban el menú ~0,4 s), y el que se pide antes se genera al pedirlo; `played` guarda lo último que sonó con su
   fotograma, para las comprobaciones), `MusicPlayer` (las pistas en orden, alternas, con 3 s de
   silencio entre una y otra; se importan **sin bucle** (`loop=false` en sus `.import`); baja 6 dB
   con el árbol en pausa) y los **clics**: escucha `SceneTree.node_added` y conecta `pressed` de cada
@@ -651,7 +653,7 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - **Canales y ajustes** (`AudioBuses`, `AudioSettings`): los canales `Music` y `Effects` (hacia
   `Master`) se crean por código. `AudioSettings` lee y escribe `user://settings.cfg` (`ConfigFile`,
   sección `audio`: `music_volume` 0,4, `effects_volume` 0,7, `muted`), aparte de las partidas: lo que
-  no vale vuelve al valor por defecto y lo que se sale de 0..1 se recorta. Volumen y silencio van en
+  no vale (texto, NaN...) vuelve al valor por defecto y lo que se sale de 0..1 se recorta. Volumen y silencio van en
   `Music` y `Effects`, **nunca en `Master`** (las comprobaciones con ventana silencian `Master` sin
   tocar los ajustes); volumen 0 = canal silenciado. `SoundSettingsBox` (`ui/`) guarda en cada cambio.
 - **Tests headless**: `run_tests` corre sin árbol ni fotogramas, así que no prueba los nodos de
@@ -872,7 +874,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   desde la pausa, Continuar (con las reglas reales de personal y de huéspedes), Cargar, confirmar al
   sustituir, archivo roto, el volumen en el inicio y en la pausa y la música sonando en ambos; usa
   `user://test_menu_saves`). Admite cuatro capturas tras `--`. Las dos comprobaciones con ventana
-  silencian el canal `Master` al empezar (no escriben ajustes).
+  silencian el canal `Master` al empezar (no escriben ajustes), igual que `art_showcase.gd` y
+  `capture_view.gd`.
 - **Exportar a Windows**: `export_presets.cfg` tiene el preset «Windows Desktop» (incluye
   `data/*.json`, excluye `tests/*`, pck incrustado en el .exe, salida en `build/windows/`, carpeta
   ignorada por git). La música (`assets/music/`) entra sola por ser un recurso importado.

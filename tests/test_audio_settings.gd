@@ -61,6 +61,16 @@ func test_negative_clamped() -> void:
 	_clean()
 
 
+func test_nan_falls_back() -> void:
+	_clean()
+	_write("[audio]\nmusic_volume=nan\neffects_volume=nan\n")
+	var settings := AudioSettings.load_from(DIR)
+	assert_false(is_nan(settings.music_volume) or is_nan(settings.effects_volume), "nunca NaN")
+	assert_near(settings.music_volume, 0.4, "NaN: por defecto")
+	assert_near(settings.effects_volume, 0.7, "NaN: por defecto")
+	_clean()
+
+
 func test_unreadable_file() -> void:
 	_clean()
 	_write("esto no es un archivo de ajustes [[[ = =")

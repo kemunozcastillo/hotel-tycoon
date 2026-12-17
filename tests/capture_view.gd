@@ -7,6 +7,8 @@ const OUTPUT_DEFAULT: String = "user://capture.png"
 
 
 func _initialize() -> void:
+	# En silencio (Master; los ajustes del jugador van en Music y Effects y no se tocan).
+	AudioServer.set_bus_mute(0, true)
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	var output: String = args[0] if args.size() > 0 else OUTPUT_DEFAULT
 

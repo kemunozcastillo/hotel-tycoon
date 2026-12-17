@@ -101,9 +101,14 @@ func test_guest_events() -> void:
 	var audio := _audio(state, sink)
 	var guest: Guest = state.guests.arrive(0)
 	assert_eq(sink.count(SoundStyle.GUEST_ARRIVED), 1)
+	var at_desk: Callable = func() -> bool: return guest.state == Guest.State.CHECKING_IN
+	HotelFixture.run_until(state, at_desk)
+	assert_eq(sink.count(SoundStyle.DESK_BELL), 1, "el timbre suena al llegar al mostrador")
 	var checked_in: Callable = func() -> bool: return guest.state >= Guest.State.WAITING_ROOM
 	HotelFixture.run_until(state, checked_in)
-	assert_eq(sink.count(SoundStyle.DESK_BELL), 1, "el timbre del check-in")
+	assert_eq(sink.count(SoundStyle.DESK_BELL), 1, "y no otra vez al darle el dormitorio")
+	state.guests.guest_checked_in.emit(guest) # como al recuperar un dormitorio tras perderlo
+	assert_eq(sink.count(SoundStyle.DESK_BELL), 1, "reasignar habitación no toca el timbre")
 	state.guests.guest_left.emit(guest)
 	assert_eq(sink.count(SoundStyle.GUEST_LEFT), 1)
 	audio.free()

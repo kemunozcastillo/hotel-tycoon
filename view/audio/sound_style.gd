@@ -159,6 +159,21 @@ func stream(id: StringName) -> AudioStreamWAV:
 	return generated
 
 
+## Cuántos sonidos están ya generados.
+func generated_count() -> int:
+	return _streams.size()
+
+
+## Genera el siguiente sonido que falte (uno por llamada, para repartir el trabajo entre
+## fotogramas). Devuelve false si ya estaban todos.
+func warm_up_next() -> bool:
+	for id: StringName in _effects:
+		if not _streams.has(id):
+			stream(id)
+			return true
+	return false
+
+
 func _add(id: StringName, volume_db: float, priority: int, voices: Array) -> Effect:
 	var an_effect := Effect.new()
 	an_effect.id = id

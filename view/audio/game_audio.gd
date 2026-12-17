@@ -30,7 +30,7 @@ func setup(state: GameState, level: int, sink: Callable) -> void:
 	state.build.funds_insufficient.connect(_on_funds_insufficient)
 	state.ledger.transaction_recorded.connect(_on_transaction_recorded)
 	state.guests.guest_arrived.connect(_on_guest_arrived)
-	state.guests.guest_checked_in.connect(_on_guest_checked_in)
+	state.guests.guest_state_changed.connect(_on_guest_state_changed)
 	state.guests.guest_left.connect(_on_guest_left)
 	state.guests.guest_reviewed.connect(_on_guest_reviewed)
 	state.clock.speed_changed.connect(_on_speed_changed)
@@ -90,8 +90,11 @@ func _on_guest_arrived(_guest: Guest) -> void:
 	play_event(SoundStyle.GUEST_ARRIVED)
 
 
-func _on_guest_checked_in(_guest: Guest) -> void:
-	play_event(SoundStyle.DESK_BELL)
+## El timbre suena cuando el huésped llega al mostrador y empieza el check-in (no con
+## `guest_checked_in`, que también se emite al darle otro dormitorio a quien perdió el suyo).
+func _on_guest_state_changed(guest: Guest) -> void:
+	if guest.state == Guest.State.CHECKING_IN:
+		play_event(SoundStyle.DESK_BELL)
 
 
 func _on_guest_left(_guest: Guest) -> void:

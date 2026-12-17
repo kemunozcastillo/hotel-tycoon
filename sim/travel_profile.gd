@@ -10,6 +10,8 @@ enum Kind { DEFAULT, GUEST, STAFF }
 var stairs_factor: float = 1.0
 ## Si puede usar los ascensores `staff_only`.
 var staff: bool = true
+## Si puede usar ascensores (no, si nadie lleva las cabinas: un AgentRegistry sin ElevatorSystem).
+var elevators: bool = true
 
 
 ## El perfil de una clase. DEFAULT (los agentes de desarrollo) es como el personal.

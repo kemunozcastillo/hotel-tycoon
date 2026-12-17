@@ -61,7 +61,7 @@ static func link_cost(link: FloorLink, profile: TravelProfile) -> float:
 	var who: TravelProfile = profile if profile != null else TravelProfile.of(TravelProfile.Kind.DEFAULT)
 	if link.kind == FloorLink.Kind.STAIRS:
 		return STAIRS_LENGTH * STAIRS_COST * who.stairs_factor
-	if link.staff_only and not who.staff:
+	if not who.elevators or (link.staff_only and not who.staff):
 		return INF
 	return link.minutes * Agent.DEFAULT_SPEED
 

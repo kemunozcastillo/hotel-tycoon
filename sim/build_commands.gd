@@ -38,6 +38,14 @@ var _inventory: Inventory
 var _pieces: PlacedPieces
 ## El id del último mueble que colocó `_apply_to_grid` (para marcarlo como usado).
 var _last_placed_id: int = 0
+## El historial para deshacer y rehacer (no se guarda en la partida).
+var history: BuildHistory = BuildHistory.new()
+# Grupos abiertos (`begin_group`) y el registro que se va llenando mientras dura el grupo.
+var _group_depth: int = 0
+var _open_record: BuildHistory.BuildRecord = null
+# Quién ejecuta: una orden normal, deshacer o rehacer (decide a qué pila va el registro).
+enum _Replay { NONE, UNDO, REDO }
+var _replay: _Replay = _Replay.NONE
 
 
 func _init(grid: GridMap2D, rules: EconomyRules, ledger: Ledger, inventory: Inventory, pieces: PlacedPieces) -> void:
@@ -391,7 +399,9 @@ func execute(ops: Array[BuildOp]) -> int:
 	var capacity: int = _inventory.get_capacity()
 	# Lo que ocupa sitio (inventario y lo que está en camino), llevado a mano como en el presupuesto.
 	var occupied: int = _inventory.occupied_items()
+	var record: BuildHistory.BuildRecord = _open_record if _open_record != null else BuildHistory.BuildRecord.new()
 	for op in ops:
+		var piled: bool = false
 		# 1. Se retira la pieza antigua: se guarda (en el inventario o, con personal, en un montón)
 		# o se vende.
 		if op.freed_kind >= 0 and op.disposal == BuildOp.Disposal.RESTOCK:
@@ -410,6 +420,7 @@ func execute(ops: Array[BuildOp]) -> int:
 				occupied += 1
 				if pile_sink != null:
 					pile_sink.add(op.pile_cell, op.level, freed, op.freed_condition)
+					piled = true
 				else:
 					_inventory.add(freed, op.freed_condition)
 			else:
@@ -436,17 +447,91 @@ func execute(ops: Array[BuildOp]) -> int:
 		if op.extra_income > 0:
 			earned += op.extra_income
 			extra_earned[op.extra_label] = true
-		# 4. Se cambia el mapa.
+		# 4. Se cambia el mapa (anotando antes cómo estaba, para deshacer).
+		var change: BuildHistory.BuildChange = _change_before(op)
 		if not _apply_to_grid(op):
 			continue
 		done += 1
+		change.from_stock = taken >= 0
+		change.piled = piled
+		change.pile_cell = op.pile_cell
+		change.extra_cost = op.extra_cost
+		record.changes.append(change)
 		# 5. Una pieza de segunda mano sigue siéndolo.
 		if taken == BuildItem.Condition.USED:
 			_mark_used(op)
 
 	_ledger.record(Ledger.Category.BUILD, -spent, "Construcción: %s" % _describe(bought, extra_spent))
 	_ledger.record(Ledger.Category.SALE, earned, "Venta de piezas: %s" % _describe(sold, extra_earned))
+	if _open_record == null:
+		_finish_record(record)
 	return done
+
+
+# --- Historial ---------------------------------------------------------------------------------
+
+## Junta en un solo registro del historial todo lo que se ejecute hasta el `end_group` que lo cierra
+## (un trazo de pincel es un paso de deshacer). Se pueden anidar.
+func begin_group() -> void:
+	_group_depth += 1
+	if _group_depth == 1:
+		_open_record = BuildHistory.BuildRecord.new()
+
+
+func end_group() -> void:
+	if _group_depth == 0:
+		return
+	_group_depth -= 1
+	if _group_depth == 0:
+		var record: BuildHistory.BuildRecord = _open_record
+		_open_record = null
+		_finish_record(record)
+
+
+func is_grouping() -> bool:
+	return _group_depth > 0
+
+
+## Apila un registro con cambios en la pila que toca según quién ejecutó la orden.
+func _finish_record(record: BuildHistory.BuildRecord) -> void:
+	if record == null or record.is_empty():
+		return
+	match _replay:
+		_Replay.NONE:
+			history.push_undo(record, true)
+		_Replay.UNDO:
+			history.push_redo(record)
+		_Replay.REDO:
+			history.push_undo(record, false)
+
+
+## El cambio que va a hacer `op`, con el estado del mapa de antes de aplicarla.
+func _change_before(op: BuildOp) -> BuildHistory.BuildChange:
+	var change := BuildHistory.BuildChange.new()
+	change.level = op.level
+	if op.is_elevator:
+		change.kind = BuildHistory.BuildChange.Kind.ELEVATOR
+		change.cell = op.cell
+		change.elevator_type = op.elevator_type
+		change.rotation = op.elevator_rotation
+		change.placed = not op.removes_elevator
+	elif op.is_furniture:
+		change.kind = BuildHistory.BuildChange.Kind.FURNITURE
+		change.furniture_type = op.furniture_type
+		change.origin = op.origin
+		change.rotation = op.rotation
+		change.placed = op.furniture_id == 0
+	elif op.is_floor:
+		change.kind = BuildHistory.BuildChange.Kind.FLOOR
+		change.cell = op.cell
+		change.floor_before = _grid.get_floor_type(op.cell, op.level)
+		change.floor_after = op.new_floor
+	else:
+		change.kind = BuildHistory.BuildChange.Kind.EDGE
+		change.edge = op.edge
+		change.edge_before = _grid.get_edge_type(op.edge, op.level)
+		change.edge_after = op.new_edge
+	return change
 
 
 # --- Interno ---------------------------------------------------------------------------------

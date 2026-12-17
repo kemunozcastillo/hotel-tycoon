@@ -34,6 +34,8 @@ func test_goal_lines_by_kind() -> void:
 			"○ Recepcionista: 0/1 contratados")
 	assert_eq(_line({"kind": "guests_served", "target": 10}, 3.0), "○ Huéspedes atendidos: 3/10")
 	assert_eq(_line({"kind": "reputation", "target": 6}, 5.84), "○ Reputación: 5,8 / 6,0")
+	assert_eq(_line({"kind": "reputation", "target": 5.5}, 5.46), "○ Reputación: 5,4 / 5,5",
+			"el valor no se redondea hacia arriba: no parece cumplida sin estarlo")
 	assert_eq(_line({"kind": "day_income", "target": 400}, 320.0),
 			"○ Mejor día de ingresos: %s / %s" % [MoneyTexts.format(320), MoneyTexts.format(400)])
 	assert_eq(_line({"kind": "comfort_rooms", "comfort_level": "Cómoda", "target": 1}, 0.0),

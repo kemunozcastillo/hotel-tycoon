@@ -78,7 +78,14 @@ func is_complete() -> bool:
 
 ## true si el hotel tiene las estrellas que pide algo (siempre, con el progreso desactivado).
 func is_unlocked(required_stars: int) -> bool:
-	return not enabled or _stars >= required_stars
+	return not enabled or unlocked_stars() >= required_stars
+
+
+## Las estrellas que cuentan para desbloquear: las que tiene o, con todas las del catálogo, el máximo
+## posible. Así un catálogo con menos niveles (o vacío) no deja nada bloqueado para siempre. Es lo
+## que GameState da a BuildCommands como `stars_provider`.
+func unlocked_stars() -> int:
+	return StarLevels.MAX_STARS if is_complete() else _stars
 
 
 ## La siguiente estrella por conseguir, o null si no queda ninguna (o está desactivado).

@@ -277,7 +277,9 @@ Referencias de género: Project Hospital y Prison Architect.
   ventana. **Es opcional**: `GameState.new(...)` usa `StarLevels.disabled()` (nada bloqueado, sin
   metas ni premios; `is_unlocked` siempre true) como **8.º parámetro** y `new_hotel_game()` usa
   `StarLevels.load_default()`. **Bloqueo**: con el progreso activo, `GameState` pone
-  `BuildCommands.stars_provider = stars.get_stars` y `BuildCommands.placement_problem` devuelve
+  `BuildCommands.stars_provider = stars.unlocked_stars` (las que tiene o, con todas las del
+  catálogo, 5: un catálogo más corto o vacío no deja nada bloqueado para siempre; lo mismo
+  `is_unlocked`) y `BuildCommands.placement_problem` devuelve
   `FurniturePlacement.Problem.LOCKED` (al final del enum; `FurniturePlacement.check` no lo devuelve)
   **antes** que las demás reglas si el mueble pide más estrellas, así que ni la tienda ni el inventario
   ni la API se lo saltan (lo colocado no se toca; quitar y vender sigue igual); la vista previa dice
@@ -433,7 +435,9 @@ Referencias de género: Project Hospital y Prison Architect.
   todo el libro para el mejor día y `recognize_existing()` reconoce en cascada las que ya cumple,
   **sin premios ni señales**; si reconoce alguna, `LoadResult.warnings` empieza con
   «Partida de una versión anterior: se le reconocen N estrella(s)»,
-  `SaveGame.STARS_MIGRATION_WARNING_FORMAT`) y rellena con un 0 los días del libro de 8 categorías
+  `SaveGame.STARS_MIGRATION_WARNING_FORMAT`; el aviso de carga muestra los dos primeros avisos,
+  `SaveSlotTexts.load_warnings_text`, también al cargar desde la pantalla de inicio, que se los pasa a
+  `HotelGame.initial_notice`) y rellena con un 0 los días del libro de 8 categorías
   (`_pad_ledger_days(datos, tamaño_anterior)`: 6 desde la 2, 8 desde la 5; otro tamaño se rechaza).
   **Orden de restauración**: el mapa (con sus muebles) antes que piezas colocadas, habitaciones e
   inventario; `cleanliness` y `piles` antes que `staff` (la reconstrucción del tablón las necesita). Un tipo de empleado que ya no existe es un

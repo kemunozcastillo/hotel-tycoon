@@ -40,3 +40,9 @@ static func file_date(unix_time: int, utc_offset_minutes: int = 0) -> String:
 ## Desfase de la hora local del sistema, en minutos.
 static func local_utc_offset() -> int:
 	return int(Time.get_time_zone_from_system().get("bias", 0))
+
+
+## Los avisos de una partida cargada, para el aviso de carga: los dos primeros, separados por «; »
+## (así el de los muebles no tapa el de las estrellas). Vacío si no hay ninguno.
+static func load_warnings_text(warnings: Array[String]) -> String:
+	return "; ".join(PackedStringArray(warnings.slice(0, 2)))

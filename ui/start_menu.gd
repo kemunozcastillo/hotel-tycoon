@@ -108,15 +108,18 @@ func load_and_play(slot: StringName) -> bool:
 		refresh()
 		return false
 	# El autoguardado no es de ninguna ranura: F5 pedirá elegir una.
-	_enter_game(&"" if slot == SaveGame.AUTO_SLOT else slot, result.state)
+	# Los avisos de la carga (partida de una versión anterior...) se ven al entrar en la partida.
+	_enter_game(&"" if slot == SaveGame.AUTO_SLOT else slot, result.state,
+			SaveSlotTexts.load_warnings_text(result.warnings))
 	return true
 
 
-func _enter_game(slot: StringName, loaded_state: GameState) -> void:
+func _enter_game(slot: StringName, loaded_state: GameState, notice: String = "") -> void:
 	var game: HotelGame = (load(GAME_SCENE_PATH) as PackedScene).instantiate() as HotelGame
 	game.save_directory = save_directory
 	game.current_slot = slot
 	game.initial_state = loaded_state
+	game.initial_notice = notice
 	get_tree().change_scene_to_node(game)
 
 

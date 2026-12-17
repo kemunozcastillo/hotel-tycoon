@@ -107,7 +107,7 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 		star_levels.check_catalogs(room_types, staff_rules)
 	stars = StarProgress.new(star_levels, rooms, guests, staff, reputation, ledger, clock, grid, guest_rules)
 	if stars.enabled:
-		build.stars_provider = stars.get_stars
+		build.stars_provider = stars.unlocked_stars
 
 
 ## Una partida nueva del juego real: mapa de tamaño normal con el exterior trazado (calle, acera y

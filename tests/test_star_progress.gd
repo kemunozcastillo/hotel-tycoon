@@ -277,3 +277,19 @@ func test_game_state_checks_the_catalogs() -> void:
 	var state := GameState.new(HotelFixture.MAP_SIZE, null, null, null, null, null, null, levels)
 	assert_eq(state.stars.max_stars(), 0)
 	assert_eq(levels.warnings.size(), 2)
+
+
+func test_a_shorter_catalog_does_not_lock_furniture_forever() -> void:
+	var state := GameState.new(HotelFixture.MAP_SIZE, null, null, null, null, null, null, _levels('''[
+		{"name": "A", "reward": 0, "goals": [{"kind": "guests_served", "target": 1}]}]'''))
+	state.build.fill_rect_floor(Rect2i(Vector2i.ZERO, HotelFixture.MAP_SIZE), 0)
+	var sofa: FurnitureType = state.furniture.get_type(&"sofa")
+	assert_false(state.stars.is_unlocked(4), "sin la única estrella, bloqueado")
+	assert_eq(state.build.placement_problem(sofa, Vector2i(5, 5), 0, 0), FurniturePlacement.Problem.LOCKED)
+	state.guests.total_left_happy = 1
+	state.tick(0.0)
+	assert_true(state.stars.is_complete())
+	assert_true(state.stars.is_unlocked(4), "con todas las estrellas del catálogo, todo desbloqueado")
+	assert_eq(state.build.placement_problem(sofa, Vector2i(5, 5), 0, 0), FurniturePlacement.Problem.NONE)
+	var empty := GameState.new(HotelFixture.MAP_SIZE, null, null, null, null, null, null, StarLevels.parse("{ roto"))
+	assert_true(empty.stars.is_unlocked(5), "un catálogo vacío no bloquea nada")

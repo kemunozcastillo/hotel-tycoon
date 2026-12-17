@@ -106,3 +106,10 @@ func test_slot_texts() -> void:
 	assert_eq(SaveSlotTexts.continue_text(saved), "Continuar — Autoguardado · Día 3 14:05")
 	assert_eq(SaveSlotTexts.continue_text(null), "Continuar")
 	assert_eq(SaveSlotTexts.continue_text(empty), "Continuar")
+
+
+func test_load_warnings_text() -> void:
+	assert_eq(SaveSlotTexts.load_warnings_text([] as Array[String]), "")
+	assert_eq(SaveSlotTexts.load_warnings_text(["a"] as Array[String]), "a")
+	assert_eq(SaveSlotTexts.load_warnings_text(["a", "b", "c"] as Array[String]), "a; b",
+			"los dos primeros: el de los muebles no tapa el de las estrellas")

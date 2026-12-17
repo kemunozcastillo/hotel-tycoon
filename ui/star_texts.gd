@@ -54,7 +54,9 @@ static func goal_text(goal: StarGoal, value: float, room_types: RoomTypeCatalog,
 		StarGoal.Kind.GUESTS_SERVED:
 			return "%s: %s" % [_label(goal, "Huéspedes atendidos"), counts]
 		StarGoal.Kind.REPUTATION:
-			return "%s: %s / %s" % [_label(goal, "Reputación"), _decimal(value), _decimal(goal.target)]
+			# El valor medido se trunca (no se redondea): 5,46 no debe parecer 5,5 cumplido.
+			return "%s: %s / %s" % [_label(goal, "Reputación"), _decimal(floorf(value * 10.0) / 10.0),
+					_decimal(goal.target)]
 		StarGoal.Kind.DAY_INCOME:
 			return "%s: %s / %s" % [_label(goal, "Mejor día de ingresos"), MoneyTexts.format(floori(value)),
 					MoneyTexts.format(floori(goal.target))]

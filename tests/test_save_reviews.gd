@@ -75,7 +75,7 @@ func _guest_rows(data: Dictionary) -> Array:
 func test_a_game_with_needs_and_reviews_round_trips() -> void:
 	var state := _needs_hotel()
 	var first: String = _text(state)
-	assert_eq(SaveGame.serialize(state)["version"], 6)
+	assert_eq(SaveGame.serialize(state)["version"], SaveGame.VERSION)
 	var loaded: GameState = _reload(state)
 	assert_true(loaded != null)
 	assert_true(_text(loaded) == first, _first_line_diff(first, _text(loaded)))

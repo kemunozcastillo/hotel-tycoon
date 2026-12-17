@@ -12,6 +12,8 @@ const MONEY_ROW_HEIGHT: float = 30.0 # la fila del saldo, entre el reloj y el re
 const MONEY_ROW_SEPARATION: int = 8
 ## Cuánto dura el aviso de una estrella ganada.
 const STAR_NOTICE_SECONDS: float = 6.0
+## Cuánto dura el aviso de una partida cargada con avisos.
+const LOAD_NOTICE_SECONDS: float = 8.0
 
 var state: GameState
 var level_view: LevelView
@@ -55,6 +57,8 @@ var _autosave_day: int = 0
 var current_slot: StringName = SaveGame.MANUAL_SLOT
 ## Estado con el que empezar (lo pone la pantalla de inicio al cargar una partida); null = nueva.
 var initial_state: GameState = null
+## Aviso que mostrar al empezar (los avisos de la partida cargada desde la pantalla de inicio).
+var initial_notice: String = ""
 var pause_menu: PauseMenu
 
 
@@ -67,6 +71,9 @@ func _ready() -> void:
 	# En una partida nueva el panel de metas empieza abierto: es la guía de primeros pasos.
 	if new_game and state.stars.enabled:
 		stars_panel.set_open(true)
+	if not initial_notice.is_empty():
+		notice_label.show_notice("Partida cargada (%s)" % initial_notice, LOAD_NOTICE_SECONDS)
+		initial_notice = ""
 
 
 ## Crea todo lo visual (y sus conexiones) a partir de `state`. Se llama al empezar y al cargar una
@@ -298,7 +305,7 @@ func load_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
 	level_view.set_wall_mode(wall_mode)
 	var message: String = "Partida cargada" if slot == SaveGame.MANUAL_SLOT else "Autoguardado cargado"
 	if not result.warnings.is_empty():
-		message += " (%s)" % result.warnings[0]
+		message += " (%s)" % SaveSlotTexts.load_warnings_text(result.warnings)
 	notice_label.show_notice(message)
 	return true
 

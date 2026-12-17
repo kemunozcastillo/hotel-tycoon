@@ -12,6 +12,11 @@ const ZOOM_STEP: float = 1.15
 var bounds: Rect2 = Rect2()
 var _has_bounds: bool = false
 var _dragging: bool = false
+## Escala de la interfaz (`DisplaySettings.ui_scale`): la ventana agranda todo lo dibujado por ese
+## factor, así que la cámara divide su zoom por él para que el mapa se vea igual de grande.
+var ui_scale: float = 1.0
+## Multiplica la velocidad del desplazamiento con el teclado (`DisplaySettings.camera_speed`).
+var speed_factor: float = 1.0
 
 
 ## Limita el movimiento al rectángulo dado (coordenadas del mundo).
@@ -32,7 +37,7 @@ func _process(delta: float) -> void:
 	if Input.is_physical_key_pressed(KEY_D) or Input.is_physical_key_pressed(KEY_RIGHT):
 		direction.x += 1.0
 	if direction != Vector2.ZERO:
-		pan_screen(direction.normalized() * MOVE_SPEED * delta)
+		pan_screen(direction.normalized() * move_speed() * delta)
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -51,6 +56,23 @@ func _unhandled_input(event: InputEvent) -> void:
 		pan_screen(-(event as InputEventMouseMotion).relative)
 
 
+## Píxeles de pantalla por segundo al mover con el teclado.
+func move_speed() -> float:
+	return MOVE_SPEED * speed_factor
+
+
+## El zoom que eligió el jugador (sin la compensación de la escala de la interfaz).
+func get_player_zoom() -> float:
+	return zoom.x * ui_scale
+
+
+## Cambia la escala de la interfaz conservando el zoom del jugador (el mapa se ve igual).
+func set_ui_scale(scale: float) -> void:
+	var player: float = get_player_zoom()
+	ui_scale = maxf(scale, 0.01)
+	zoom = Vector2.ONE * (player / ui_scale)
+
+
 ## Mueve la cámara un desplazamiento expresado en píxeles de pantalla.
 func pan_screen(screen_delta: Vector2) -> void:
 	position = _clamped(position + screen_delta / zoom.x)
@@ -58,7 +80,8 @@ func pan_screen(screen_delta: Vector2) -> void:
 
 ## Multiplica el zoom por `factor` manteniendo fijo el punto del mundo bajo `screen_pos`.
 func zoom_at(factor: float, screen_pos: Vector2, viewport_size: Vector2) -> void:
-	var new_zoom: float = clampf(zoom.x * factor, ZOOM_MIN, ZOOM_MAX)
+	# Los límites son del zoom del jugador; el de la cámara lleva la compensación de la escala.
+	var new_zoom: float = clampf(get_player_zoom() * factor, ZOOM_MIN, ZOOM_MAX) / ui_scale
 	if is_equal_approx(new_zoom, zoom.x):
 		return
 	var from_center: Vector2 = screen_pos - viewport_size * 0.5

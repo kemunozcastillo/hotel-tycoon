@@ -38,6 +38,18 @@ var _inventory: Inventory
 var _pieces: PlacedPieces
 ## El id del último mueble que colocó `_apply_to_grid` (para marcarlo como usado).
 var _last_placed_id: int = 0
+## El historial para deshacer y rehacer (no se guarda en la partida).
+var history: BuildHistory = BuildHistory.new()
+# Grupos abiertos (`begin_group`) y el registro que se va llenando mientras dura el grupo.
+var _group_depth: int = 0
+var _open_record: BuildHistory.BuildRecord = null
+# Quién ejecuta: una orden normal, deshacer o rehacer (decide a qué pila va el registro).
+enum _Replay { NONE, UNDO, REDO }
+var _replay: _Replay = _Replay.NONE
+## `func() -> Array[Dictionary]`: las habitaciones con tipo (`{level, cells, type_id}`) antes de una
+## orden, para que deshacer y rehacer devuelvan el tipo a las que lo pierdan. Lo conecta GameState;
+## vacío = no se anotan.
+var typed_rooms_provider: Callable = Callable()
 
 
 func _init(grid: GridMap2D, rules: EconomyRules, ledger: Ledger, inventory: Inventory, pieces: PlacedPieces) -> void:
@@ -139,11 +151,15 @@ func is_elevator_unlocked(type: ElevatorType) -> bool:
 func plan_place_elevator(type: ElevatorType, cell: Vector2i, rotation: int, level: int) -> Array[BuildOp]:
 	if elevator_problem(type, cell, rotation, level) != ElevatorPlacement.Problem.NONE:
 		return []
+	return _single(_raw_elevator_op(type, cell, rotation, level))
+
+
+func _raw_elevator_op(type: ElevatorType, cell: Vector2i, rotation: int, level: int) -> BuildOp:
 	var op := _elevator_op(cell, level)
 	op.elevator_type = type
 	op.elevator_rotation = posmod(rotation, 4)
 	op.extra_cost = 0 if _rules.furniture_free else type.price_per_level
-	return _single(op)
+	return op
 
 
 func plan_remove_elevator(cell: Vector2i, level: int) -> Array[BuildOp]:
@@ -261,6 +277,10 @@ func demolish_room(rect: Rect2i, level: int) -> int:
 func plan_place_furniture(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> Array[BuildOp]:
 	if placement_problem(type, origin, rotation, level) != FurniturePlacement.Problem.NONE:
 		return []
+	return _single(_raw_furniture_op(type, origin, rotation, level))
+
+
+func _raw_furniture_op(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> BuildOp:
 	var op := BuildOp.new()
 	op.level = level
 	op.is_floor = false
@@ -269,7 +289,7 @@ func plan_place_furniture(type: FurnitureType, origin: Vector2i, rotation: int, 
 	op.origin = origin
 	op.rotation = posmod(rotation, 4)
 	op.needed_kind = _inventory.kinds.furniture_kind(type)
-	return _single(op)
+	return op
 
 
 func plan_remove_furniture(id: int) -> Array[BuildOp]:
@@ -366,7 +386,7 @@ func plan_demolish_room(rect: Rect2i, level: int) -> Array[BuildOp]:
 ## la única llamada a `BuildQuote.evaluate`: la vista previa y `execute` usan este mismo cálculo.
 func quote(ops: Array[BuildOp]) -> BuildQuote:
 	_plan_piles(ops)
-	return BuildQuote.evaluate(ops, _inventory, _inventory.kinds, _ledger.balance, pile_sink == null)
+	return BuildQuote.evaluate(ops, _inventory, _inventory.kinds, _ledger.balance, pile_sink == null, piles)
 
 
 ## Ejecuta una lista entera o nada. Devuelve cuántas operaciones se hicieron (0 si no había nada que
@@ -391,26 +411,44 @@ func execute(ops: Array[BuildOp]) -> int:
 	var capacity: int = _inventory.get_capacity()
 	# Lo que ocupa sitio (inventario y lo que está en camino), llevado a mano como en el presupuesto.
 	var occupied: int = _inventory.occupied_items()
+	var record: BuildHistory.BuildRecord = _open_record
+	if record == null:
+		record = _new_record()
 	for op in ops:
+		var piled: bool = false
 		# 1. Se retira la pieza antigua: se guarda (en el inventario o, con personal, en un montón)
 		# o se vende.
-		if op.freed_kind >= 0:
+		if op.freed_kind >= 0 and op.disposal == BuildOp.Disposal.RESTOCK:
+			# Deshacer: vuelve directa al inventario de donde salió (sin montón), o se vende si no cabe.
+			if capacity > occupied:
+				occupied += 1
+				_inventory.add(op.freed_kind, op.freed_condition)
+			else:
+				earned += _inventory.kinds.sale_value(op.freed_kind, op.freed_condition)
+				sold[op.freed_kind] += 1
+		elif op.freed_kind >= 0:
 			var freed: int = op.freed_kind
-			if _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied \
+			if op.disposal == BuildOp.Disposal.BY_MODE \
+					and _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied \
 					and (pile_sink == null or op.can_pile):
 				occupied += 1
 				if pile_sink != null:
 					pile_sink.add(op.pile_cell, op.level, freed, op.freed_condition)
+					piled = true
 				else:
 					_inventory.add(freed, op.freed_condition)
 			else:
 				earned += _inventory.kinds.sale_value(freed, op.freed_condition)
 				sold[freed] += 1
-		# 2. Se toma la pieza nueva: del inventario si queda, si no se compra.
+		# 2. Se toma la pieza nueva: del montón indicado (deshacer), del inventario si queda, si no se
+		# compra.
 		var taken: int = -1
 		if op.needed_kind >= 0:
 			var needed: int = op.needed_kind
-			taken = _inventory.take_for_building(needed)
+			if op.take_pile and piles != null:
+				taken = piles.take_kind(op.take_pile_cell, op.level, needed)
+			if taken < 0:
+				taken = _inventory.take_for_building(needed)
 			if taken < 0:
 				spent += _inventory.kinds.price_of(needed)
 				bought[needed] += 1
@@ -423,17 +461,306 @@ func execute(ops: Array[BuildOp]) -> int:
 		if op.extra_income > 0:
 			earned += op.extra_income
 			extra_earned[op.extra_label] = true
-		# 4. Se cambia el mapa.
+		# 4. Se cambia el mapa (anotando antes cómo estaba, para deshacer).
+		var change: BuildHistory.BuildChange = _change_before(op)
 		if not _apply_to_grid(op):
 			continue
 		done += 1
+		change.from_stock = taken >= 0
+		change.piled = piled
+		change.pile_cell = op.pile_cell
+		change.extra_cost = op.extra_cost
+		record.changes.append(change)
 		# 5. Una pieza de segunda mano sigue siéndolo.
 		if taken == BuildItem.Condition.USED:
 			_mark_used(op)
 
 	_ledger.record(Ledger.Category.BUILD, -spent, "Construcción: %s" % _describe(bought, extra_spent))
 	_ledger.record(Ledger.Category.SALE, earned, "Venta de piezas: %s" % _describe(sold, extra_earned))
+	if _open_record == null:
+		_finish_record(record)
 	return done
+
+
+# --- Historial ---------------------------------------------------------------------------------
+
+## Junta en un solo registro del historial todo lo que se ejecute hasta el `end_group` que lo cierra
+## (un trazo de pincel es un paso de deshacer). Se pueden anidar.
+func begin_group() -> void:
+	_group_depth += 1
+	if _group_depth == 1:
+		_open_record = _new_record()
+
+
+func end_group() -> void:
+	if _group_depth == 0:
+		return
+	_group_depth -= 1
+	if _group_depth == 0:
+		var record: BuildHistory.BuildRecord = _open_record
+		_open_record = null
+		_finish_record(record)
+
+
+func is_grouping() -> bool:
+	return _group_depth > 0
+
+
+## Un registro nuevo con la foto de las habitaciones con tipo de antes de la orden.
+func _new_record() -> BuildHistory.BuildRecord:
+	var record := BuildHistory.BuildRecord.new()
+	if not typed_rooms_provider.is_null():
+		record.room_types = typed_rooms_provider.call()
+	return record
+
+
+## Apila un registro con cambios en la pila que toca según quién ejecutó la orden. Antes se queda solo
+## con las habitaciones con tipo que tocó la orden.
+func _finish_record(record: BuildHistory.BuildRecord) -> void:
+	if record == null or record.is_empty():
+		return
+	_keep_touched_rooms(record)
+	match _replay:
+		_Replay.NONE:
+			history.push_undo(record, true)
+		_Replay.UNDO:
+			history.push_redo(record)
+		_Replay.REDO:
+			history.push_undo(record, false)
+
+
+## Quita de `record.room_types` las habitaciones que no tienen ninguna celda tocada por sus cambios.
+func _keep_touched_rooms(record: BuildHistory.BuildRecord) -> void:
+	if record.room_types.is_empty():
+		return
+	var touched: Dictionary = {} # Vector3i -> true
+	for change: BuildHistory.BuildChange in record.changes:
+		var cells: Array[Vector2i] = []
+		match change.kind:
+			BuildHistory.BuildChange.Kind.FLOOR, BuildHistory.BuildChange.Kind.ELEVATOR:
+				cells.append(change.cell)
+			BuildHistory.BuildChange.Kind.EDGE:
+				cells = change.edge.cells()
+			BuildHistory.BuildChange.Kind.FURNITURE:
+				cells = change.furniture_type.footprint(change.origin, change.rotation)
+		for cell: Vector2i in cells:
+			touched[_cell_key(cell, change.level)] = true
+	var kept: Array[Dictionary] = []
+	for entry: Dictionary in record.room_types:
+		for cell: Vector2i in entry["cells"]:
+			if touched.has(_cell_key(cell, int(entry["level"]))):
+				kept.append(entry)
+				break
+	record.room_types = kept
+
+
+## El cambio que va a hacer `op`, con el estado del mapa de antes de aplicarla.
+func _change_before(op: BuildOp) -> BuildHistory.BuildChange:
+	var change := BuildHistory.BuildChange.new()
+	change.level = op.level
+	if op.is_elevator:
+		change.kind = BuildHistory.BuildChange.Kind.ELEVATOR
+		change.cell = op.cell
+		change.elevator_type = op.elevator_type
+		change.rotation = op.elevator_rotation
+		change.placed = not op.removes_elevator
+	elif op.is_furniture:
+		change.kind = BuildHistory.BuildChange.Kind.FURNITURE
+		change.furniture_type = op.furniture_type
+		change.origin = op.origin
+		change.rotation = op.rotation
+		change.placed = op.furniture_id == 0
+	elif op.is_floor:
+		change.kind = BuildHistory.BuildChange.Kind.FLOOR
+		change.cell = op.cell
+		change.floor_before = _grid.get_floor_type(op.cell, op.level)
+		change.floor_after = op.new_floor
+	else:
+		change.kind = BuildHistory.BuildChange.Kind.EDGE
+		change.edge = op.edge
+		change.edge_before = _grid.get_edge_type(op.edge, op.level)
+		change.edge_after = op.new_edge
+	return change
+
+
+# --- Deshacer y rehacer ------------------------------------------------------------------------
+
+## Lo que pasó al deshacer o rehacer (o lo que pasaría, con `preview_undo` / `preview_redo`).
+class UndoResult:
+	extends RefCounted
+	var done: bool = false
+	## Por qué no se hizo (vacío si se hizo).
+	var reason: String = ""
+	## Dinero que entra (positivo) o sale (negativo).
+	var net_money: int = 0
+	## Lo que se deshace o rehace («12 suelos, 4 paredes»).
+	var description: String = ""
+	## El registro que se aplicó (sus `room_types` los restaura GameState).
+	var record: BuildHistory.BuildRecord = null
+
+
+const REASON_NOTHING_TO_UNDO: String = "Nada que deshacer"
+const REASON_NOTHING_TO_REDO: String = "Nada que rehacer"
+const REASON_MAP_CHANGED: String = "El mapa ha cambiado"
+const REASON_PILE: String = "Hay un montón en medio"
+const REASON_FUNDS: String = "No hay dinero suficiente"
+const REASON_BUSY: String = "Termina antes lo que estás construyendo"
+
+
+## Deshace la última orden: la contraria, pasando por el presupuesto y la ejecución de siempre. Lo
+## que la orden puso vuelve a su origen (lo comprado se vende a su valor; lo que salió del
+## inventario o de un montón vuelve al inventario); lo que quitó se vuelve a poner pagando como
+## siempre (primero con la pieza del montón que dejó, si sigue allí). Si el mapa ya no está como lo
+## dejó la orden, o no hay dinero, no se hace nada y el registro se queda.
+func undo() -> UndoResult:
+	return _replay_record(true, false)
+
+
+## Rehace la última orden deshecha (con el modo «Al quitar» de siempre).
+func redo() -> UndoResult:
+	return _replay_record(false, false)
+
+
+## Lo que haría `undo()` (dinero y descripción), sin cambiar nada.
+func preview_undo() -> UndoResult:
+	return _replay_record(true, true)
+
+
+func preview_redo() -> UndoResult:
+	return _replay_record(false, true)
+
+
+func _replay_record(undoing: bool, preview_only: bool) -> UndoResult:
+	var result := UndoResult.new()
+	var record: BuildHistory.BuildRecord = history.peek_undo() if undoing else history.peek_redo()
+	if record == null:
+		result.reason = REASON_NOTHING_TO_UNDO if undoing else REASON_NOTHING_TO_REDO
+		return result
+	result.record = record
+	result.description = record.describe(_inventory.kinds)
+	if is_grouping():
+		result.reason = REASON_BUSY
+		return result
+	var reason: Array[String] = [""]
+	var ops: Array[BuildOp] = _plan_inverse(record, undoing, reason)
+	if not reason[0].is_empty():
+		result.reason = reason[0]
+		return result
+	if preview_only:
+		var budget: BuildQuote = quote(ops)
+		result.net_money = budget.net_money()
+		result.done = budget.affordable
+		if not budget.affordable:
+			result.reason = REASON_FUNDS
+		return result
+	var before: int = _ledger.balance
+	_replay = _Replay.UNDO if undoing else _Replay.REDO
+	var done: int = execute(ops)
+	_replay = _Replay.NONE
+	if done == 0:
+		result.reason = REASON_FUNDS
+		return result
+	if undoing:
+		history.pop_undo()
+	else:
+		history.pop_redo()
+	result.done = true
+	result.net_money = _ledger.balance - before
+	return result
+
+
+## Las operaciones contrarias de un registro, de su último cambio al primero. Si algo no encaja con
+## el mapa actual devuelve una lista vacía y deja el motivo en `reason[0]`. Al deshacer, lo que se
+## retira vuelve a su origen (`RESTOCK` o `SELL`) y se devuelve la excavación; al rehacer, lo retirado
+## sigue el modo «Al quitar».
+func _plan_inverse(record: BuildHistory.BuildRecord, undoing: bool, reason: Array[String]) -> Array[BuildOp]:
+	var ops: Array[BuildOp] = []
+	# Estado previsto de suelos y aristas tras las contrarias ya planificadas (por si un registro
+	# toca dos veces lo mismo): clave -> tipo.
+	var floors: Dictionary = {}
+	var edges: Dictionary = {}
+	# Montones de los que la propia orden recoge piezas: no estorban a lo que se vuelve a poner.
+	var own_piles: Dictionary = {}
+	for change: BuildHistory.BuildChange in record.changes:
+		if change.piled:
+			own_piles[_cell_key(change.pile_cell, change.level)] = true
+	for i in range(record.changes.size() - 1, -1, -1):
+		var change: BuildHistory.BuildChange = record.changes[i]
+		var op: BuildOp = null
+		match change.kind:
+			BuildHistory.BuildChange.Kind.FLOOR:
+				var key: Vector3i = _cell_key(change.cell, change.level)
+				var current: int = int(floors.get(key, _grid.get_floor_type(change.cell, change.level)))
+				if current != change.floor_after:
+					reason[0] = REASON_MAP_CHANGED
+					return []
+				floors[key] = change.floor_before
+				op = _raw_floor_op(change.cell, change.level, change.floor_before)
+				if undoing and change.extra_cost > 0 and change.floor_before == CellTypes.FloorType.NONE:
+					op.extra_income = change.extra_cost # se devuelve la excavación
+					op.extra_label = "excavación"
+			BuildHistory.BuildChange.Kind.EDGE:
+				var edge_key: String = "%d:%s" % [change.level, str(change.edge)]
+				var current_edge: int = int(edges.get(edge_key, _grid.get_edge_type(change.edge, change.level)))
+				if current_edge != change.edge_after:
+					reason[0] = REASON_MAP_CHANGED
+					return []
+				edges[edge_key] = change.edge_before
+				op = _raw_edge_op(change.edge, change.level, change.edge_before)
+			BuildHistory.BuildChange.Kind.FURNITURE:
+				op = _inverse_furniture_op(change, own_piles, reason)
+			BuildHistory.BuildChange.Kind.ELEVATOR:
+				op = _inverse_elevator_op(change, reason)
+		if not reason[0].is_empty():
+			return []
+		if op == null:
+			reason[0] = REASON_MAP_CHANGED
+			return []
+		if undoing and op.freed_kind >= 0 and not op.is_elevator:
+			op.disposal = BuildOp.Disposal.RESTOCK if change.from_stock else BuildOp.Disposal.SELL
+		if change.piled and op.needed_kind >= 0:
+			op.take_pile = true
+			op.take_pile_cell = change.pile_cell
+		ops.append(op)
+	return ops
+
+
+func _inverse_furniture_op(change: BuildHistory.BuildChange, own_piles: Dictionary,
+		reason: Array[String]) -> BuildOp:
+	var type: FurnitureType = change.furniture_type
+	var rotation: int = posmod(change.rotation, 4)
+	if change.placed:
+		var item: PlacedFurniture = _grid.get_furniture_at(change.origin, change.level)
+		if item == null or item.type != type or item.origin != change.origin or item.rotation != rotation:
+			return null
+		return _furniture_removal_op(item)
+	# Volver a poner un mueble quitado: su sitio debe estar libre (sin mueble ni montón ajeno).
+	var cells: Array[Vector2i] = type.footprint(change.origin, rotation)
+	var levels: Array[int] = [change.level]
+	if type.has_climb:
+		levels.append(change.level + 1)
+	for level: int in levels:
+		for cell: Vector2i in cells:
+			if _grid.get_furniture_at(cell, level) != null:
+				return null
+			if piles != null and piles.count_at(cell, level) > 0 and not own_piles.has(_cell_key(cell, level)):
+				reason[0] = REASON_PILE
+				return null
+	return _raw_furniture_op(type, change.origin, rotation, change.level)
+
+
+func _inverse_elevator_op(change: BuildHistory.BuildChange, reason: Array[String]) -> BuildOp:
+	var current: Elevator = _grid.get_elevator_at(change.cell, change.level)
+	if change.placed:
+		if current == null or current.type != change.elevator_type:
+			return null
+		return _elevator_removal_op(change.cell, change.level)
+	if current != null:
+		return null
+	if piles != null and piles.count_at(change.cell, change.level) > 0:
+		reason[0] = REASON_PILE
+		return null
+	return _raw_elevator_op(change.elevator_type, change.cell, change.rotation, change.level)
 
 
 # --- Interno ---------------------------------------------------------------------------------
@@ -448,6 +775,13 @@ func _floor_op(cell: Vector2i, level: int, type: CellTypes.FloorType) -> BuildOp
 		return null # calle, acera, sin apoyo...: no se construye (quitar lo que hubiera sí se puede)
 	if type == CellTypes.FloorType.NONE and _grid.supports_above(cell, level):
 		return null # sostiene el suelo de la planta de encima
+	return _raw_floor_op(cell, level, type)
+
+
+## La operación de poner `type` en el suelo de `cell` sin comprobar si se puede (deshacer: el
+## registro dice cómo estaba y la orden contraria lo deja así).
+func _raw_floor_op(cell: Vector2i, level: int, type: CellTypes.FloorType) -> BuildOp:
+	var old: CellTypes.FloorType = _grid.get_floor_type(cell, level)
 	var op := BuildOp.new()
 	op.level = level
 	op.is_floor = true
@@ -474,6 +808,12 @@ func _edge_op(edge: Edge, level: int, type: CellTypes.EdgeType) -> BuildOp:
 		return null
 	if type != CellTypes.EdgeType.NONE and _splits_furniture(edge, level):
 		return null # no se pone una pared entre dos celdas de un mismo mueble
+	return _raw_edge_op(edge, level, type)
+
+
+## La operación de poner `type` en la arista sin comprobar si se puede (ver `_raw_floor_op`).
+func _raw_edge_op(edge: Edge, level: int, type: CellTypes.EdgeType) -> BuildOp:
+	var old: CellTypes.EdgeType = _grid.get_edge_type(edge, level)
 	var op := BuildOp.new()
 	op.level = level
 	op.is_floor = false

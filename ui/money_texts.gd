@@ -144,6 +144,13 @@ static func day_lines(ledger: Ledger, day: int) -> String:
 
 ## Informe de finanzas en BBCode: saldo, hoy, últimos días y movimientos recientes.
 static func finance_report(ledger: Ledger, today: int, total_minutes: float) -> String:
+	var columns: PackedStringArray = finance_report_columns(ledger, today, total_minutes)
+	return columns[0] + "\n" + columns[1]
+
+
+## El informe en dos columnas, para el panel (así cabe entre la barra y la fila de abajo): el saldo,
+## hoy y los últimos días a la izquierda; los movimientos recientes a la derecha.
+static func finance_report_columns(ledger: Ledger, today: int, _total_minutes: float) -> PackedStringArray:
 	var text: String = "[b]Finanzas[/b]   Saldo: %s\n\n" % _colored(ledger.balance, false)
 	text += "[b]Hoy[/b] (día %d)\n" % today
 	text += day_lines(ledger, today)
@@ -155,13 +162,13 @@ static func finance_report(ledger: Ledger, today: int, total_minutes: float) -> 
 		text += "  Día %d:  %s  /  %s  =  %s\n" % [
 			day, signed(ledger.get_day_income(day)), "-" + format(ledger.get_day_expenses(day)), _colored(ledger.get_day_net(day))]
 
-	text += "\n[b]Movimientos recientes[/b]\n"
+	var movements: String = "[b]Movimientos recientes[/b]\n"
 	var recent: Array[Dictionary] = ledger.get_recent(REPORT_TRANSACTIONS)
 	if recent.is_empty():
-		text += "  Ninguno\n"
+		movements += "  Ninguno\n"
 	for transaction: Dictionary in recent:
-		text += "  %s  %s  %s\n" % [clock_text(transaction["minute"]), _colored(transaction["amount"]), transaction["note"]]
-	return text
+		movements += "  %s  %s  %s\n" % [clock_text(transaction["minute"]), _colored(transaction["amount"]), transaction["note"]]
+	return PackedStringArray([text, movements])
 
 
 ## Importe con signo y color (verde si entra, rojo si sale). Con `with_sign` false no pone "+".

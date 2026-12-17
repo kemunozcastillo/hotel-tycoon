@@ -1,33 +1,24 @@
 class_name RemovalModeBar
 extends PanelContainer
 ## Selector de qué se hace con lo que se quita: Vender (se recupera su valor) o Guardar (va al
-## inventario). Centrado abajo, encima del selector de paredes. Solo emite el modo elegido.
+## inventario). En la fila de abajo (`BottomBar`). Solo emite el modo elegido.
 
 ## El jugador eligió un modo.
 signal mode_selected(mode: Inventory.RemovalMode)
 
-const MARGIN: float = 8.0
-## Separación del borde de abajo: deja sitio al selector de paredes.
-const BOTTOM_OFFSET: float = 54.0
 
 var _buttons: Dictionary = {} # Inventory.RemovalMode -> Button
 
 
 func setup(initial_mode: Inventory.RemovalMode) -> void:
-	anchor_left = 0.5
-	anchor_right = 0.5
-	anchor_top = 1.0
-	anchor_bottom = 1.0
-	offset_top = -BOTTOM_OFFSET
-	offset_bottom = -BOTTOM_OFFSET
-	grow_horizontal = Control.GROW_DIRECTION_BOTH
-	grow_vertical = Control.GROW_DIRECTION_BEGIN
+	add_theme_stylebox_override("panel", MenuStyle.hud_panel())
 
+	tooltip_text = "Qué se hace con lo que quitas [V] alterna"
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	add_child(box)
 	var label := Label.new()
-	label.text = "Al quitar (V):"
+	label.text = "Al quitar:"
 	label.modulate = Color(1, 1, 1, 0.75)
 	box.add_child(label)
 

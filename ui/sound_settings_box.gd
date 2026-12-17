@@ -22,6 +22,7 @@ func setup(settings: AudioSettings) -> void:
 	_mute_check = CheckBox.new()
 	_mute_check.text = "Silencio"
 	_mute_check.focus_mode = Control.FOCUS_NONE
+	MenuStyle.style_check_box(_mute_check)
 	_mute_check.set_pressed_no_signal(settings.muted)
 	add_child(_mute_check)
 	_music_slider.value_changed.connect(_on_music_changed)

@@ -5,6 +5,7 @@ extends PanelContainer
 const PANEL_WIDTH: float = 300.0
 const MARGIN: float = 8.0
 
+var _throttle := RefreshThrottle.new()
 var _registry: AgentRegistry
 var _guests: GuestRegistry
 var _staff: StaffRegistry
@@ -26,8 +27,9 @@ func setup(registry: AgentRegistry, guests: GuestRegistry, staff: StaffRegistry,
 	anchor_bottom = 1.0
 	offset_left = -PANEL_WIDTH - MARGIN
 	offset_right = -MARGIN
-	offset_top = -MARGIN
-	offset_bottom = -MARGIN
+	# Por encima de la fila de abajo (Planta, Al quitar, Paredes).
+	offset_top = -MARGIN - MenuStyle.BOTTOM_BAR_HEIGHT
+	offset_bottom = -MARGIN - MenuStyle.BOTTOM_BAR_HEIGHT
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 	_label = Label.new()
@@ -37,6 +39,9 @@ func setup(registry: AgentRegistry, guests: GuestRegistry, staff: StaffRegistry,
 	_label.custom_minimum_size = Vector2(PANEL_WIDTH - 24.0, 0.0)
 	add_child(_label)
 	registry.agent_state_changed.connect(_on_agent_changed)
+	# El estado del huésped o del empleado cambia sin que cambie el de su agente (check-in, alojarse).
+	guests.guest_state_changed.connect(func(guest: Guest) -> void: _refresh_if_shown(guest.agent_id))
+	staff.staff_state_changed.connect(func(member: StaffMember) -> void: _refresh_if_shown(member.agent_id))
 	visible = false
 
 
@@ -75,14 +80,26 @@ static func describe(agent: Agent, guest: Guest = null, member: StaffMember = nu
 	return text
 
 
+func _refresh_if_shown(agent_id: int) -> void:
+	if visible and agent_id == _agent_id:
+		_refresh()
+
+
 func _on_agent_changed(agent: Agent) -> void:
 	if agent.id == _agent_id:
 		_refresh()
 
 
-func _process(_delta: float) -> void:
+## Rehace el texto ya (las comprobaciones lo leen al instante).
+func refresh_now() -> void:
+	_refresh()
+
+
+func _process(delta: float) -> void:
 	# Los tiempos de un huésped o un empleado (espera, estancia, turno) cambian con el reloj, sin
-	# ninguna señal.
+	# ninguna señal: unas veces por segundo basta (los cambios de estado llegan por señal al momento).
+	if not _throttle.should_refresh(delta):
+		return
 	if visible and (_guests.get_guest_by_agent(_agent_id) != null or _staff.get_member_by_agent(_agent_id) != null):
 		_refresh()
 

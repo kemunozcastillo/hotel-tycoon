@@ -12,16 +12,24 @@ const SPEED_TEXT: Dictionary = {
 const WEEKDAYS_SHORT: Array[String] = ["Lun", "Mar", "Mié", "Jue", "Vie", "Sáb", "Dom"]
 
 var _clock: GameClock
+var _throttle := RefreshThrottle.new()
 
 
 func setup(clock: GameClock) -> void:
 	_clock = clock
 	horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	clock.speed_changed.connect(func(_speed: GameClock.Speed) -> void: _throttle.mark_dirty())
 	_refresh()
 
 
-func _process(_delta: float) -> void:
+## Rehace el texto ya (las comprobaciones lo leen al instante).
+func refresh_now() -> void:
 	_refresh()
+
+
+func _process(delta: float) -> void:
+	if _throttle.should_refresh(delta):
+		_refresh()
 
 
 ## Nombre corto del día de la semana (0 = lunes).

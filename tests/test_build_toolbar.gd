@@ -104,7 +104,7 @@ func test_locked_furniture_buttons_are_disabled() -> void:
 	var sofa: Button = toolbar.get_furniture_button(&"sofa")
 	assert_true(sofa.disabled)
 	assert_eq(sofa.text, "Sofá ★★★★")
-	assert_eq(sofa.tooltip_text, "Se desbloquea con 4 estrellas")
+	assert_eq(sofa.tooltip_text, "Sofá: Se desbloquea con ★★★★")
 	var bed: Button = toolbar.get_furniture_button(&"bed")
 	assert_false(bed.disabled)
 	assert_eq(bed.text, FurnitureTexts.button_text(state.furniture.get_type(&"bed")))
@@ -151,3 +151,75 @@ func test_victory_panel_pauses_and_restores_the_clock() -> void:
 	panel.get_continue_button().pressed.emit()
 	assert_true(state.clock.is_paused(), "si ya estaba en pausa, sigue")
 	panel.free()
+
+
+# --- Fila de tipos y deshacer -------------------------------------------------------------------
+
+func _types_visible(toolbar: BuildToolbar) -> bool:
+	return toolbar.get_type_button(&"bedroom").get_parent().visible
+
+
+func test_types_row_opens_without_type() -> void:
+	var data: Array = _toolbar()
+	var controller: BuildController = data[0]
+	var toolbar: BuildToolbar = data[1]
+	assert_false(_types_visible(toolbar), "cerrada al empezar")
+	toolbar.get_types_toggle().button_pressed = true
+	assert_true(_types_visible(toolbar))
+	assert_eq(controller.current_tool, BuildController.Tool.NONE, "sin tipo elegido")
+	_free(data)
+
+
+func test_type_button_selects_type_tool() -> void:
+	var data: Array = _toolbar()
+	var controller: BuildController = data[0]
+	var toolbar: BuildToolbar = data[1]
+	toolbar.get_types_toggle().button_pressed = true
+	toolbar.get_type_button(&"bedroom").button_pressed = true
+	assert_eq(controller.current_tool, BuildController.Tool.TYPE)
+	assert_eq(controller.selected_type_id, &"bedroom")
+	assert_true(toolbar.get_types_toggle().button_pressed, "Tipos sigue pulsado")
+	toolbar.get_type_button(&"bathroom").button_pressed = true
+	assert_eq(controller.selected_type_id, &"bathroom", "se cambia de tipo sin cerrar la fila")
+	assert_true(_types_visible(toolbar))
+	toolbar.get_type_button(&"bathroom").button_pressed = false
+	assert_eq(controller.current_tool, BuildController.Tool.NONE, "pulsarlo otra vez lo suelta")
+	assert_true(_types_visible(toolbar), "y la fila sigue abierta")
+	_free(data)
+
+
+func test_esc_and_other_rows_close_types_row() -> void:
+	var data: Array = _toolbar()
+	var controller: BuildController = data[0]
+	var toolbar: BuildToolbar = data[1]
+	toolbar.get_types_toggle().button_pressed = true
+	toolbar.get_type_button(&"bedroom").button_pressed = true
+	controller.set_tool(BuildController.Tool.NONE)
+	assert_false(_types_visible(toolbar), "Esc la cierra")
+	assert_false(toolbar.get_types_toggle().button_pressed)
+	toolbar.get_types_toggle().button_pressed = true
+	toolbar.get_furniture_toggle().button_pressed = true
+	assert_false(_types_visible(toolbar), "abrir Muebles cierra Tipos")
+	assert_true(_row_visible(toolbar))
+	_free(data)
+
+
+func test_undo_buttons_follow_history() -> void:
+	var state := GameState.new(Vector2i(8, 8))
+	var controller := BuildController.new()
+	var toolbar := BuildToolbar.new()
+	toolbar.setup(controller, state.room_types, state.furniture, null, null, Callable(), state.build.history)
+	assert_true(toolbar.get_undo_button().disabled, "nada que deshacer")
+	assert_true(toolbar.get_redo_button().disabled)
+	state.build.place_floor(Vector2i(1, 1), 0)
+	assert_false(toolbar.get_undo_button().disabled)
+	var asked: Array[int] = [0, 0]
+	toolbar.undo_requested.connect(func() -> void: asked[0] += 1)
+	toolbar.redo_requested.connect(func() -> void: asked[1] += 1)
+	toolbar.get_undo_button().pressed.emit()
+	assert_eq(asked, [1, 0] as Array[int], "el botón solo pide deshacer: lo hace main.gd")
+	state.build.undo()
+	assert_true(toolbar.get_undo_button().disabled)
+	assert_false(toolbar.get_redo_button().disabled)
+	controller.free()
+	toolbar.free()

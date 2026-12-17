@@ -6,6 +6,7 @@ extends Label
 
 var _state: GameState
 var _level: int = 0
+var _throttle := RefreshThrottle.new()
 
 
 func setup(state: GameState, level: int) -> void:
@@ -13,11 +14,34 @@ func setup(state: GameState, level: int) -> void:
 	_level = level
 	horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	# Lo que cambia el resumen marca el texto para el siguiente fotograma; lo que cambia con el reloj
+	# (esperas) se recoge con el refresco periódico.
+	var mark: Callable = _throttle.mark_dirty
+	state.grid.cell_changed.connect(func(_c: Vector2i, _l: int) -> void: mark.call())
+	state.grid.edge_changed.connect(func(_e: Edge, _l: int) -> void: mark.call())
+	state.grid.furniture_changed.connect(func(_f: PlacedFurniture, _l: int) -> void: mark.call())
+	for room_signal: Signal in [state.rooms.room_created, state.rooms.room_changed, state.rooms.room_removed,
+			state.rooms.room_type_changed]:
+		room_signal.connect(func(_room: Room) -> void: mark.call())
+	for guest_signal: Signal in [state.guests.guest_arrived, state.guests.guest_state_changed, state.guests.guest_left]:
+		guest_signal.connect(func(_guest: Guest) -> void: mark.call())
+	for staff_signal: Signal in [state.staff.staff_hired, state.staff.staff_fired, state.staff.staff_state_changed]:
+		staff_signal.connect(func(_member: StaffMember) -> void: mark.call())
+	state.piles.piles_changed.connect(mark)
+	state.guests.cleanliness.cleanliness_changed.connect(mark)
+	state.guests.needs.bath_reservations_changed.connect(mark)
+	state.inventory.stock_changed.connect(mark)
 	_refresh()
 
 
-func _process(_delta: float) -> void:
+## Rehace el texto ya (las comprobaciones lo leen al instante).
+func refresh_now() -> void:
 	_refresh()
+
+
+func _process(delta: float) -> void:
+	if _throttle.should_refresh(delta):
+		_refresh()
 
 
 func _refresh() -> void:

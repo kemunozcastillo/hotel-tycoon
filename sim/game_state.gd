@@ -69,6 +69,7 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	room_types = catalog if catalog != null else RoomTypeCatalog.load_default()
 	room_types.check_furniture(furniture)
 	rooms = RoomRegistry.new(grid, room_types)
+	build.typed_rooms_provider = _typed_rooms
 	agents = AgentRegistry.new(grid)
 	elevators = ElevatorSystem.new(grid, agents)
 	agents.ride_requested = elevators.request
@@ -154,3 +155,46 @@ func tick(real_delta: float) -> void:
 	rooms.refresh()
 	economy.update()
 	stars.update()
+
+
+# --- Deshacer y rehacer la construcción ----------------------------------------------------------
+
+## Deshace la última orden de construcción (ver `BuildCommands.undo`) y devuelve el tipo a las
+## habitaciones que tenía la orden y lo han perdido (un derribo deshecho vuelve con su tipo).
+func undo_build() -> BuildCommands.UndoResult:
+	var result: BuildCommands.UndoResult = build.undo()
+	if result.done:
+		_restore_room_types(result.record.room_types)
+	return result
+
+
+## Rehace la última orden deshecha, con lo mismo para los tipos.
+func redo_build() -> BuildCommands.UndoResult:
+	var result: BuildCommands.UndoResult = build.redo()
+	if result.done:
+		_restore_room_types(result.record.room_types)
+	return result
+
+
+## La foto de las habitaciones con tipo para el historial (`RoomRegistry.typed_rooms_snapshot`), con
+## si estaban sucias: deshacer no debe dejar limpio gratis un dormitorio sucio que la orden borró.
+func _typed_rooms() -> Array[Dictionary]:
+	var typed: Array[Dictionary] = rooms.typed_rooms_snapshot()
+	for entry: Dictionary in typed:
+		entry["dirty"] = guests.cleanliness.is_dirty(int(entry["id"]))
+	return typed
+
+
+## A cada habitación anotada, si la hay en alguna de sus celdas y está sin tipo, le pone el suyo (y,
+## si estaba sucia, vuelve sucia).
+func _restore_room_types(entries: Array[Dictionary]) -> void:
+	for entry: Dictionary in entries:
+		for cell: Vector2i in entry["cells"]:
+			var room: Room = rooms.get_room_at(cell, int(entry["level"]))
+			if room == null:
+				continue
+			if room.type_id == &"":
+				rooms.set_room_type(room.id, entry["type_id"])
+				if bool(entry.get("dirty", false)):
+					guests.cleanliness.mark_dirty(room.id)
+			break

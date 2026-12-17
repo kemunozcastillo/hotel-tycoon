@@ -5,6 +5,9 @@ extends SceneTree
 ## construcción de extremo a extremo. Imprime OK / FALLO por cada comprobación.
 
 const TEST_SAVE_DIR: String = "user://test_saves"
+const TEST_SETTINGS_DIR: String = "user://test_check_settings"
+## Celdas de césped libres para las comprobaciones de deshacer (arriba a la derecha del mapa).
+const UNDO_CELLS: Array[Vector2i] = [Vector2i(27, 2), Vector2i(28, 2), Vector2i(29, 2)]
 
 var _main: Node
 var _failures: int = 0
@@ -14,6 +17,8 @@ func _initialize() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
 	# En silencio (Master; los ajustes del jugador van en Music y Effects y no se tocan).
 	AudioServer.set_bus_mute(0, true)
+	# Ajustes de pantalla de prueba (ni se leen ni se escriben los del jugador).
+	DisplaySettings.set_current(DisplaySettings.load_from(TEST_SETTINGS_DIR))
 	_main = load("res://view/main.tscn").instantiate()
 	_main.save_directory = TEST_SAVE_DIR # las pruebas no tocan las partidas del jugador
 	root.add_child(_main)
@@ -47,6 +52,10 @@ func _initialize() -> void:
 	await _check_floors()
 	await _check_saves()
 	await _check_audio()
+	await _check_undo()
+	await _check_help()
+	await _check_layout()
+	await _check_ui_scale()
 	await _check_clock()
 
 	# Capturas del resaltado: modo celda (args[0]) y modo arista (args[1]).
@@ -350,7 +359,11 @@ func _check_types() -> void:
 	_check(controller.current_tool == BuildController.Tool.WALL and wall_button.button_pressed and not floor_button.button_pressed, "pasar de Suelo a Pared con un clic")
 	await _click_button(floor_button)
 	_check(controller.current_tool == BuildController.Tool.FLOOR and floor_button.button_pressed, "y de Pared a Suelo")
+	# Los tipos están en su fila: «Tipos» la abre sin tipo elegido (y suelta el Suelo).
+	await _click_button(toolbar.get_types_toggle())
 	var bathroom_button: Button = toolbar.get_type_button(&"bathroom")
+	_check(bathroom_button.is_visible_in_tree() and controller.current_tool == BuildController.Tool.NONE,
+			"«Tipos» abre la fila de tipos sin ninguno elegido")
 	await _click_button(bathroom_button)
 	_check(controller.current_tool == BuildController.Tool.TYPE and controller.selected_type_id == &"bathroom", "el botón Baño activa la herramienta Tipo")
 	_check(bathroom_button.button_pressed and not floor_button.button_pressed, "y desmarca el botón anterior")
@@ -364,7 +377,7 @@ func _check_types() -> void:
 	_check(state.rooms.get_room_at(Vector2i(20, 20), 0) != null and state.rooms.get_room_at(Vector2i(24, 20), 0) != null, "se detectan el baño y el dormitorio")
 
 	# Asignar el tipo Baño haciendo clic dentro de la habitación.
-	await _click_button(bathroom_button)
+	await _click_type_button(&"bathroom")
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_LEFT)
 	var bathroom: Room = state.rooms.get_room_at(Vector2i(20, 20), 0)
 	_check(bathroom.type_id == &"bathroom", "clic con la herramienta Tipo asigna Baño")
@@ -389,7 +402,7 @@ func _check_types() -> void:
 
 	# Dormitorio: bien asignado al dormitorio, y mal asignado al baño (2x2 es pequeño).
 	var bedroom_button: Button = toolbar.get_type_button(&"bedroom")
-	await _click_button(bedroom_button)
+	await _click_type_button(&"bedroom")
 	_check(controller.selected_type_id == &"bedroom" and bedroom_button.button_pressed and not bathroom_button.button_pressed, "cambiar de tipo en la paleta")
 	await _click_grid(_center(Vector2i(24, 20)), MOUSE_BUTTON_LEFT)
 	_check(state.rooms.get_room_at(Vector2i(24, 20), 0).type_id == &"bedroom", "clic asigna Dormitorio")
@@ -692,7 +705,8 @@ func _check_reviews() -> void:
 	state.clock.set_speed(GameClock.Speed.PAUSED)
 	await _frames(2)
 	_check(state.guest_rules.needs_enabled, "la partida real usa las necesidades")
-	_check(button.text == "Reputación 5,0 (inicial)  [O]", "el botón muestra la reputación inicial: '%s'" % button.text)
+	_check(button.text == "Reputación 5,0  [O]" and button.tooltip_text.contains("inicial"),
+			"el botón muestra la reputación inicial: '%s' / '%s'" % [button.text, button.tooltip_text])
 	await _press_key(KEY_O)
 	_check(panel.visible and panel.get_plain_text().contains("Todavía no hay opiniones"), "O abre el panel de opiniones: '%s'" % panel.get_plain_text())
 	await _press_key(KEY_O)
@@ -827,9 +841,9 @@ func _check_guests() -> void:
 	_check(status.text.contains("recepción"), "sin recepción, el hotel avisa de que falta: '%s'" % status.text)
 
 	# Tipos de habitación con los botones de la paleta (Recepción y Dormitorio).
-	await _click_button(toolbar.get_type_button(&"reception"))
+	await _click_type_button(&"reception")
 	await _click_grid(_center(Vector2i(24, 18)), MOUSE_BUTTON_LEFT)
-	await _click_button(toolbar.get_type_button(&"bedroom"))
+	await _click_type_button(&"bedroom")
 	await _click_grid(_center(Vector2i(19, 23)), MOUSE_BUTTON_LEFT)
 	state.rooms.set_room_type(state.rooms.get_room_at(bedroom_b_rect.position, 0).id, GuestRegistry.BEDROOM_TYPE)
 	await _frames(3)
@@ -1676,6 +1690,15 @@ func _close_any(a: Color, colors: Array[Color]) -> bool:
 	return false
 
 
+## Pulsa con clics reales el botón de un tipo de habitación, abriendo antes la fila «Tipos» si hace falta.
+func _click_type_button(type_id: StringName) -> void:
+	var toolbar: BuildToolbar = _main.toolbar
+	if not toolbar.get_type_button(type_id).is_visible_in_tree():
+		await _click_button(toolbar.get_types_toggle())
+		await _frames(2)
+	await _click_button(toolbar.get_type_button(type_id))
+
+
 func _click_button(button: Button) -> void:
 	# Si el botón está dentro de una lista desplazable (panel de personal), se trae a la vista.
 	var parent: Node = button.get_parent()
@@ -1771,6 +1794,200 @@ func _check_stars() -> void:
 	_check(not victory.is_open() and state.clock.speed == GameClock.Speed.X2,
 			"«Seguir jugando» la cierra y devuelve la velocidad (%d)" % state.clock.speed)
 	state.clock.set_speed(GameClock.Speed.PAUSED)
+
+
+func _check_undo() -> void:
+	print("== deshacer y rehacer")
+	var state: GameState = _main.state
+	var speed: GameClock.Speed = state.clock.speed
+	var toolbar: BuildToolbar = _main.toolbar
+	var camera: IsoCamera = _main.camera
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+	state.inventory.removal_mode = Inventory.RemovalMode.SELL
+	camera.position = IsoProjection.grid_to_world(Vector2(28.5, 3.0))
+	await _frames(3)
+	var free: bool = true
+	for cell: Vector2i in UNDO_CELLS:
+		free = free and state.grid.get_floor_type(cell, 0) == CellTypes.FloorType.NONE
+	_check(free, "las celdas de prueba están libres")
+	var balance: int = state.ledger.balance
+	# Un trazo de pincel de tres suelos con clics reales: un solo paso de deshacer.
+	await _click_button(toolbar.get_tool_button(BuildController.Tool.FLOOR))
+	var points: Array[Vector2] = []
+	for cell: Vector2i in UNDO_CELLS:
+		points.append(_center(cell))
+	await _drag_grid(points, MOUSE_BUTTON_LEFT)
+	_check(_count_floors(UNDO_CELLS) == 3 and state.ledger.balance == balance - 30, "se pintan 3 suelos (30 €)")
+	_check(not toolbar.get_undo_button().disabled, "Deshacer se activa")
+	toolbar.get_undo_button().mouse_entered.emit()
+	_check(toolbar.get_undo_button().tooltip_text == "Deshacer [Ctrl+Z]: 3 suelos (+30 €)",
+			"su ayuda dice qué deshace: '%s'" % toolbar.get_undo_button().tooltip_text)
+	await _press_key(KEY_Z, false, true)
+	_check(_count_floors(UNDO_CELLS) == 0, "Ctrl+Z deshace el trazo entero")
+	_check(state.ledger.balance == balance, "y devuelve el dinero (piezas nuevas)")
+	_check(_main.notice_label.text == "Deshecho: 3 suelos (+30 €)", "aviso: '%s'" % _main.notice_label.text)
+	await _press_key(KEY_Y, false, true)
+	_check(_count_floors(UNDO_CELLS) == 3 and state.ledger.balance == balance - 30, "Ctrl+Y lo rehace")
+	await _click_button(toolbar.get_undo_button())
+	_check(_count_floors(UNDO_CELLS) == 0, "el botón Deshacer también deshace")
+	await _press_key(KEY_Z, true, true)
+	_check(_count_floors(UNDO_CELLS) == 3, "Ctrl+Mayús+Z rehace")
+	await _click_button(toolbar.get_undo_button())
+	_check(_count_floors(UNDO_CELLS) == 0 and state.ledger.balance == balance, "y vuelve a quedar como al principio")
+	_main.build_controller.set_tool(BuildController.Tool.NONE)
+	state.clock.set_speed(speed)
+
+
+func _count_floors(cells: Array[Vector2i]) -> int:
+	var count: int = 0
+	for cell: Vector2i in cells:
+		if _main.state.grid.get_floor_type(cell, 0) != CellTypes.FloorType.NONE:
+			count += 1
+	return count
+
+
+func _check_help() -> void:
+	print("== ayuda y paneles")
+	var shortcuts: ShortcutsPanel = _main.shortcuts_panel
+	await _press_key(KEY_F1)
+	_check(shortcuts.is_open() and shortcuts.get_plain_text().contains("Ctrl+Z"), "F1 abre la ventana de atajos")
+	await _press_key(KEY_F1)
+	_check(not shortcuts.is_open(), "F1 la cierra")
+	await _click_button(_main.help_button)
+	_check(shortcuts.is_open(), "el botón Ayuda la abre")
+	await _press_key(KEY_F)
+	_check(_main.finance_panel.is_open() and not shortcuts.is_open(), "abrir Finanzas cierra los atajos (paneles del centro excluyentes)")
+	await _click_button(_main.inventory_button)
+	_check(_main.inventory_panel.is_open() and not _main.finance_panel.is_open(), "el botón Inventario abre el inventario y cierra Finanzas")
+	await _press_key(KEY_I)
+	_check(not _main.inventory_panel.is_open(), "I lo cierra")
+	await _press_key(KEY_F1)
+	await _press_key(KEY_ESCAPE)
+	_check(not shortcuts.is_open() and not _main.pause_menu.is_open(), "Esc cierra los atajos sin abrir la pausa")
+	_check(_main.staff_button.tooltip_text.contains("[P]") and _main.help_button.tooltip_text.contains("[F1]"),
+			"los botones dicen su atajo al pasar el ratón")
+	_check(_main.toolbar.get_tool_button(BuildController.Tool.FLOOR).tooltip_text.contains("Mayús"),
+			"la herramienta Suelo explica el ratón")
+
+
+## La regla de la disposición a 1280x720: nada fijo del HUD se solapa (con cada fila de la barra
+## abierta, un saldo de nueve cifras en negativo y los paneles de habitación y de agente a la vista) y
+## cada panel que se abre, de uno en uno, no tapa la barra, el bloque de la derecha ni la fila de abajo.
+func _check_layout() -> void:
+	print("== disposición")
+	var state: GameState = _main.state
+	var toolbar: BuildToolbar = _main.toolbar
+	var saved_balance: int = state.ledger.balance
+	# El panel de habitación, con el ratón sobre una habitación de la planta que se ve; el del agente,
+	# eligiendo uno.
+	_main.set_level(0)
+	var layout_rect := Rect2i(Vector2i(24, 5), Vector2i(3, 3))
+	state.build.build_room(layout_rect, 0)
+	var room: Room = state.rooms.get_room_at(layout_rect.position, 0)
+	if room != null:
+		state.rooms.set_room_type(room.id, &"storage")
+	var agent: Agent = state.agents.spawn(Vector2i(25, 9), 0)
+	state.ledger.record(Ledger.Category.UPKEEP, -state.ledger.balance - 99999999, "prueba de disposición")
+	_main.money_button.refresh_now()
+	if agent != null:
+		_main.build_controller.set_tool(BuildController.Tool.AGENT)
+		_main.build_controller.select_agent(agent.id)
+	_main.camera.position = IsoProjection.grid_to_world(Vector2(25.5, 6.5))
+	await _frames(3)
+	await _move_mouse_to_grid(_center(Vector2i(25, 6)) + Vector2(0.1, 0.1))
+	await _move_mouse_to_grid(_center(Vector2i(25, 6)))
+	await _frames(3)
+	_check(_main.room_info_panel.visible and _main.agent_info_panel.visible,
+			"los paneles de habitación y de agente se ven (%s, %s; habitación %s, celda %s)" % [_main.room_info_panel.visible,
+			_main.agent_info_panel.visible, room != null, _main.cursor.hover_cell])
+	var vp: Rect2 = root.get_visible_rect()
+	for toggle: Button in [null, toolbar.get_types_toggle(), toolbar.get_furniture_toggle(), toolbar.get_elevator_toggle()]:
+		if toggle != null:
+			toggle.button_pressed = true
+		await _frames(3)
+		var label: String = toggle.text if toggle != null else "sin filas"
+		var fixed: Array[Control] = _fixed_hud()
+		_check(_overlaps(fixed).is_empty(), "%s: nada fijo se solapa %s" % [label, _overlaps(fixed)])
+		var inside: bool = true
+		for control: Control in fixed:
+			inside = inside and vp.encloses(control.get_global_rect())
+		_check(inside, "%s: todo cabe en la pantalla" % label)
+		if toggle != null:
+			toggle.button_pressed = false
+	_main.build_controller.set_tool(BuildController.Tool.NONE)
+	var frame: Array[Control] = [_main.toolbar, _main.right_panel, _main.bottom_bar]
+	var openers: Array[Callable] = [
+		func() -> void: _main.stars_panel.set_open(true),
+		func() -> void: _main.toggle_staff_panel(),
+		func() -> void: _main.toggle_center_panel(_main.finance_panel),
+		func() -> void: _main.toggle_center_panel(_main.inventory_panel),
+		func() -> void: _main.toggle_center_panel(_main.reputation_panel),
+		func() -> void: _main.toggle_center_panel(_main.shortcuts_panel),
+	]
+	var panels: Array[Control] = [_main.stars_panel, _main.staff_panel, _main.finance_panel, _main.inventory_panel,
+			_main.reputation_panel, _main.shortcuts_panel]
+	for i in range(panels.size()):
+		openers[i].call()
+		await _frames(4)
+		var rect: Rect2 = panels[i].get_global_rect()
+		var clear: bool = true
+		for control: Control in frame:
+			clear = clear and not rect.intersects(control.get_global_rect())
+		_check(panels[i].visible and clear, "%s no tapa la barra, el bloque de la derecha ni la fila de abajo (%s)"
+				% [panels[i].get_class() if panels[i].get_script() == null else (panels[i].get_script() as Script).get_global_name(), rect])
+		openers[i].call() # lo cierra
+		if panels[i] == _main.stars_panel:
+			_main.stars_panel.set_open(false)
+		await _frames(2)
+	state.ledger.record(Ledger.Category.SALE, saved_balance - state.ledger.balance, "fin de la prueba de disposición")
+	_save_args(37)
+
+
+## Los controles fijos del HUD que no deben solaparse.
+func _fixed_hud() -> Array[Control]:
+	var controls: Array[Control] = [_main.toolbar, _main.right_panel, _main.bottom_bar]
+	for panel: Control in [_main.room_info_panel, _main.agent_info_panel]:
+		if panel.visible:
+			controls.append(panel)
+	return controls
+
+
+## Las parejas de controles que se solapan (vacío si ninguna).
+func _overlaps(controls: Array[Control]) -> Array[String]:
+	var found: Array[String] = []
+	for i in range(controls.size()):
+		for j in range(i + 1, controls.size()):
+			if controls[i].get_global_rect().intersects(controls[j].get_global_rect()):
+				found.append("%s/%s" % [controls[i].name, controls[j].name])
+	return found
+
+
+## Escala de la interfaz al 120 %: lo fijo del HUD sigue sin solaparse y un clic real sobre el mapa pone
+## el suelo en la celda que hay bajo el ratón (la cámara compensa la escala).
+func _check_ui_scale() -> void:
+	print("== escala de la interfaz")
+	var state: GameState = _main.state
+	var camera: IsoCamera = _main.camera
+	var player_zoom: float = camera.get_player_zoom()
+	root.content_scale_factor = 1.2
+	DisplaySettings.current().changed.emit()
+	await _frames(4)
+	_check(is_equal_approx(camera.get_player_zoom(), player_zoom) and is_equal_approx(camera.zoom.x * 1.2, player_zoom),
+			"la cámara compensa la escala (el mapa se ve igual)")
+	_check(_overlaps(_fixed_hud()).is_empty(), "a 120 %% nada fijo se solapa %s" % [_overlaps(_fixed_hud())])
+	camera.position = IsoProjection.grid_to_world(Vector2(28.5, 3.0))
+	await _frames(3)
+	_main.build_controller.set_tool(BuildController.Tool.FLOOR)
+	await _click_grid(_center(UNDO_CELLS[1]), MOUSE_BUTTON_LEFT)
+	_check(state.grid.get_floor_type(UNDO_CELLS[1], 0) != CellTypes.FloorType.NONE
+			and _count_floors(UNDO_CELLS) == 1, "un clic a 120 % pone el suelo en la celda bajo el ratón")
+	_save_args(38)
+	await _press_key(KEY_Z, false, true)
+	_main.build_controller.set_tool(BuildController.Tool.NONE)
+	root.content_scale_factor = 1.0
+	DisplaySettings.current().changed.emit()
+	await _frames(3)
+	_check(is_equal_approx(camera.zoom.x, player_zoom), "al volver a 100 % la cámara recupera su zoom")
 
 
 func _check_audio() -> void:
@@ -2165,6 +2382,9 @@ func _check_saves() -> void:
 
 
 func _clean_saves() -> void:
+	var settings_file: String = TEST_SETTINGS_DIR.path_join(DisplaySettings.FILE_NAME)
+	if FileAccess.file_exists(settings_file):
+		DirAccess.remove_absolute(settings_file)
 	if DirAccess.dir_exists_absolute(TEST_SAVE_DIR):
 		for file_name: String in DirAccess.get_files_at(TEST_SAVE_DIR):
 			DirAccess.remove_absolute(TEST_SAVE_DIR + "/" + file_name)
@@ -2175,16 +2395,18 @@ func _pixel_at_cell(image: Image, cell: Vector2i) -> Color:
 	return image.get_pixelv(Vector2i(_screen_of_grid(Vector2(cell) + Vector2(0.5, 0.5))))
 
 
-func _press_key(keycode: Key, shift: bool = false) -> void:
+func _press_key(keycode: Key, shift: bool = false, ctrl: bool = false) -> void:
 	var event := InputEventKey.new()
 	event.keycode = keycode
 	event.shift_pressed = shift
+	event.ctrl_pressed = ctrl
 	event.pressed = true
 	Input.parse_input_event(event)
 	await _frames(2)
 	event = InputEventKey.new()
 	event.keycode = keycode
 	event.shift_pressed = shift
+	event.ctrl_pressed = ctrl
 	event.pressed = false
 	Input.parse_input_event(event)
 	await _frames(1)
@@ -2263,8 +2485,8 @@ func _move_mouse_to_grid(grid_pos: Vector2) -> void:
 
 func _send_mouse_motion(screen_pos: Vector2, relative: Vector2 = Vector2.ZERO) -> void:
 	var event := InputEventMouseMotion.new()
-	event.position = screen_pos
-	event.global_position = screen_pos
+	event.position = _to_window(screen_pos)
+	event.global_position = event.position
 	event.relative = relative
 	if Input.is_mouse_button_pressed(MOUSE_BUTTON_MIDDLE):
 		event.button_mask = MOUSE_BUTTON_MASK_MIDDLE
@@ -2277,8 +2499,8 @@ func _send_mouse_button(button: MouseButton, pressed: bool, screen_pos: Vector2,
 	event.shift_pressed = shift
 	event.button_index = button
 	event.pressed = pressed
-	event.position = screen_pos
-	event.global_position = screen_pos
+	event.position = _to_window(screen_pos)
+	event.global_position = event.position
 	Input.parse_input_event(event)
 	await _frames(2)
 
@@ -2297,3 +2519,9 @@ func _wall_list(grid: GridMap2D) -> String:
 				if grid.is_edge_valid(edge, 0) and grid.has_wall(edge, 0):
 					parts.append("(%d,%d,%d)" % [x, y, axis])
 	return " ".join(parts)
+
+
+## Los eventos inyectados van en píxeles de la ventana; las posiciones de los controles y del mapa, en
+## los de la vista (lógicos). Con la escala de la interfaz distinta de 100 % no coinciden.
+func _to_window(logical: Vector2) -> Vector2:
+	return logical * (Vector2(root.size) / root.get_visible_rect().size)

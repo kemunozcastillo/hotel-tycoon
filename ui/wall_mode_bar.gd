@@ -1,12 +1,11 @@
 class_name WallModeBar
 extends PanelContainer
-## Selector del modo de visualización de las paredes (Arriba / Corte / Bajas / Ocultas), centrado
-## abajo. Solo emite el modo elegido; no conoce la vista que lo aplica.
+## Selector del modo de visualización de las paredes (Arriba / Corte / Bajas / Ocultas), en la fila
+## de abajo (`BottomBar`). Solo emite el modo elegido; no conoce la vista que lo aplica.
 
 ## El jugador eligió un modo.
 signal mode_selected(mode: WallViewMode.Mode)
 
-const MARGIN: float = 8.0
 const ALL_MODES: Array[WallViewMode.Mode] = [
 	WallViewMode.Mode.UP, WallViewMode.Mode.CUTAWAY, WallViewMode.Mode.LOW, WallViewMode.Mode.DOWN,
 ]
@@ -15,21 +14,14 @@ var _buttons: Dictionary = {} # WallViewMode.Mode -> Button
 
 
 func setup(initial_mode: WallViewMode.Mode) -> void:
-	# Centrado abajo; al crecer el contenido se reparte a ambos lados y hacia arriba.
-	anchor_left = 0.5
-	anchor_right = 0.5
-	anchor_top = 1.0
-	anchor_bottom = 1.0
-	offset_top = -MARGIN
-	offset_bottom = -MARGIN
-	grow_horizontal = Control.GROW_DIRECTION_BOTH
-	grow_vertical = Control.GROW_DIRECTION_BEGIN
+	add_theme_stylebox_override("panel", MenuStyle.hud_panel())
 
+	tooltip_text = "Cómo se ven las paredes [C] cambia de modo"
 	var box := HBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
 	add_child(box)
 	var label := Label.new()
-	label.text = "Paredes (C):"
+	label.text = "Paredes:"
 	label.modulate = Color(1, 1, 1, 0.75)
 	box.add_child(label)
 

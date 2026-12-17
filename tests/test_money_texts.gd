@@ -225,3 +225,16 @@ func test_inventory_panel_shows_and_sells_the_piles() -> void:
 	assert_false(panel.get_plain_text().contains("En montones"), "y la línea desaparece")
 	assert_true(panel.get_sell_piles_button() == null)
 	panel.free()
+
+
+func test_finance_report_columns_split_summary_and_movements() -> void:
+	var state := _state()
+	state.build.place_floor(Vector2i(1, 1), 0)
+	var columns: PackedStringArray = MoneyTexts.finance_report_columns(state.ledger, state.clock.get_day(),
+			state.clock.total_minutes)
+	assert_eq(columns.size(), 2)
+	assert_true(columns[0].contains("Finanzas") and columns[0].contains("Últimos días"), columns[0])
+	assert_false(columns[0].contains("Movimientos recientes"))
+	assert_true(columns[1].contains("Movimientos recientes") and columns[1].contains("Construcción"), columns[1])
+	assert_eq(MoneyTexts.finance_report(state.ledger, state.clock.get_day(), state.clock.total_minutes),
+			columns[0] + "\n" + columns[1], "el informe entero es la suma de las dos columnas")

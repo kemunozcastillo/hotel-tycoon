@@ -44,7 +44,10 @@ func save() -> Error:
 		var made: Error = DirAccess.make_dir_recursive_absolute(directory)
 		if made != OK:
 			return made
+	# Se lee lo que hay para cambiar solo la sección de sonido (en el mismo archivo van los ajustes de
+	# pantalla, DisplaySettings).
 	var config := ConfigFile.new()
+	config.load(directory.path_join(FILE_NAME))
 	config.set_value(SECTION, "music_volume", music_volume)
 	config.set_value(SECTION, "effects_volume", effects_volume)
 	config.set_value(SECTION, "muted", muted)

@@ -55,6 +55,9 @@ var _shape_end: Vector2i = Vector2i.ZERO
 # true solo en el instante de pulsar el botón: las herramientas de un solo clic (Agente) no se
 # repiten al arrastrar por otras celdas.
 var _stroke_fresh: bool = false
+# true si el trazo de pincel en curso abrió un grupo del historial (todo el trazo es un paso de
+# deshacer).
+var _brush_group: bool = false
 
 
 func setup(state: GameState, cursor: CellCursor, preview: ShapePreview, level: int,
@@ -164,6 +167,11 @@ func is_dragging_shape() -> bool:
 	return _stroke_button != 0 and _shape_mode
 
 
+## true mientras hay un arrastre en curso (de pincel o de forma).
+func is_dragging() -> bool:
+	return _stroke_button != 0
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
@@ -230,6 +238,9 @@ func _begin_stroke(button_index: int, shift_held: bool) -> void:
 	else:
 		_stroke_button = button_index
 		_shape_mode = false
+		if current_tool == Tool.FLOOR or current_tool == Tool.WALL or current_tool == Tool.DOOR:
+			_state.build.begin_group()
+			_brush_group = true
 		_stroke_fresh = true
 		_apply_brush()
 		_stroke_fresh = false
@@ -244,6 +255,9 @@ func _end_stroke() -> void:
 func _cancel_stroke() -> void:
 	_stroke_button = 0
 	_shape_mode = false
+	if _brush_group:
+		_brush_group = false
+		_state.build.end_group()
 	if _preview != null:
 		_preview.clear()
 

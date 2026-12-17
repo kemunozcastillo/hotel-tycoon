@@ -5,6 +5,11 @@ extends RefCounted
 ## misma lista saca el presupuesto y la ejecución, así que lo que se ve en la vista previa es lo
 ## que luego se cobra.
 
+## Adónde va la pieza retirada (`freed_kind`): según el modo «Al quitar» (lo normal), vendida
+## siempre o de vuelta al inventario (si cabe; nunca a un montón, aunque haya personal; si no cabe,
+## se vende). Deshacer usa SELL y RESTOCK para que cada pieza vuelva a su origen.
+enum Disposal { BY_MODE, SELL, RESTOCK }
+
 var level: int = 0
 ## true si cambia el suelo de `cell`; false si cambia la pared o puerta de `edge`.
 var is_floor: bool = true
@@ -36,6 +41,13 @@ var freed_kind: int = -1
 var freed_condition: BuildItem.Condition = BuildItem.Condition.USED
 ## La pieza que hace falta colocar (BuildItem.Kind, o -1 si solo se retira algo).
 var needed_kind: int = -1
+
+var disposal: BuildOp.Disposal = BuildOp.Disposal.BY_MODE
+## Si la pieza nueva (`needed_kind`) se toma antes del montón de `take_pile_cell` (en `level`): gratis
+## y con su estado, si el montón tiene una de ese tipo; si no, del inventario o se compra. Lo usa
+## deshacer para recoger la pieza que la orden deshecha dejó en un montón.
+var take_pile: bool = false
+var take_pile_cell: Vector2i = Vector2i.ZERO
 
 ## Con personal exigido, lo que se guarda va a un montón: en qué celda (`pile_cell`) y si hay alguna
 ## donde dejarlo (`can_pile`; una pared o puerta sin ninguna celda pisable a su lado se vende). Lo

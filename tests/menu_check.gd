@@ -1,13 +1,16 @@
 extends SceneTree
 ## Verificación con ventana (necesita GPU) de la pantalla de inicio y el menú de pausa, con clics
 ## y teclas inyectados: Nueva partida en una ranura, Esc en cascada, guardar desde la pausa, volver
-## al menú, Continuar y Cargar, confirmar al sustituir una ranura y un archivo roto.
+## al menú, Continuar y Cargar, confirmar al sustituir una ranura, un archivo roto y las Opciones
+## (sonido, escala de la interfaz y velocidad de la cámara) en el inicio y en la pausa.
 ##   godot --path . --script res://tests/menu_check.gd -- inicio.png ranuras.png pausa.png continuar.png
 ## Usa sus propias partidas (user://test_menu_saves) y las borra al terminar.
 
 const TEST_SAVE_DIR: String = "user://test_menu_saves"
 const START_MENU_SCENE: String = "res://ui/start_menu.tscn"
 const MARK_CELL: Vector2i = Vector2i(14, 12) # una celda de césped donde se pone un suelo reconocible
+## Ajustes de pantalla de prueba: las Opciones no tocan los del jugador.
+const TEST_SETTINGS_DIR: String = "user://test_menu_settings"
 
 var _failures: int = 0
 
@@ -16,6 +19,7 @@ func _initialize() -> void:
 	_clean_saves()
 	# En silencio (Master; los ajustes del jugador van en Music y Effects y no se tocan).
 	AudioServer.set_bus_mute(0, true)
+	DisplaySettings.set_current(DisplaySettings.load_from(TEST_SETTINGS_DIR))
 	var menu: StartMenu = (load(START_MENU_SCENE) as PackedScene).instantiate() as StartMenu
 	menu.save_directory = TEST_SAVE_DIR
 	root.add_child(menu)
@@ -41,7 +45,8 @@ func _check_empty_menu() -> void:
 	_check(menu != null, "la escena actual es la pantalla de inicio")
 	_check(menu.get_continue_button().disabled, "sin partidas, Continuar está desactivado")
 	_check(menu.get_load_button().disabled, "sin partidas, Cargar está desactivado")
-	_check(_sound_boxes(menu).size() == 1, "el menú de inicio tiene el volumen")
+	_check(_sound_boxes(menu).size() == 1, "el menú de inicio tiene el volumen (dentro de Opciones)")
+	await _check_options(menu.get_options_button(), menu.get_options_box(), menu.get_new_button())
 	var audio: HotelAudio = HotelAudio.ensure(self)
 	_check(audio.is_inside_tree() and audio.get_music().is_playing(), "la música ya suena en el menú")
 	_save_args(0)
@@ -90,8 +95,11 @@ func _check_pause_and_save() -> void:
 	var minutes: float = game.state.clock.total_minutes
 	await _frames(10)
 	_check(game.state.clock.total_minutes == minutes, "en pausa el reloj no avanza")
+	await _click_button(pause.get_options_button())
 	var boxes: Array[Node] = _sound_boxes(pause)
-	_check(boxes.size() == 1 and (boxes[0] as Control).is_visible_in_tree(), "la pausa muestra el volumen")
+	_check(boxes.size() == 1 and (boxes[0] as Control).is_visible_in_tree(), "Opciones de la pausa muestra el volumen")
+	await _press_key(KEY_ESCAPE)
+	_check(pause.is_open() and pause.get_resume_button().is_visible_in_tree(), "Esc en Opciones vuelve a la pausa")
 	var music: MusicPlayer = HotelAudio.ensure(self).get_music()
 	_check(music.is_playing(), "la música sigue con el juego en pausa")
 	_save_args(2)
@@ -213,6 +221,29 @@ func _check_broken_save() -> void:
 	_check(menu.get_message().begins_with("No se pudo cargar"), "y avisa: '%s'" % menu.get_message())
 
 
+## Opciones con clics reales: se abre, la escala cambia la ventana y la cámara, la velocidad se guarda
+## y Volver regresa. Deja todo como estaba (100 %, Normal).
+func _check_options(open_button: Button, box: OptionsBox, main_button: Button) -> void:
+	print("== opciones")
+	await _click_button(open_button)
+	_check(box.is_visible_in_tree() and not main_button.is_visible_in_tree(), "Opciones sustituye a los botones del menú")
+	_check(box.get_sound_box().is_visible_in_tree(), "con el volumen dentro")
+	_check(box.get_fullscreen_check().is_visible_in_tree() and not box.get_fullscreen_check().button_pressed,
+			"la casilla de pantalla completa se ve (sin marcar)")
+	await _click_button(box.get_scale_button(1.1))
+	await _frames(2)
+	_check(is_equal_approx(root.content_scale_factor, 1.1), "110 %% agranda la interfaz (%.2f)" % root.content_scale_factor)
+	_check(is_equal_approx(DisplaySettings.load_from(TEST_SETTINGS_DIR).ui_scale, 1.1), "y se guarda")
+	await _click_button(box.get_scale_button(1.0))
+	await _frames(2)
+	_check(is_equal_approx(root.content_scale_factor, 1.0), "100 % la deja como estaba")
+	await _click_button(box.get_speed_button(1.5))
+	_check(is_equal_approx(DisplaySettings.current().camera_speed, 1.5), "la velocidad de la cámara se elige y se guarda")
+	await _click_button(box.get_speed_button(1.0))
+	await _click_button(box.get_back_button())
+	_check(main_button.is_visible_in_tree() and not box.is_visible_in_tree(), "Volver regresa al menú")
+
+
 # --- Utilidades -------------------------------------------------------------------------------
 
 func _sound_boxes(node: Node) -> Array[Node]:
@@ -238,6 +269,9 @@ func _check(condition: bool, message: String) -> void:
 
 
 func _clean_saves() -> void:
+	var settings_file: String = TEST_SETTINGS_DIR.path_join(DisplaySettings.FILE_NAME)
+	if FileAccess.file_exists(settings_file):
+		DirAccess.remove_absolute(settings_file)
 	if DirAccess.dir_exists_absolute(TEST_SAVE_DIR):
 		for file_name: String in DirAccess.get_files_at(TEST_SAVE_DIR):
 			DirAccess.remove_absolute(TEST_SAVE_DIR + "/" + file_name)
@@ -266,8 +300,8 @@ func _click_button(button: Button) -> void:
 
 func _send_mouse_motion(screen_pos: Vector2) -> void:
 	var event := InputEventMouseMotion.new()
-	event.position = screen_pos
-	event.global_position = screen_pos
+	event.position = _to_window(screen_pos)
+	event.global_position = event.position
 	Input.parse_input_event(event)
 	await _frames(2)
 
@@ -276,8 +310,8 @@ func _send_mouse_button(pressed: bool, screen_pos: Vector2) -> void:
 	var event := InputEventMouseButton.new()
 	event.button_index = MOUSE_BUTTON_LEFT
 	event.pressed = pressed
-	event.position = screen_pos
-	event.global_position = screen_pos
+	event.position = _to_window(screen_pos)
+	event.global_position = event.position
 	Input.parse_input_event(event)
 	await _frames(2)
 
@@ -293,3 +327,9 @@ func _press_key(keycode: Key) -> void:
 	event.pressed = false
 	Input.parse_input_event(event)
 	await _frames(1)
+
+
+## Los eventos inyectados van en píxeles de la ventana; las posiciones de los controles y del mapa, en
+## los de la vista (lógicos). Con la escala de la interfaz distinta de 100 % no coinciden.
+func _to_window(logical: Vector2) -> Vector2:
+	return logical * (Vector2(root.size) / root.get_visible_rect().size)

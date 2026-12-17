@@ -17,7 +17,7 @@ extends RefCounted
 ##
 ## Para cambiar el formato: sube `VERSION` y añade en `migrate` el paso de la versión anterior.
 
-const VERSION: int = 5
+const VERSION: int = 6
 const GAME_ID: String = "hotel-tycoon"
 const SAVE_DIR: String = "user://saves"
 const MANUAL_SLOT: StringName = &"manual"
@@ -34,6 +34,10 @@ const MAX_PIECE_PALETTE: int = 1024
 ## El primer aviso al cargar una partida de antes de los muebles con habitaciones de un tipo que
 ## ahora los exige (quedan no operativas hasta amueblarlas).
 const FURNITURE_MIGRATION_WARNING: String = "Partida de una versión anterior: los dormitorios, recepciones y baños necesitan muebles"
+## El aviso al cargar una partida de antes de las estrellas a la que se le reconocen algunas.
+const STARS_MIGRATION_WARNING_FORMAT: String = "Partida de una versión anterior: se le reconocen %d estrella(s)"
+## Categorías del libro de las versiones 3 a 5 (antes de los premios).
+const V5_LEDGER_CATEGORY_COUNT: int = 8
 
 
 ## Resultado de cargar: o `state`, o los `errors`.
@@ -70,6 +74,7 @@ static func serialize(state: GameState) -> Dictionary:
 		"piles": state.piles.serialize(),
 		"piece_palette": _plain_array(state.piece_kinds.palette()),
 		"reputation": state.reputation.serialize(),
+		"stars": state.stars.serialize(),
 	}
 
 
@@ -105,7 +110,9 @@ static func parse_text(text: String, errors: Array[String]) -> Dictionary:
 ## pared y puerta (los recuentos de 6 cifras de entonces). No toca el personal (su hora devengada
 ## ya la fija el paso de la 2). Hasta la 4 no había necesidades ni notas: cada huésped queda sin
 ## ganas (le entrarán a los `urge_interval_min` minutos, 120 por defecto), sin visita al baño y sin
-## nada anotado para su nota, y la reputación empieza sin notas (la inicial).
+## nada anotado para su nota, y la reputación empieza sin notas (la inicial). Hasta la 5 no había
+## estrellas: la partida pasa a tenerlas activas (con `recognize`, para que al cargar se le reconozcan
+## las que ya cumple, sin premios) y cada día del libro gana un 0 en la categoría de premios.
 static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 	var migrated: Dictionary = data.duplicate(true)
 	if from_version < 3:
@@ -116,7 +123,7 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 		}
 		migrated["cleanliness"] = {"dirty": []}
 		migrated["piles"] = {"cells": []}
-		_pad_ledger_days(migrated)
+		_pad_ledger_days(migrated, V2_LEDGER_CATEGORY_COUNT)
 	if from_version < 4:
 		var grid: Variant = migrated.get("grid")
 		if typeof(grid) == TYPE_DICTIONARY:
@@ -130,6 +137,10 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 	if from_version < 5:
 		_add_guest_needs(migrated)
 		migrated["reputation"] = {"notes": [], "total_reviews": 0}
+	if from_version < 6:
+		# Siempre con el progreso por estrellas activo: se le reconocen al cargar las que ya cumple.
+		migrated["stars"] = {"enabled": true, "stars": 0, "done": [], "best_day_income": 0, "recognize": true}
+		_pad_ledger_days(migrated, V5_LEDGER_CATEGORY_COUNT)
 	return migrated
 
 
@@ -180,9 +191,9 @@ static func _hour_index_of(data: Dictionary) -> int:
 
 
 ## Completa con ceros hasta `Ledger.CATEGORY_COUNT` los totales de cada día del libro que tienen
-## exactamente las categorías de la versión 2. Los de otra longitud se dejan como están para que
-## `Ledger.restore` los rechace, como antes.
-static func _pad_ledger_days(data: Dictionary) -> void:
+## exactamente `from_size` categorías (las de la versión de la que se migra). Los de otra longitud se
+## dejan como están para que `Ledger.restore` los rechace, como antes.
+static func _pad_ledger_days(data: Dictionary, from_size: int) -> void:
 	var ledger: Variant = data.get("ledger")
 	if typeof(ledger) != TYPE_DICTIONARY:
 		return
@@ -191,7 +202,7 @@ static func _pad_ledger_days(data: Dictionary) -> void:
 		return
 	for key: Variant in (days as Dictionary).keys():
 		var totals: Variant = (days as Dictionary)[key]
-		if typeof(totals) != TYPE_ARRAY or (totals as Array).size() != V2_LEDGER_CATEGORY_COUNT:
+		if typeof(totals) != TYPE_ARRAY or (totals as Array).size() != from_size:
 			continue
 		while (totals as Array).size() < Ledger.CATEGORY_COUNT:
 			(totals as Array).append(0)
@@ -221,10 +232,14 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	var map_size: Vector2i = reader.read_vec2i(data, "map_size", "partida")
 	if map_size.x < 1 or map_size.y < 1 or map_size.x > MAX_MAP_SIDE or map_size.y > MAX_MAP_SIDE:
 		reader.fail("partida: el tamaño del mapa %s no es válido" % str(map_size))
+	# El catálogo de estrellas no se guarda: activo, el de data/; si no, desactivado.
+	var stars_data: Dictionary = reader.read_dict(data, "stars", "partida")
+	var stars_enabled: bool = reader.read_bool(stars_data, "enabled", "estrellas")
 	if not reader.is_ok():
 		return _fail(result, reader)
 
-	var state := GameState.new(map_size, catalog, rules, null, staff_rules, furniture_catalog, guest_rules)
+	var state := GameState.new(map_size, catalog, rules, null, staff_rules, furniture_catalog, guest_rules,
+			StarLevels.load_default() if stars_enabled else StarLevels.disabled())
 	state.clock.restore(reader.read_dict(data, "clock", "partida"), reader)
 	state.reputation.restore(reader.read_dict(data, "reputation", "partida"), reader)
 	# El mapa (con los muebles) antes que las piezas colocadas, las habitaciones y el inventario.
@@ -252,11 +267,19 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	state.spawner.restore(reader.read_dict(data, "spawner", "partida"), reader)
 	state.wander.restore(reader.read_dict(data, "wander", "partida"), reader)
 	state.economy.restore(reader.read_dict(data, "economy", "partida"), reader)
+	# Las estrellas, al final: miden el mapa, las habitaciones, los huéspedes, el personal, la
+	# reputación y el libro.
+	state.stars.restore(stars_data, reader)
 	if not reader.is_ok():
 		return _fail(result, reader)
 	state.storage.sync()
+	var recognized: int = 0
+	if stars_data.get("recognize", false) == true:
+		recognized = state.stars.recognize_existing()
 	result.state = state
 	result.warnings = reader.warnings
+	if recognized > 0:
+		result.warnings.push_front(STARS_MIGRATION_WARNING_FORMAT % recognized)
 	if needs_furniture_warning:
 		result.warnings.push_front(FURNITURE_MIGRATION_WARNING)
 	return result

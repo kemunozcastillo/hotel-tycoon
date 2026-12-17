@@ -187,6 +187,52 @@ func debug_complete_goals() -> void:
 		_done[i] = true
 
 
+## Estado guardado: si está activo, las estrellas, las metas tachadas de la siguiente y el mejor día.
+## El catálogo no se guarda (se lee de data/star_levels.json).
+func serialize() -> Dictionary:
+	var done: Array = []
+	for index: int in _done.keys():
+		done.append(index)
+	done.sort()
+	return {"enabled": enabled, "stars": _stars, "done": done, "best_day_income": _best_day_income}
+
+
+## Restaura lo guardado (`enabled` lo lee antes SaveGame para elegir el catálogo). Es un error lo mal
+## escrito (estrellas fuera de 0..5, metas negativas o repetidas, mejor día negativo); si el catálogo
+## cambió, se recorta con un aviso: más estrellas que niveles (y entonces sin metas tachadas) o metas
+## tachadas que la siguiente estrella ya no tiene.
+func restore(data: Dictionary, reader: SaveReader) -> void:
+	var where: String = "estrellas"
+	var stars: int = reader.read_int(data, "stars", where, 0, StarLevels.MAX_STARS)
+	var done_list: Array = reader.read_array(data, "done", where)
+	var done: Dictionary = {}
+	for i in range(done_list.size()):
+		var index: int = reader.as_int(done_list[i], "%s.done[%d]" % [where, i], 0)
+		if done.has(index):
+			reader.fail("%s.done: la meta %d está repetida" % [where, index])
+		done[index] = true
+	var best: int = reader.read_int(data, "best_day_income", where, 0)
+	_last_seen_day = _clock.get_day()
+	if not reader.is_ok() or not enabled:
+		return
+	_best_day_income = best
+	if stars > max_stars():
+		reader.warn("La partida tenía %d estrella(s) y ahora hay %d: se recortan" % [stars, max_stars()])
+		stars = max_stars()
+		done.clear()
+	_stars = stars
+	_done.clear()
+	var level: StarLevel = next_level()
+	var goal_count: int = level.goals.size() if level != null else 0
+	var indices: Array = done.keys()
+	indices.sort()
+	for index: int in indices:
+		if index < goal_count:
+			_done[index] = true
+		else:
+			reader.warn("La meta %d de la estrella %d ya no existe: se quita" % [index, _stars + 1])
+
+
 ## Ingresos por estancias de ese día.
 func _stay_income(day: int) -> int:
 	return _ledger.get_day_total(day, Ledger.Category.STAY_DEPOSIT) \

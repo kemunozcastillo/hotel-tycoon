@@ -953,3 +953,157 @@ func test_a_version_2_game_needs_its_terrain_data() -> void:
 	broken = data.duplicate(true)
 	((broken["grid"] as Dictionary)["terrain_palette"] as Array).pop_back() # la paleta es más corta que los índices
 	_expect_rejected(broken, "índices de terreno que la paleta no explica")
+
+
+# --- Estrellas (versión 6) --------------------------------------------------------------------------
+
+## Hotel de prueba con el catálogo real de estrellas, un baño público y una recepcionista: cumple las
+## metas de la 1.ª estrella salvo la del primer huésped atendido.
+func _star_hotel(seed_value: int = 13, auto_arrivals: bool = false) -> GameState:
+	var state := HotelFixture.build(1, seed_value, auto_arrivals, _rules(), null, null, StarLevels.load_default())
+	HotelFixture.add_public_bath(state)
+	state.staff.hire(RECEPTIONIST)
+	state.rooms.refresh()
+	return state
+
+
+func test_stars_round_trip() -> void:
+	var state := _star_hotel()
+	state.guests.total_left_happy = 1
+	state.stars.update()
+	assert_eq(state.stars.get_stars(), 1, "la 1.ª estrella")
+	state.guests.total_left_happy = 10
+	state.ledger.record(Ledger.Category.STAY_FINAL, 120, "liquidación")
+	state.stars.update()
+	assert_true(state.stars.is_goal_done(1), "10 huéspedes atendidos")
+	assert_false(state.stars.is_goal_done(0))
+	var saved: Dictionary = SaveGame.serialize(state)
+	assert_eq(saved["version"], 6)
+	assert_eq(saved["stars"], {"enabled": true, "stars": 1, "done": [1], "best_day_income": 120})
+	var loaded: GameState = _reload(state)
+	assert_true(loaded.stars.enabled)
+	assert_eq(loaded.stars.get_stars(), 1)
+	assert_true(loaded.stars.is_goal_done(1))
+	assert_eq(loaded.stars.best_day_income(), 120)
+	assert_false(loaded.build.stars_provider.is_null(), "el bloqueo sigue activo")
+	assert_true(_text(loaded) == _text(state), _diff(_text(state), _text(loaded)))
+
+
+func test_a_game_without_stars_loads_without_stars() -> void:
+	var loaded: GameState = _reload(_busy_hotel(5, false))
+	assert_false(loaded.stars.enabled)
+	assert_true(loaded.build.stars_provider.is_null())
+
+
+func test_a_loaded_game_with_stars_continues_exactly_like_the_original() -> void:
+	var state := _star_hotel(17, true)
+	HotelFixture.run(state, 60.0)
+	assert_eq(state.stars.get_stars(), 0, "aún nadie ha terminado su estancia")
+	var loaded: GameState = _reload(state)
+	var earned: Array[int] = [0, 0]
+	state.stars.star_earned.connect(func(stars: int) -> void: earned[0] = stars)
+	loaded.stars.star_earned.connect(func(stars: int) -> void: earned[1] = stars)
+	for step in range(400):
+		state.tick(1.0)
+		loaded.tick(1.0)
+		_shorten_stays(state)
+		_shorten_stays(loaded)
+		assert_eq(earned[1], earned[0], "paso %d: ganan la estrella a la vez" % step)
+		if earned[0] > 0:
+			break
+	assert_eq(earned[0], 1, "la 1.ª estrella se gana tras cargar")
+	assert_true(_text(loaded) == _text(state), _diff(_text(state), _text(loaded)))
+
+
+## Una partida de la versión 5 (sin la sección `stars` y con 8 totales por día en el libro).
+func _as_version_5(state: GameState) -> Dictionary:
+	var data: Dictionary = JSON.parse_string(_text(state))
+	data.erase("stars")
+	data["version"] = 5
+	var days: Dictionary = (data["ledger"] as Dictionary)["days"]
+	for key: String in days.keys():
+		(days[key] as Array).resize(8)
+	return data
+
+
+func test_a_version_5_game_gets_its_stars_recognized() -> void:
+	var state := _star_hotel()
+	state.guests.total_left_happy = 1
+	state.ledger.record(Ledger.Category.STAY_DEPOSIT, 90, "anticipo")
+	var result: SaveGame.LoadResult = SaveGame.restore(_as_version_5(state), _rules(), null, null, null, null)
+	assert_true(result.is_ok(), str(result.errors))
+	if not result.is_ok():
+		return
+	var loaded: GameState = result.state
+	assert_true(loaded.stars.enabled, "las partidas de antes juegan con estrellas")
+	assert_eq(loaded.stars.get_stars(), 1)
+	assert_eq(loaded.stars.best_day_income(), 90, "el mejor día sale de todo el libro")
+	assert_true(result.warnings.has(SaveGame.STARS_MIGRATION_WARNING_FORMAT % 1), str(result.warnings))
+	for day: int in loaded.ledger.get_days():
+		assert_eq(loaded.ledger.get_day_total(day, Ledger.Category.AWARD), 0, "sin premios")
+	assert_eq(loaded.ledger.balance, state.ledger.balance)
+	var saved: Dictionary = SaveGame.serialize(loaded)
+	assert_false((saved["stars"] as Dictionary).has("recognize"), "solo la pone la migración")
+
+
+func test_a_version_5_game_without_stars_to_recognize_has_no_warning() -> void:
+	var result: SaveGame.LoadResult = SaveGame.restore(_as_version_5(_busy_hotel(5, false)), _rules())
+	assert_true(result.is_ok(), str(result.errors))
+	if not result.is_ok():
+		return
+	assert_true(result.state.stars.enabled)
+	assert_eq(result.state.stars.get_stars(), 0)
+	for warning: String in result.warnings:
+		assert_false(warning.contains("estrella"), warning)
+
+
+func test_migrate_pads_the_version_5_ledger_days() -> void:
+	var data: Dictionary = _as_version_5(_busy_hotel(5, false))
+	var days: Dictionary = (data["ledger"] as Dictionary)["days"]
+	for key: String in days.keys():
+		(days[key] as Array).resize(7)
+	_expect_rejected_with(data, "totales", "días del libro con 7 totales en una versión 5")
+
+
+func test_broken_stars_are_rejected() -> void:
+	var good: Dictionary = JSON.parse_string(_text(_star_hotel()))
+	var cases: Array = [
+		["stars", -1, "estrellas negativas"],
+		["stars", 6, "más de 5 estrellas"],
+		["stars", "dos", "estrellas que no son un número"],
+		["done", [0, 0], "meta repetida"],
+		["done", [-1], "meta negativa"],
+		["done", "x", "done no es una lista"],
+		["best_day_income", -1, "mejor día negativo"],
+		["enabled", 1, "enabled no es true o false"],
+	]
+	for case: Array in cases:
+		var broken: Dictionary = good.duplicate(true)
+		(broken["stars"] as Dictionary)[case[0]] = case[1]
+		_expect_rejected(broken, case[2])
+	var missing: Dictionary = good.duplicate(true)
+	missing.erase("stars")
+	_expect_rejected(missing, "falta la sección de estrellas")
+
+
+func test_more_stars_than_levels_are_trimmed_with_a_warning() -> void:
+	var state := _star_hotel()
+	var small := StarLevels.parse('''{"star_levels": [
+		{"name": "A", "reward": 1, "goals": [{"kind": "guests_served", "target": 1}]},
+		{"name": "B", "reward": 1, "goals": [{"kind": "guests_served", "target": 5}]}]}''')
+	var progress := StarProgress.new(small, state.rooms, state.guests, state.staff, state.reputation,
+			state.ledger, state.clock, state.grid, state.guest_rules)
+	var reader := SaveReader.new()
+	progress.restore({"enabled": true, "stars": 4, "done": [0], "best_day_income": 0}, reader)
+	assert_true(reader.is_ok(), str(reader.errors))
+	assert_eq(progress.get_stars(), 2)
+	assert_false(progress.is_goal_done(0), "sin marcas")
+	assert_eq(reader.warnings.size(), 1, str(reader.warnings))
+	# Una meta tachada que la siguiente estrella ya no tiene se quita.
+	reader = SaveReader.new()
+	progress.restore({"enabled": true, "stars": 1, "done": [0, 3], "best_day_income": 0}, reader)
+	assert_true(reader.is_ok(), str(reader.errors))
+	assert_eq(progress.get_stars(), 1)
+	assert_true(progress.is_goal_done(0))
+	assert_false(progress.is_goal_done(3))
+	assert_eq(reader.warnings.size(), 1, str(reader.warnings))

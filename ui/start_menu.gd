@@ -1,7 +1,7 @@
 class_name StartMenu
 extends Control
-## Pantalla de inicio (escena principal del juego): Continuar, Nueva partida, Cargar partida y
-## Salir. Se construye por código. Una partida se carga y se valida aquí, antes de cambiar de
+## Pantalla de inicio (escena principal del juego): Continuar, Nueva partida, Cargar partida,
+## Opciones y Salir. Al arrancar aplica los ajustes de pantalla del jugador. Se construye por código. Una partida se carga y se valida aquí, antes de cambiar de
 ## escena: si el archivo está roto se avisa y no se sale del menú.
 
 const GAME_SCENE_PATH: String = "res://view/main.tscn"
@@ -17,11 +17,14 @@ var _load_button: Button
 var _quit_button: Button
 var _message: Label
 var _picker: SlotPicker
+var _options_button: Button
+var _options: OptionsBox
 var _continue_slot: StringName = &""
 
 
 func _ready() -> void:
 	RenderingServer.set_default_clear_color(BACKGROUND_COLOR)
+	DisplaySettings.current().apply(get_window()) # pantalla completa y escala, desde el arranque
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	var panel: PanelContainer = MenuStyle.centered_panel()
 	add_child(panel)
@@ -42,12 +45,12 @@ func _ready() -> void:
 	_load_button = MenuStyle.button("Cargar partida")
 	_load_button.pressed.connect(_open_picker.bind(SlotPicker.Purpose.LOAD))
 	_main_box.add_child(_load_button)
+	_options_button = MenuStyle.button("Opciones")
+	_options_button.pressed.connect(open_options)
+	_main_box.add_child(_options_button)
 	_quit_button = MenuStyle.button("Salir")
 	_quit_button.pressed.connect(func() -> void: get_tree().quit())
 	_main_box.add_child(_quit_button)
-	var sound_box := SoundSettingsBox.new()
-	_main_box.add_child(sound_box)
-	sound_box.setup(AudioSettings.current())
 	HotelAudio.ensure(get_tree()) # la música empieza ya en el menú
 
 	_picker = SlotPicker.new()
@@ -55,6 +58,12 @@ func _ready() -> void:
 	_picker.slot_chosen.connect(_on_slot_chosen)
 	_picker.back_pressed.connect(_show_main)
 	content.add_child(_picker)
+
+	_options = OptionsBox.new()
+	_options.visible = false
+	content.add_child(_options)
+	_options.setup(AudioSettings.current(), DisplaySettings.current())
+	_options.back_pressed.connect(_show_main)
 
 	_message = MenuStyle.message_label()
 	content.add_child(_message)
@@ -140,8 +149,25 @@ func _open_picker(purpose: SlotPicker.Purpose) -> void:
 	_picker.visible = true
 
 
+func get_options_button() -> Button:
+	return _options_button
+
+
+func get_options_box() -> OptionsBox:
+	return _options
+
+
+## Muestra las opciones (sonido, pantalla y cámara); «Volver» o Esc regresan.
+func open_options() -> void:
+	MenuStyle.show_message(_message, "")
+	_main_box.visible = false
+	_picker.visible = false
+	_options.visible = true
+
+
 func _show_main() -> void:
 	_picker.visible = false
+	_options.visible = false
 	_main_box.visible = true
 
 
@@ -152,11 +178,11 @@ func _on_slot_chosen(slot: StringName) -> void:
 		load_and_play(slot)
 
 
-## Esc dentro de la lista de ranuras vuelve atrás (o cancela la confirmación).
+## Esc dentro de la lista de ranuras o de las opciones vuelve atrás (o cancela la confirmación).
 func _unhandled_input(event: InputEvent) -> void:
-	if not event.is_action_pressed("ui_cancel") or not _picker.visible:
+	if not event.is_action_pressed("ui_cancel") or not (_picker.visible or _options.visible):
 		return
-	if _picker.is_confirming():
+	if _picker.visible and _picker.is_confirming():
 		_picker.cancel_confirmation()
 	else:
 		_show_main()

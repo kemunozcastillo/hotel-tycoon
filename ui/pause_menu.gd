@@ -1,6 +1,6 @@
 class_name PauseMenu
 extends CanvasLayer
-## Menú de pausa: Volver al juego, Guardar (elige ranura) y Menú principal. Se abre con Esc cuando
+## Menú de pausa: Volver al juego, Guardar (elige ranura), Opciones y Menú principal. Se abre con Esc cuando
 ## Esc no tiene otro uso (sin arrastre en curso ni herramienta elegida). Mientras está abierto el
 ## árbol está en pausa (el reloj no avanza y la construcción no recibe el ratón); este nodo sigue
 ## funcionando porque su `process_mode` es ALWAYS.
@@ -15,6 +15,8 @@ var _save_button: Button
 var _menu_button: Button
 var _message: Label
 var _picker: SlotPicker
+var _options_button: Button
+var _options: OptionsBox
 
 
 func setup(game: HotelGame) -> void:
@@ -46,13 +48,19 @@ func setup(game: HotelGame) -> void:
 	_save_button = MenuStyle.button("Guardar")
 	_save_button.pressed.connect(open_save_picker)
 	_main_box.add_child(_save_button)
+	_options_button = MenuStyle.button("Opciones")
+	_options_button.pressed.connect(open_options)
+	_main_box.add_child(_options_button)
 	_menu_button = MenuStyle.button("Menú principal")
 	_menu_button.pressed.connect(go_to_main_menu)
 	_main_box.add_child(_menu_button)
 	_main_box.add_child(MenuStyle.label("Lo que no esté guardado se pierde al salir al menú."))
-	var sound_box := SoundSettingsBox.new()
-	_main_box.add_child(sound_box)
-	sound_box.setup(AudioSettings.current())
+
+	_options = OptionsBox.new()
+	_options.visible = false
+	content.add_child(_options)
+	_options.setup(AudioSettings.current(), DisplaySettings.current())
+	_options.back_pressed.connect(_show_main)
 
 	_picker = SlotPicker.new()
 	_picker.visible = false
@@ -107,6 +115,22 @@ func get_save_button() -> Button:
 	return _save_button
 
 
+func get_options_button() -> Button:
+	return _options_button
+
+
+func get_options_box() -> OptionsBox:
+	return _options
+
+
+## Muestra las opciones (sonido, pantalla y cámara) en el mismo panel; «Volver» o Esc regresan.
+func open_options() -> void:
+	MenuStyle.show_message(_message, "")
+	_main_box.visible = false
+	_picker.visible = false
+	_options.visible = true
+
+
 func get_menu_button() -> Button:
 	return _menu_button
 
@@ -121,6 +145,7 @@ func get_message() -> String:
 
 func _show_main() -> void:
 	_picker.visible = false
+	_options.visible = false
 	_main_box.visible = true
 
 
@@ -141,7 +166,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	if visible:
 		if _picker.visible and _picker.is_confirming():
 			_picker.cancel_confirmation()
-		elif _picker.visible:
+		elif _picker.visible or _options.visible:
 			_show_main()
 		else:
 			close()

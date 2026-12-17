@@ -14,6 +14,8 @@ func _initialize() -> void:
 	_dir = args[0] if args.size() > 0 else "user://ui_showcase"
 	DirAccess.make_dir_recursive_absolute(_dir)
 	AudioServer.set_bus_mute(0, true)
+	# Ajustes de pantalla de prueba: ni se leen ni se escriben los del jugador.
+	DisplaySettings.set_current(DisplaySettings.load_from("user://test_ui_showcase"))
 	_main = load("res://view/main.tscn").instantiate()
 	_main.save_directory = "user://test_ui_showcase"
 	_main.autosave_enabled = false
@@ -70,6 +72,8 @@ func _initialize() -> void:
 
 	_main.pause_menu.open()
 	await _shot("11_pausa")
+	_main.pause_menu.open_options()
+	await _shot("14_opciones")
 	_main.pause_menu.close()
 
 	print("hecho")

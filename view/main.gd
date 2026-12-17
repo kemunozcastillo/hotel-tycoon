@@ -48,6 +48,15 @@ var staff_button: Button
 var inventory_button: Button
 ## «Ayuda [F1]»: abre la ventana de atajos.
 var help_button: Button
+## La cámara sigue la escala de la ventana (para que el mapa se vea igual con cualquier escala de la
+## interfaz) y la velocidad elegida en Opciones.
+func _apply_display() -> void:
+	if camera == null or not is_inside_tree():
+		return
+	camera.set_ui_scale(get_window().content_scale_factor)
+	camera.speed_factor = DisplaySettings.current().camera_speed
+
+
 ## El bloque de arriba a la derecha: estrellas y reloj, saldo, botones de los paneles y resumen.
 var right_panel: PanelContainer
 ## La fila de abajo: planta, «Al quitar» y paredes.
@@ -119,6 +128,9 @@ func _build() -> void:
 	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
 	add_child(camera)
 	camera.set_bounds(IsoProjection.map_world_bounds(state.grid.size).grow(CAMERA_MARGIN))
+	_apply_display()
+	if not DisplaySettings.current().changed.is_connected(_apply_display):
+		DisplaySettings.current().changed.connect(_apply_display)
 
 	hud = CanvasLayer.new()
 	add_child(hud)

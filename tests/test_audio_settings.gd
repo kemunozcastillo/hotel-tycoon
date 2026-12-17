@@ -128,3 +128,26 @@ func test_zero_volume_mutes_without_inf() -> void:
 	settings.music_volume = AudioSettings.DEFAULT_MUSIC
 	settings.apply()
 	assert_false(AudioServer.is_bus_mute(music))
+
+
+func test_saving_audio_keeps_display_section() -> void:
+	_clean()
+	var display := DisplaySettings.load_from(DIR)
+	display.ui_scale = 1.2
+	assert_eq(display.save(), OK)
+	var audio := AudioSettings.load_from(DIR)
+	audio.music_volume = 0.1
+	assert_eq(audio.save(), OK)
+	assert_near(DisplaySettings.load_from(DIR).ui_scale, 1.2, "el sonido no borra la sección de pantalla")
+
+
+func test_saving_display_keeps_audio_section() -> void:
+	_clean()
+	var audio := AudioSettings.load_from(DIR)
+	audio.music_volume = 0.15
+	audio.save()
+	var display := DisplaySettings.load_from(DIR)
+	display.fullscreen = true
+	display.save()
+	assert_near(AudioSettings.load_from(DIR).music_volume, 0.15, "la pantalla no borra la sección de sonido")
+	_clean()

@@ -164,3 +164,46 @@ func test_agent_boarded_is_emitted() -> void:
 	var agent: Agent = _passenger(state, 0, 1)
 	_run_until(state, func() -> bool: return agent.state == Agent.State.IDLE)
 	assert_eq(boarded, [[agent.id, _elevator(state).id]])
+
+
+func test_splitting_with_someone_waiting_above_keeps_them_going() -> void:
+	var state := _tower()
+	var cabin_id: int = _elevator(state).id
+	var waiter: Agent = _passenger(state, 3, 2)
+	_step(state)
+	assert_eq(waiter.state, Agent.State.WAITING_ELEVATOR)
+	assert_eq(state.elevators.elevator_of(waiter.id), cabin_id)
+	state.build.remove_elevator_at(SHAFT, 1) # la parte de arriba (2..3) es otro ascensor
+	assert_true(_run_until(state, func() -> bool: return waiter.get_spot() == Vector3i(8, 6, 2) and waiter.state == Agent.State.IDLE, 30.0) >= 0.0,
+			"vuelve a pedir el ascensor nuevo y llega")
+
+
+func test_merging_with_someone_waiting_above_keeps_them_going() -> void:
+	var state := GameState.new(Vector2i(16, 16))
+	for level in range(1, 4):
+		state.grid.add_level(level)
+	for level in range(0, 4):
+		state.build.fill_rect_floor(Rect2i(Vector2i(1, 1), Vector2i(12, 10)), level)
+	state.build.place_elevator(&"basic", SHAFT, 0, 0)
+	state.build.place_elevator(&"basic", SHAFT, 0, 2)
+	state.build.place_elevator(&"basic", SHAFT, 0, 3)
+	var waiter: Agent = _passenger(state, 3, 2)
+	var rider: Agent = _passenger(state, 2, 3)
+	assert_true(_run_until(state, func() -> bool: return rider.state == Agent.State.RIDING and waiter.state == Agent.State.WAITING_ELEVATOR, 10.0) >= 0.0)
+	state.build.place_elevator(&"basic", SHAFT, 0, 1) # se unen en uno de 0..3: el de arriba desaparece
+	assert_true(rider.state != Agent.State.RIDING)
+	assert_true(state.grid.is_walkable(rider.get_cell(), rider.level), "sale al rellano, no dentro del hueco")
+	assert_true(_run_until(state, func() -> bool: return waiter.get_spot() == Vector3i(8, 6, 2) and waiter.state == Agent.State.IDLE, 30.0) >= 0.0,
+			"quien esperaba vuelve a pedirlo y llega")
+	assert_true(_run_until(state, func() -> bool: return rider.get_spot() == Vector3i(8, 6, 3) and rider.state == Agent.State.IDLE, 30.0) >= 0.0)
+
+
+func test_a_new_destination_while_riding_is_kept() -> void:
+	var state := _tower()
+	var agent: Agent = state.agents.spawn(LANDING, 0)
+	agent.profile = TravelProfile.Kind.GUEST
+	assert_true(state.agents.set_destination(agent.id, Vector2i(3, 9), 3), "la ruta vieja sigue andando tras bajar")
+	assert_true(_run_until(state, func() -> bool: return agent.state == Agent.State.RIDING and agent.level >= 1) >= 0.0)
+	assert_true(state.agents.set_destination(agent.id, Vector2i(3, 3), 1))
+	assert_true(_run_until(state, func() -> bool: return agent.state == Agent.State.IDLE, 40.0) >= 0.0)
+	assert_eq(agent.get_spot(), Vector3i(3, 3, 1), "llega al destino nuevo")

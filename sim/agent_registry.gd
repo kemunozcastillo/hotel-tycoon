@@ -196,13 +196,30 @@ func alight(id: int, landing: Vector2i, level: int) -> void:
 		agent.path = agent.path.slice(index + 1)
 		agent.path_levels = agent.path_levels.slice(index + 1)
 	_set_state(agent, Agent.State.WALKING)
-	if index < 0 or (agent.path.is_empty() and agent.get_spot() != _destination_spot(agent)):
+	# Si le cambiaron el destino mientras viajaba, la ruta que le queda ya no lleva a él.
+	var last: Vector3i = agent.get_spot()
+	if not agent.path.is_empty():
+		var end: int = agent.path.size() - 1
+		last = Vector3i(agent.path[end].x, agent.path[end].y, agent.path_levels[end])
+	if index < 0 or (agent.has_destination and last != _destination_spot(agent)):
 		if not agent.has_destination or not _replan(agent):
 			_arrive_or_block(agent)
 			return
 	elif agent.path.is_empty():
 		_clear_route(agent)
 		_set_state(agent, Agent.State.IDLE)
+	agent_state_changed.emit(agent)
+
+
+## El sistema de ascensores olvidó la llamada del agente (su ascensor cambió de id, se unió a otro o
+## desapareció): deja de esperar y, en el próximo avance, comprueba su ruta y vuelve a pedir el
+## ascensor que le toque (o busca otro camino).
+func ride_dropped(id: int) -> void:
+	var agent: Agent = _agents.get(id) as Agent
+	if agent == null or agent.state != Agent.State.WAITING_ELEVATOR:
+		return
+	agent.planned_revision = -1
+	_set_state(agent, Agent.State.WALKING)
 	agent_state_changed.emit(agent)
 
 

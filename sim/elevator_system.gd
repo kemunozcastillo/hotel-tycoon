@@ -290,9 +290,12 @@ func _on_elevator_changed(elevator_id: int) -> void:
 			_by_agent.erase(agent_id)
 			var agent: Agent = _agents.get_agent(agent_id)
 			if agent != null:
-				_agents.eject(agent_id, agent.get_cell(), cabin.current_level())
+				# Si el hueco sigue siendo de otro ascensor (se unieron), sale a su rellano.
+				var level: int = cabin.current_level()
+				var other: Elevator = _grid.get_elevator_at(agent.get_cell(), level)
+				_agents.eject(agent_id, other.landing_cell() if other != null else agent.get_cell(), level)
 		for call: Dictionary in cabin.calls:
-			_by_agent.erase(int(call["agent_id"]))
+			_drop_call(call)
 		cabin_changed.emit(elevator_id)
 		return
 	if cabin == null:
@@ -315,13 +318,21 @@ func _on_elevator_changed(elevator_id: int) -> void:
 		if elevator.serves(int(call["from_level"])) and elevator.serves(int(call["to_level"])):
 			calls.append(call)
 		else:
-			_by_agent.erase(int(call["agent_id"]))
+			_drop_call(call)
 	cabin.calls = calls
 	if cabin_lost:
 		cabin.position = float(level)
 		cabin.door_minutes_left = 0.0
 		cabin.direction = 0
 	cabin_changed.emit(elevator_id)
+
+
+## Olvida una llamada y avisa a su agente, que dejará de esperar y volverá a pedir el ascensor que le
+## toque (o buscará otro camino).
+func _drop_call(call: Dictionary) -> void:
+	var agent_id: int = int(call["agent_id"])
+	_by_agent.erase(agent_id)
+	_agents.ride_dropped(agent_id)
 
 
 # --- Guardado -----------------------------------------------------------------------------------
@@ -355,6 +366,8 @@ func serialize() -> Dictionary:
 func restore(data: Dictionary, reader: SaveReader) -> void:
 	_cabins.clear()
 	_by_agent.clear()
+	var orphan_riders: Array[int] = []
+	var orphan_waiters: Array[int] = []
 	_next_order = reader.read_int(data, "next_order", "ascensores", 1)
 	var rows: Array = reader.read_array(data, "cabins", "ascensores")
 	for i in range(rows.size()):
@@ -364,9 +377,14 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 			continue
 		var id: int = reader.read_int(row, "elevator_id", where, 1)
 		var elevator: Elevator = _grid.get_elevator_by_id(id)
-		if elevator == null or _cabins.has(id):
-			if _cabins.has(id):
-				reader.fail("%s: cabina repetida" % where)
+		if elevator == null:
+			# Su modelo ya no existe (el mapa lo quitó con un aviso): quien iba dentro o lo esperaba
+			# se queda donde está y busca otro camino.
+			_note_orphans(row, "riders", orphan_riders)
+			_note_orphans(row, "calls", orphan_waiters)
+			continue
+		if _cabins.has(id):
+			reader.fail("%s: cabina repetida" % where)
 			continue
 		var cabin := ElevatorCabin.new(id, reader.read_float(row, "position", where, float(elevator.min_level), float(elevator.max_level)))
 		cabin.direction = reader.read_int(row, "direction", where, -1, 1)
@@ -399,9 +417,25 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 		_cabins[id] = cabin
 	for elevator: Elevator in _grid.get_elevators():
 		_cabin_for(elevator)
+	for agent_id: int in orphan_riders:
+		var agent: Agent = _agents.get_agent(agent_id)
+		if agent != null and agent.state == Agent.State.RIDING and not _by_agent.has(agent_id):
+			_agents.eject(agent_id, agent.get_cell(), agent.level)
+	for agent_id: int in orphan_waiters:
+		_agents.ride_dropped(agent_id)
 	for agent: Agent in _agents.get_agents():
 		if (agent.state == Agent.State.RIDING or agent.state == Agent.State.WAITING_ELEVATOR) and not _by_agent.has(agent.id):
 			reader.fail("ascensores: el agente %d está en un ascensor o esperándolo pero no figura en ninguna cabina" % agent.id)
+
+
+## Los agentes (primer valor de cada fila de `key`) de la cabina de un ascensor que ya no existe.
+static func _note_orphans(row: Dictionary, key: String, into: Array[int]) -> void:
+	if typeof(row.get(key)) != TYPE_ARRAY:
+		return
+	for entry: Variant in row[key]:
+		if typeof(entry) == TYPE_ARRAY and not (entry as Array).is_empty() \
+				and (typeof(entry[0]) == TYPE_INT or typeof(entry[0]) == TYPE_FLOAT):
+			into.append(int(entry[0]))
 
 
 func _check_agent(agent_id: int, expected: Agent.State, where: String, reader: SaveReader) -> bool:

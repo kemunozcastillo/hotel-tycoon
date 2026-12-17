@@ -213,7 +213,10 @@ Referencias de género: Project Hospital y Prison Architect.
     llamada más cercana por delante en su sentido (o a la más lejana, donde da la vuelta); sin
     llamadas se queda quieta. Bajan, suben por orden de llamada hasta `capacity` y abre
     `door_minutes`. Al quitar, recortar o partir un ascensor, quien va dentro sale en la planta servida
-    más cercana (o en el hueco) y recalcula. `GameState.tick`: …, agentes, **ascensores**, habitaciones…
+    más cercana (al rellano del ascensor unido si se unieron; si no, al hueco) y recalcula; las
+    llamadas que ya no se atienden se olvidan avisando al agente (`AgentRegistry.ride_dropped`: deja de
+    esperar y vuelve a pedir el ascensor que le toque o busca otro camino). Cambiar el destino de quien
+    va en la cabina se aplica al bajar (`alight` recalcula si la ruta ya no lleva a él). `GameState.tick`: …, agentes, **ascensores**, habitaciones…
   - **Huéspedes y personal**: llegan y se van por la planta 0 (`guest.level` / `member.level` es la
     planta de llegada; la actual es la del agente) y todas sus búsquedas (recepción, dormitorio, baño,
     tareas, almacén) usan `route_costs` sobre **todas** las plantas (de abajo arriba y por id). Los

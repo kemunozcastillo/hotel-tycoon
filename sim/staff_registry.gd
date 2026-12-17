@@ -1020,7 +1020,8 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 	member.state = reader.read_enum(row, "state", where, StaffMember.State.size()) as StaffMember.State
 	member.agent_id = reader.read_int(row, "agent_id", where, 0)
 	member.job_kind = reader.read_int(row, "job_kind", where, -1, Job.Kind.size() - 1)
-	member.job_ref = reader.read_int(row, "job_ref", where, 0)
+	# La clave de un montón del sótano es negativa (PiecePiles.key).
+	member.job_ref = reader.read_int(row, "job_ref", where)
 	member.entrance_cell = reader.read_vec2i(row, "entrance_cell", where)
 	member.target_cell = reader.read_vec2i(row, "target_cell", where)
 	member.target_level = reader.read_int(row, "target_level", where, -64, 64)

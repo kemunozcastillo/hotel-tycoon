@@ -168,3 +168,39 @@ func test_broken_elevator_data_is_rejected() -> void:
 	assert_true(result.warnings.size() > 0 and result.warnings[0].contains("teletransporte"), str(result.warnings))
 	assert_eq(result.state.grid.get_elevators().size(), 0)
 	assert_true(travellers.size() == 3)
+
+
+func test_a_handyman_going_for_a_basement_pile_survives_saving() -> void:
+	var state := HotelFixture.build(0, 2, false, _rules(), HotelFixture.staffed_rules())
+	state.clock.total_minutes = 9.0 * 60.0
+	state.staff.sync_clock()
+	HotelFixture.add_level(state, -1)
+	var storage := Rect2i(Vector2i(14, 4), Vector2i(2, 2))
+	state.build.build_room(storage, 0)
+	state.build.place_door(Edge.from_side(storage.position, Edge.Side.NORTH), 0)
+	state.rooms.set_room_type(state.rooms.get_room_at(storage.position, 0).id, &"storage")
+	HotelFixture.add_stairs(state, Vector2i(20, 9), -1)
+	state.piles.add(Vector2i(6, 6), -1, BuildItem.Kind.FLOOR, BuildItem.Condition.USED, 2)
+	var handyman: StaffMember = state.staff.hire(&"handyman")
+	assert_true(HotelFixture.run_until(state, func() -> bool: return handyman.job_kind == Job.Kind.HAUL, 30.0) >= 0.0)
+	assert_true(handyman.job_ref < 0, "la clave de un montón del sótano es negativa")
+	var errors: Array[String] = []
+	var result: SaveGame.LoadResult = SaveGame.restore(SaveGame.parse_text(_text(state), errors), _rules(),
+			null, HotelFixture.staffed_rules())
+	assert_true(result.is_ok(), str(result.errors))
+
+
+func test_a_vanished_model_with_people_inside_still_loads() -> void:
+	var state := _tower_hotel()
+	var travellers: Array[Agent] = _set_travellers(state)
+	var data: Dictionary = JSON.parse_string(_text(state))
+	((data["grid"] as Dictionary)["elevators"][0] as Array)[1] = "teletransporte"
+	var result: SaveGame.LoadResult = _restore(data)
+	assert_true(result.is_ok(), str(result.errors))
+	if not result.is_ok():
+		return
+	assert_true(result.warnings[0].contains("teletransporte"))
+	for agent: Agent in result.state.agents.get_agents():
+		assert_true(agent.state != Agent.State.RIDING and agent.state != Agent.State.WAITING_ELEVATOR,
+				"nadie se queda en un ascensor que ya no existe")
+	assert_true(travellers.size() == 3)

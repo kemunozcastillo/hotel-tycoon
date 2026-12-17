@@ -445,7 +445,8 @@ view/    main.tscn/main.gd (`HotelGame`, la partida), IsoProjection (única que 
          AgentsLayer / AgentView (uniformes del personal, huésped tumbado),
          FurnitureLayer (muebles), FurniturePreview (vista previa de un mueble),
          BuildController, WallStyle / WallViewMode / WallVisibility (alturas y modo corte de
-         paredes)
+         paredes); view/audio/: SoundSynth, SoundStyle, SoundLimiter, GameAudio, EffectsPlayer,
+         MusicPlayer, HotelAudio, AudioBuses, AudioSettings (sonido, ver «Sonido»)
 ui/      BuildToolbar (herramientas, paleta de tipos, fila de Muebles y Agente), WallModeBar,
          RoomInfoPanel, AgentInfoPanel, HotelStatusLabel, RoomTexts, GuestTexts y FurnitureTexts
          (textos en español), ClockLabel
@@ -455,14 +456,16 @@ ui/      BuildToolbar (herramientas, paleta de tipos, fila de Muebles y Agente),
          StaffTexts (textos del personal), ReviewTexts (textos de notas, reputación y baños),
          ReputationButton (reputación junto al saldo), ReputationPanel (opiniones, tecla O),
          StartMenu (pantalla de inicio, escena principal),
-         PauseMenu, SlotPicker, SaveSlotTexts y MenuStyle (menús y ranuras de partida)
+         PauseMenu, SlotPicker, SaveSlotTexts y MenuStyle (menús y ranuras de partida),
+         SoundSettingsBox (volumen de música y efectos y silencio, en la pausa y en el inicio)
 data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, niveles de confort,
          precios de estancia, mantenimiento y capacidad de almacén),
          furniture_types.json (muebles: tamaño, precio, confort, puntos de uso),
          economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
          staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres),
          guest_rules.json (ganas de ir al baño, puntos de la nota, reputación y queja)
-assets/  arte y audio (vacío; el arte se genera por código, ver «Estilo visual»)
+assets/  music/ (las dos pistas de música, CC0, con su procedencia en assets/music/CREDITS.md); el arte
+         y los efectos de sonido se generan por código (ver «Estilo visual» y «Sonido»)
 tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana
 ```
 
@@ -520,7 +523,9 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
   panel con `P`, editar el horario con clics reales, el aviso al rechazarlo, el recepcionista que
   desbloquea el check-in detrás del mostrador y el uniforme por color de píxeles), la limpieza
   (dormitorio sucio, la limpiadora y el aviso de cobertura), el operario (un montón que llega al
-  almacén, «Vender montones» y las cajas) y reloj. Las habitaciones con tipo se amueblan con
+  almacén, «Vender montones» y las cajas), el sonido (un solo `HotelAudio` también tras cargar, la
+  música sonando, un derribo de 6x6 que suena una vez como `remove_big`, el clic de un botón real y
+  el error sin fondos, mirando `EffectsPlayer.played`) y reloj. Las habitaciones con tipo se amueblan con
   `HotelFixture.furnish` (o con el mueble en un sitio fijo cuando importan las celdas). Admite
   hasta treinta y una rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver las
   llamadas `_save_args`; la 30.ª es el huésped tumbado y la 31.ª el panel de opiniones). La escena real tiene economía activa, así que
@@ -602,6 +607,59 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   con un tamaño distinto del previsto) se dibuja como una caja de su tamaño, altura y color
   (`FurnitureRecipe.default_for`): un mueble nuevo en el JSON se ve sin tocar código.
   `ArtStyle.furniture_recipe(tipo)` las guarda.
+
+## Sonido
+
+- Todo en `view/audio/`; **nada de audio en `sim/`** (sigue siendo headless): el audio solo escucha
+  señales. Los efectos se **generan por código** y la música son **dos pistas CC0** descargadas
+  (`assets/music/`, procedencia, licencia y huella en `assets/music/CREDITS.md`).
+- **Efectos** (`SoundSynth`, `SoundStyle`): `SoundSynth` (funciones puras) mezcla una receta (voces
+  seno/triángulo/cuadrada suave/ruido con barrido de frecuencia, ataque lineal y caída exponencial;
+  22 050 Hz, mono, 16 bits; pico normalizado a 0,9; el ruido con semilla) y la convierte en
+  `AudioStreamWAV`. `SoundStyle` (como `ArtStyle`) tiene, por id, la receta, el volumen, la pausa
+  mínima entre repeticiones (0,06 s; `error` 0,4) y la prioridad (0..10), y guarda los sonidos
+  generados. Ids: `place_floor/wall/door/furniture`, `remove`, `remove_big`, `error`, `cash`,
+  `coins`, `guest_arrived`, `desk_bell`, `guest_left`, `good_review`, `bad_review`, `hired`,
+  `speed`, `pause`, `click`, `star_earned`, `goal_completed`. Los efectos duran ≤ 0,6 s salvo
+  `remove_big` y `goal_completed`. Para añadir uno: una constante y una entrada en `classic()`.
+- **Límite** (`SoundLimiter`, lógica pura): un mismo efecto suena **una vez por fotograma** aunque se
+  pida cien veces (`remove` pedido 12 veces o más en un fotograma suena como `remove_big`), respeta su
+  pausa mínima (lo que llega antes se pierde, no se retrasa: arrastrar suelo suena con ritmo), varía
+  el tono ±4 % y deja pasar como mucho 8 a la vez, por prioridad; `pick_voice` quita la voz de menos
+  prioridad si están todas ocupadas.
+- **Qué suena** (`GameAudio`, un nodo por partida que crea `main.gd` en `_build()`): suelo puesto o
+  quitado (mira el mapa tras `cell_changed`), pared/puerta/arista vacía (`edge_changed`), mueble
+  puesto o quitado (`furniture_changed`), `funds_insufficient`, `hire_failed` y `schedule_rejected`
+  (`error`), anticipo y liquidación (`cash`), venta de piezas (`coins`; sueldos, mantenimiento y
+  devoluciones no suenan), llegada, check-in (`desk_bell`) y salida de huéspedes, nota ≥ 9
+  (`good_review`) o ≤ 4 (`bad_review`), contratar (`hired`) y la velocidad (`speed`, más agudo cuanto
+  más rápido; `pause`). Pide los efectos a un `Callable` sumidero `(id, pitch)`: en el juego
+  `HotelAudio.play_effect`, en los tests uno que los anota. Conecta con métodos, así que al cargar
+  (F9) el `GameAudio` viejo se libera y no quedan sonidos dobles. **Para enganchar señales nuevas**
+  (p. ej. los objetivos): `game_audio.play_event(&"star_earned")` o `play_event(&"goal_completed")`
+  conectado en `main.gd`; sus recetas ya existen.
+- **Reproducción** (`HotelAudio`): un nodo que vive mientras dura el programa, colgado de la raíz
+  del árbol (no de una escena) con `HotelAudio.ensure(get_tree())` (lo llaman el menú de inicio y
+  `main.gd`; una sola instancia en `static var`; se añade diferido). Así la música no se corta al
+  pasar del menú a la partida y no hace falta autoload ni tocar `project.godot`. `process_mode =
+  ALWAYS`: suena con el menú de pausa abierto. Dentro: `EffectsPlayer` (8 `AudioStreamPlayer` en el
+  canal `Effects`, genera todos los sonidos al empezar; `played` guarda lo último que sonó con su
+  fotograma, para las comprobaciones), `MusicPlayer` (las pistas en orden, alternas, con 3 s de
+  silencio entre una y otra; se importan **sin bucle** (`loop=false` en sus `.import`); baja 6 dB
+  con el árbol en pausa) y los **clics**: escucha `SceneTree.node_added` y conecta `pressed` de cada
+  `BaseButton` (sin tocar `ui/`).
+- **Canales y ajustes** (`AudioBuses`, `AudioSettings`): los canales `Music` y `Effects` (hacia
+  `Master`) se crean por código. `AudioSettings` lee y escribe `user://settings.cfg` (`ConfigFile`,
+  sección `audio`: `music_volume` 0,4, `effects_volume` 0,7, `muted`), aparte de las partidas: lo que
+  no vale vuelve al valor por defecto y lo que se sale de 0..1 se recorta. Volumen y silencio van en
+  `Music` y `Effects`, **nunca en `Master`** (las comprobaciones con ventana silencian `Master` sin
+  tocar los ajustes); volumen 0 = canal silenciado. `SoundSettingsBox` (`ui/`) guarda en cada cambio.
+- **Tests headless**: `run_tests` corre sin árbol ni fotogramas, así que no prueba los nodos de
+  `HotelAudio` (lo hacen las comprobaciones con ventana) y una barra (`Range`) fuera del árbol no
+  emite `value_changed` (el test la emite a mano). El controlador de audio vacío de `--headless` no
+  da errores.
+- **Exportación**: las pistas son recursos importados y el preset exporta `all_resources`, así que
+  van dentro del `.pck` sin tocar el filtro.
 
 ## Detalles a tener en cuenta
 
@@ -782,6 +840,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   paredes. Un archivo roto o inexistente avisa y no cambia nada. `Esc`, si no cancela nada de la
   construcción, abre el menú de pausa (ver «Pantalla de inicio, partidas y exportación»).
 - Reloj: `Espacio` pausa, `1` / `2` / `3` velocidades.
+- Sonido: en el menú de pausa y en el de inicio, barras de **Música** y **Efectos** (0-100 %) y la
+  casilla **Silencio**; se guardan al momento en `user://settings.cfg`, aparte de las partidas.
 
 ## Pantalla de inicio, partidas y exportación
 
@@ -810,11 +870,12 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   se pierde). Dentro, `Esc` vuelve atrás.
 - Verificación con ventana propia: `tests/menu_check.gd` (Nueva partida, Esc en cascada, guardar
   desde la pausa, Continuar (con las reglas reales de personal y de huéspedes), Cargar, confirmar al
-  sustituir, archivo roto; usa
-  `user://test_menu_saves`). Admite cuatro capturas tras `--`.
+  sustituir, archivo roto, el volumen en el inicio y en la pausa y la música sonando en ambos; usa
+  `user://test_menu_saves`). Admite cuatro capturas tras `--`. Las dos comprobaciones con ventana
+  silencian el canal `Master` al empezar (no escriben ajustes).
 - **Exportar a Windows**: `export_presets.cfg` tiene el preset «Windows Desktop» (incluye
   `data/*.json`, excluye `tests/*`, pck incrustado en el .exe, salida en `build/windows/`, carpeta
-  ignorada por git).
+  ignorada por git). La música (`assets/music/`) entra sola por ser un recurso importado.
 
   **Lo único que hay que instalar (una vez por equipo)** son las *export templates* de Godot
   **4.7.2 estándar** (no las de .NET): son los ejecutables base sobre los que Godot pega el juego.

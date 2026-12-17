@@ -388,7 +388,7 @@ func _furniture_removal_op(item: PlacedFurniture) -> BuildOp:
 
 
 ## Las operaciones de quitar el suelo de `cells` precedidas de lo que se cae con él: cada mueble que
-## ocupa alguna de esas celdas (una sola vez por mueble) y las paredes y puertas de la planta de encima
+## ocupa alguna de esas celdas o, si es una escalera, que sale en una de ellas (una sola vez por mueble) y las paredes y puertas de la planta de encima
 ## que se quedan sin apoyo (ninguna de sus dos celdas tendría suelo debajo).
 func _with_dependents(cells: Array[Vector2i], floor_ops: Array[BuildOp], level: int) -> Array[BuildOp]:
 	var ops: Array[BuildOp] = []
@@ -398,6 +398,11 @@ func _with_dependents(cells: Array[Vector2i], floor_ops: Array[BuildOp], level: 
 		if item != null and not seen.has(item.id):
 			seen[item.id] = true
 			_append(ops, _furniture_removal_op(item))
+		# Una escalera que sale en esta celda se queda sin salida.
+		var stairs: PlacedFurniture = _grid.get_stairs_exiting_at(cell, level)
+		if stairs != null and not seen.has(stairs.id):
+			seen[stairs.id] = true
+			_append(ops, _furniture_removal_op(stairs))
 	ops.append_array(_unsupported_edge_ops(cells, level))
 	ops.append_array(floor_ops)
 	return ops

@@ -1,0 +1,8 @@
+{
+	"elevator_types": [
+		{"id": "basic", "name": "Ascensor básico", "plural": "Ascensores básicos", "feminine": false, "color": "#8c9aa6", "capacity": 4, "speed": 1.0, "door_minutes": 0.5, "staff_only": false, "review_bonus": 0, "price_per_level": 300, "daily_upkeep": 5, "required_stars": 0},
+		{"id": "service", "name": "Montacargas", "plural": "Montacargas", "feminine": false, "color": "#7a7a5c", "capacity": 6, "speed": 1.0, "door_minutes": 0.5, "staff_only": true, "review_bonus": 0, "price_per_level": 350, "daily_upkeep": 5, "required_stars": 1},
+		{"id": "fast", "name": "Ascensor rápido", "plural": "Ascensores rápidos", "feminine": false, "color": "#5b7fa6", "capacity": 6, "speed": 3.0, "door_minutes": 0.5, "staff_only": false, "review_bonus": 0, "price_per_level": 600, "daily_upkeep": 10, "required_stars": 3},
+		{"id": "panoramic", "name": "Ascensor panorámico", "plural": "Ascensores panorámicos", "feminine": false, "color": "#c9a24a", "capacity": 8, "speed": 3.0, "door_minutes": 0.5, "staff_only": false, "review_bonus": 1, "price_per_level": 1000, "daily_upkeep": 15, "required_stars": 5}
+	]
+}

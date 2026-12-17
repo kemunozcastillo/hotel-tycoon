@@ -8,6 +8,7 @@
 		{"id": "wardrobe", "name": "Armario", "plural": "Armarios", "feminine": false, "color": "#7a5236", "size": [1, 1], "price": 45, "comfort": 3, "height": 30},
 		{"id": "sofa", "name": "Sofá", "plural": "Sofás", "feminine": false, "color": "#5a7bb5", "size": [1, 2], "price": 70, "comfort": 3, "height": 12},
 		{"id": "plant", "name": "Planta", "plural": "Plantas", "feminine": true, "color": "#3f8f3f", "size": [1, 1], "price": 15, "comfort": 1, "height": 22},
-		{"id": "rug", "name": "Alfombra", "plural": "Alfombras", "feminine": true, "color": "#b0473f", "size": [1, 1], "price": 25, "comfort": 1, "blocks": false, "height": 1}
+		{"id": "rug", "name": "Alfombra", "plural": "Alfombras", "feminine": true, "color": "#b0473f", "size": [1, 1], "price": 25, "comfort": 1, "blocks": false, "height": 1},
+		{"id": "stairs", "name": "Escalera", "plural": "Escaleras", "feminine": true, "color": "#a07a52", "size": [1, 2], "price": 120, "comfort": 0, "height": 24, "use_spots": [[0, 2]], "climb": {"exit": [0, -1]}}
 	]
 }

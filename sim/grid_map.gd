@@ -181,6 +181,35 @@ func get_furniture_by_id(id: int) -> PlacedFurniture:
 	return _furniture_items.get(id) as PlacedFurniture
 
 
+## Escaleras cuya planta de arriba es `level` (las que dejan su hueco en ese nivel), ordenadas por id.
+func get_upper_parts(level: int) -> Array[PlacedFurniture]:
+	var result: Array[PlacedFurniture] = []
+	for item: PlacedFurniture in get_stairs():
+		if item.upper_level() == level:
+			result.append(item)
+	return result
+
+
+## Todas las escaleras, ordenadas por id.
+func get_stairs() -> Array[PlacedFurniture]:
+	var result: Array[PlacedFurniture] = []
+	var ids: Array = _furniture_items.keys()
+	ids.sort()
+	for id: int in ids:
+		var item: PlacedFurniture = _furniture_items[id]
+		if item.has_climb():
+			result.append(item)
+	return result
+
+
+## La escalera que sale en esa celda de esa planta, o null.
+func get_stairs_exiting_at(cell: Vector2i, level: int) -> PlacedFurniture:
+	for item: PlacedFurniture in get_upper_parts(level):
+		if item.exit_cell() == cell:
+			return item
+	return null
+
+
 ## Muebles de un nivel, ordenados por id.
 func get_furniture_list(level: int) -> Array[PlacedFurniture]:
 	var result: Array[PlacedFurniture] = []
@@ -193,19 +222,17 @@ func get_furniture_list(level: int) -> Array[PlacedFurniture]:
 	return result
 
 
-## Coloca un mueble. Devuelve null si alguna celda cae fuera del mapa o ya está ocupada. Solo
-## valida eso: las reglas de juego (suelo, habitación, dinero) son de BuildCommands.
+## Coloca un mueble. Devuelve null si alguna celda cae fuera del mapa o ya está ocupada (una escalera,
+## también en la planta de encima, que tiene que existir). Solo valida eso: las reglas de juego
+## (suelo, habitación, dinero) son de BuildCommands.
 func add_furniture(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> PlacedFurniture:
 	if type == null or not has_level(level):
 		return null
 	var item := PlacedFurniture.new(next_furniture_id, type, level, origin, rotation)
-	var layer: LevelLayer = _layer(level)
-	for cell: Vector2i in item.cells():
-		if not in_bounds(cell) or layer.get_furniture_id(cell) != 0:
-			return null
+	if not _furniture_fits(item):
+		return null
 	next_furniture_id += 1
-	for cell: Vector2i in item.cells():
-		layer.set_furniture_id(cell, item.id)
+	_mark_furniture(item, item.id)
 	_furniture_items[item.id] = item
 	revision += 1
 	furniture_changed.emit(item, level)
@@ -217,13 +244,37 @@ func remove_furniture(id: int) -> bool:
 	var item: PlacedFurniture = get_furniture_by_id(id)
 	if item == null:
 		return false
-	var layer: LevelLayer = _layer(item.level)
-	for cell: Vector2i in item.cells():
-		layer.set_furniture_id(cell, 0)
+	_mark_furniture(item, 0)
 	_furniture_items.erase(id)
 	revision += 1
 	furniture_changed.emit(item, item.level)
 	return true
+
+
+## Las capas que ocupa un mueble: la suya y, una escalera, también la de encima (con la misma huella).
+func _furniture_layers(item: PlacedFurniture) -> Array[int]:
+	var levels: Array[int] = [item.level]
+	if item.has_climb():
+		levels.append(item.upper_level())
+	return levels
+
+
+## true si todas las celdas del mueble están en el mapa y libres en sus capas.
+func _furniture_fits(item: PlacedFurniture) -> bool:
+	for level: int in _furniture_layers(item):
+		if not has_level(level):
+			return false
+		for cell: Vector2i in item.cells():
+			if not in_bounds(cell) or _layer(level).get_furniture_id(cell) != 0:
+				return false
+	return true
+
+
+## Anota `id` (0 = libre) en las celdas del mueble de todas sus capas.
+func _mark_furniture(item: PlacedFurniture, id: int) -> void:
+	for level: int in _furniture_layers(item):
+		for cell: Vector2i in item.cells():
+			_layer(level).set_furniture_id(cell, id)
 
 
 ## true si se puede construir suelo (y paredes) en la celda. En la planta baja, si su terreno lo
@@ -336,7 +387,11 @@ func restore(data: Dictionary, reader: SaveReader, has_terrain: bool = true) -> 
 			continue
 		add_level(level)
 		_layer(level).restore(layer_data, reader, "mapa.levels[%d]" % level, remap)
-		_restore_furniture(layer_data, level, reader)
+	# Los muebles, cuando ya están todas las capas (una escalera ocupa también la de encima).
+	for level: int in get_levels():
+		var furniture_data: Variant = levels.get(str(level))
+		if typeof(furniture_data) == TYPE_DICTIONARY:
+			_restore_furniture(furniture_data as Dictionary, level, reader)
 	# Sin la clave (partidas guardadas antes de los muebles) se empieza por el 1.
 	var saved_next: int = reader.read_int(data, "next_furniture_id", "mapa", 1) if data.has("next_furniture_id") else 1
 	for id: int in _furniture_items.keys():
@@ -352,7 +407,6 @@ func restore(data: Dictionary, reader: SaveReader, has_terrain: bool = true) -> 
 func _restore_furniture(layer_data: Dictionary, level: int, reader: SaveReader) -> void:
 	if not layer_data.has("furniture"):
 		return
-	var layer: LevelLayer = _layer(level)
 	var rows: Array = reader.read_array(layer_data, "furniture", "mapa.levels[%d]" % level)
 	for i in range(rows.size()):
 		var where: String = "mapa.levels[%d].furniture[%d]" % [level, i]
@@ -371,15 +425,10 @@ func _restore_furniture(layer_data: Dictionary, level: int, reader: SaveReader) 
 			reader.fail("%s: el id %d está repetido" % [where, id])
 			continue
 		var item := PlacedFurniture.new(id, type, level, origin, rotation)
-		var free: bool = true
-		for cell: Vector2i in item.cells():
-			if not in_bounds(cell) or layer.get_furniture_id(cell) != 0:
-				free = false
-		if not free:
-			reader.fail("%s: fuera del mapa o encima de otro mueble" % where)
+		if not _furniture_fits(item):
+			reader.fail("%s: fuera del mapa, encima de otro mueble o sin planta encima" % where)
 			continue
-		for cell: Vector2i in item.cells():
-			layer.set_furniture_id(cell, id)
+		_mark_furniture(item, id)
 		_furniture_items[id] = item
 
 

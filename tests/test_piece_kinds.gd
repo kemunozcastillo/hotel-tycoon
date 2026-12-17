@@ -16,8 +16,8 @@ func _kind(kinds: PieceKinds, id: StringName) -> int:
 
 func test_counts_and_ids() -> void:
 	var kinds: PieceKinds = _kinds()
-	assert_eq(kinds.count(), 12)
-	assert_eq(kinds.slot_count(), 24)
+	assert_eq(kinds.count(), 13)
+	assert_eq(kinds.slot_count(), 26)
 	assert_eq(kinds.id_of(0), &"floor")
 	assert_eq(kinds.id_of(1), &"wall")
 	assert_eq(kinds.id_of(2), &"door")
@@ -25,7 +25,7 @@ func test_counts_and_ids() -> void:
 	assert_eq(kinds.kind_of_id(&"sofa"), 3 + 6)
 	assert_eq(kinds.kind_of_id(&"nada"), -1)
 	assert_eq(kinds.palette()[0], "floor")
-	assert_eq(kinds.palette().size(), 12)
+	assert_eq(kinds.palette().size(), 13)
 	assert_true(kinds.furniture_type_of(0) == null)
 	assert_eq(kinds.furniture_type_of(3).id, &"bed")
 	assert_eq(kinds.furniture_kind(kinds.furniture_type_of(9)), 9)
@@ -68,7 +68,7 @@ func test_inventory_stores_furniture_kinds() -> void:
 	inventory.add(bed, NEW)
 	assert_eq(inventory.total(bed), 1)
 	assert_eq(inventory.total_items(), 1)
-	assert_eq(inventory.slot_count(), 24)
+	assert_eq(inventory.slot_count(), 26)
 	assert_eq(inventory.take_for_building(bed), NEW)
 	assert_eq(inventory.total_items(), 0)
 
@@ -78,7 +78,7 @@ func test_piles_hold_furniture() -> void:
 	var piles := PiecePiles.new(kinds)
 	var bed: int = _kind(kinds, &"bed")
 	piles.add(Vector2i(1, 1), 0, bed, USED)
-	assert_eq(piles.contents(Vector2i(1, 1), 0).size(), 24)
+	assert_eq(piles.contents(Vector2i(1, 1), 0).size(), 26)
 	var taken: PackedInt32Array = piles.take(Vector2i(1, 1), 0, 5)
 	assert_eq(taken[Inventory.stock_index(bed, USED)], 1)
 	assert_eq(piles.total_items(), 0)
@@ -86,6 +86,6 @@ func test_piles_hold_furniture() -> void:
 
 func test_game_state_wires_kinds() -> void:
 	var state := GameState.new()
-	assert_eq(state.piece_kinds.count(), 12)
+	assert_eq(state.piece_kinds.count(), 13)
 	assert_true(state.inventory.kinds == state.piece_kinds)
 	assert_true(state.piles.kinds == state.piece_kinds)

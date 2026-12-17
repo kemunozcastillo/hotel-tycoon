@@ -20,6 +20,12 @@ static func problem_text(problem: FurniturePlacement.Problem, _type: FurnitureTy
 			return "No queda sitio para usarlo"
 		FurniturePlacement.Problem.COVERS_SPOT:
 			return "Tapa el acceso de otro mueble"
+		FurniturePlacement.Problem.NO_UPPER_LEVEL:
+			return "No hay planta encima"
+		FurniturePlacement.Problem.NO_UPPER_FLOOR:
+			return "Falta suelo arriba"
+		FurniturePlacement.Problem.EXIT_BLOCKED:
+			return "La salida está tapada"
 	return ""
 
 

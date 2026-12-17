@@ -12,6 +12,7 @@
 	"base_score": 7,
 	"wait_medium_minutes": 15,
 	"wait_long_minutes": 30,
+	"elevator_wait_minutes": 5,
 	"motives": {
 		"comfort_level": 1,
 		"private_bath": 1,
@@ -20,7 +21,8 @@
 		"bath_queue": -1,
 		"bath_far": -1,
 		"bath_desperate": -3,
-		"room_lost": -2
+		"room_lost": -2,
+		"elevator_wait": -1
 	},
 	"left_no_room_score": 1,
 	"left_no_bath_max_score": 3,

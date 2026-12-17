@@ -38,6 +38,8 @@ var room_id: int = 0
 ## Celda a la que se dirige ahora (puesto de la cola, dormitorio o entrada); solo vale si
 ## `has_target`.
 var target_cell: Vector2i = Vector2i.ZERO
+## La planta de `target_cell`.
+var target_level: int = 0
 var has_target: bool = false
 ## Minutos de juego esperando sin que le atiendan ni le den habitación (su paciencia).
 var waited_minutes: float = 0.0
@@ -82,6 +84,11 @@ var noted_bath_far: bool = false
 var noted_bath_desperate: bool = false
 ## true si se fue antes de tiempo por no poder ir al baño.
 var left_early: bool = false
+## Minutos que ha pasado en total esperando el ascensor en un rellano (cuenta para su nota).
+var elevator_wait_minutes: float = 0.0
+## Los puntos de nota del mejor ascensor en el que ha viajado (`ElevatorType.review_bonus`: el
+## panorámico).
+var elevator_bonus: int = 0
 ## La nota que dejó al irse (null hasta entonces).
 var review: GuestReview.Result = null
 

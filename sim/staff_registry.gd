@@ -59,6 +59,8 @@ const GATHER_RADIUS: float = 6.0
 const MAX_RESTORED_HOURS_BEHIND: int = GameClock.HOURS_PER_DAY
 ## Celda imposible: "no hay salida".
 const NO_CELL: Vector2i = Vector2i(-1, -1)
+## Celda y planta que devuelven las búsquedas cuando no hay ninguna.
+const NO_SPOT: Vector3i = Vector3i(-1, -1, -9999)
 ## Se contrató a un empleado.
 signal staff_hired(member: StaffMember)
 ## Se despidió a un empleado (ya no está en el registro; su agente puede seguir saliendo).
@@ -320,14 +322,14 @@ func tick(game_minutes: float) -> void:
 	if game_minutes <= 0.0:
 		return
 	if _job_sources.is_dirty():
-		_job_sources.sync(_level)
+		_job_sources.sync_all()
 	for member: StaffMember in get_members():
 		_update_member(member, game_minutes)
 	_update_departing(game_minutes)
 	# Lo que cambió durante el avance (una limpieza terminada) llega al tablón antes del reparto,
 	# para que nadie reserve la tarea de un dormitorio que ya está limpio.
 	if _job_sources.is_dirty():
-		_job_sources.sync(_level)
+		_job_sources.sync_all()
 	_assign_jobs()
 
 
@@ -386,14 +388,14 @@ func _follow_job(member: StaffMember, agent: Agent) -> void:
 	if job == null:
 		_drop_job(member)
 		return
-	if not member.has_target or member.target_cell != job.cell:
+	if not member.has_target or member.target_cell != job.cell or member.target_level != job.level:
 		_go_to_job(member, job) # la habitación cambió de forma y la tarea se movió
 		return
 	if agent.state != Agent.State.IDLE:
 		if member.blocked_minutes >= BLOCKED_PATIENCE_MINUTES:
 			_drop_job(member)
 		return
-	if agent.get_cell() == job.cell:
+	if agent.get_cell() == job.cell and agent.level == job.level:
 		_set_state(member, StaffMember.State.WORKING)
 	else:
 		_go_to_job(member, job) # se paró lejos de su tarea (alguien lo movió): vuelve
@@ -452,20 +454,28 @@ func _try_switch_desk(member: StaffMember) -> void:
 ## `JobBoard.pick` con los costes de ruta desde la celda del agente del empleado, o null.
 func _pick_from_agent(member: StaffMember, kind: int) -> Job:
 	var agent: Agent = _agents.get_agent(member.agent_id)
-	if agent == null or kind < 0 or not _jobs.has_free(kind as Job.Kind, member.level):
+	if agent == null or kind < 0 or not _jobs.has_free_anywhere(kind as Job.Kind):
 		return null # sin tarea libre no hace falta calcular las rutas
-	var costs: Dictionary = Pathfinder.reachable_costs(_grid, member.level, agent.get_cell())
+	var costs: Dictionary = Pathfinder.route_costs(_grid, agent.get_spot(), _staff_profile())
 	if kind == Job.Kind.HAUL:
-		if not _can_haul(member.level, costs):
+		if not _can_haul(costs):
 			return null
 		# Un montón en una celda que no se pisa (el que deja al derribarse el almacén bajo sus pies en
 		# un mapa sin terreno, por ejemplo) no se puede recoger: `find_path` no va a celdas no
 		# pisables, así que lo soltaría en el acto y lo volvería a reservar en cada tick. Queda ahí
 		# (se ve y se puede vender) hasta que su celda vuelva a pisarse. De `costs` solo la celda de
 		# origen puede no pisarse.
-		if not _grid.is_walkable(agent.get_cell(), member.level):
-			costs.erase(agent.get_cell())
-	return _jobs.pick(kind as Job.Kind, member.level, costs)
+		if not _grid.is_walkable(agent.get_cell(), agent.level):
+			costs.erase(agent.get_spot())
+	return _jobs.pick_anywhere(kind as Job.Kind, costs)
+
+
+## Cómo viaja el personal (la escalera a paso normal; puede usar el montacargas). Sin quien lleve las
+## cabinas, sin ascensores.
+func _staff_profile() -> TravelProfile:
+	var profile: TravelProfile = TravelProfile.of(TravelProfile.Kind.STAFF)
+	profile.elevators = not _agents.ride_requested.is_null()
+	return profile
 
 
 ## La clase de tarea de su tipo de empleado, o -1 si el tipo ya no existe.
@@ -489,7 +499,7 @@ func _take_job(member: StaffMember, job: Job) -> bool:
 ## Va a la celda de su tarea (GOING_TO_JOB); sin camino la suelta.
 func _go_to_job(member: StaffMember, job: Job) -> void:
 	member.blocked_minutes = 0.0
-	if not _send(member, job.cell):
+	if not _send(member, job.cell, job.level):
 		_drop_job(member)
 		return
 	_set_state(member, StaffMember.State.GOING_TO_JOB)
@@ -546,34 +556,37 @@ func _task_can_finish(member: StaffMember) -> bool:
 
 
 func _is_at_target(member: StaffMember, agent: Agent) -> bool:
-	return member.has_target and agent.state == Agent.State.IDLE and agent.get_cell() == member.target_cell
+	return member.has_target and agent.state == Agent.State.IDLE and agent.get_cell() == member.target_cell \
+			and agent.level == member.target_level
 
 
 # --- Operario ------------------------------------------------------------------------------
 
 ## Puede reservar un montón: queda sitio de verdad en el inventario (capacidad > piezas guardadas;
 ## lo que está en camino no cuenta aquí, porque es justo lo que va a entrar) y alcanza (`costs`)
-## alguna celda de un almacén operativo.
-func _can_haul(level: int, costs: Dictionary) -> bool:
+## alguna celda de un almacén operativo de cualquier planta (`costs`: (x, y, nivel) -> coste).
+func _can_haul(costs: Dictionary) -> bool:
 	if _inventory == null or _storage == null:
 		return false
 	if _inventory.get_capacity() <= _inventory.total_items():
 		return false
-	for cell: Vector2i in _storage_cells(level):
-		if costs.has(cell):
+	for spot: Vector3i in _storage_spots():
+		if costs.has(spot):
 			return true
 	return false
 
 
-## Las celdas de los almacenes operativos del nivel.
-func _storage_cells(level: int) -> Array[Vector2i]:
-	var cells: Array[Vector2i] = []
+## Las celdas (x, y, nivel) de los almacenes operativos de todas las plantas, de abajo arriba.
+func _storage_spots() -> Array[Vector3i]:
+	var spots: Array[Vector3i] = []
 	if _storage == null:
-		return cells
-	for room: Room in _rooms.get_rooms(level):
-		if _storage.capacity_of(room) > 0:
-			cells.append_array(room.cells)
-	return cells
+		return spots
+	for level: int in _grid.get_levels():
+		for room: Room in _rooms.get_rooms(level):
+			if _storage.capacity_of(room) > 0:
+				for cell: Vector2i in room.cells:
+					spots.append(Vector3i(cell.x, cell.y, level))
+	return spots
 
 
 func _is_storage_cell(level: int, cell: Vector2i) -> bool:
@@ -583,22 +596,22 @@ func _is_storage_cell(level: int, cell: Vector2i) -> bool:
 	return room != null and _storage.capacity_of(room) > 0
 
 
-## La celda de almacén operativo más cercana por coste de ruta desde `from` (a igual coste, la de
-## menor fila y luego columna), o NO_CELL si no se alcanza ninguna.
-func _nearest_storage_cell(level: int, from: Vector2i) -> Vector2i:
-	var cells: Array[Vector2i] = _storage_cells(level)
-	if cells.is_empty():
-		return NO_CELL
-	var costs: Dictionary = Pathfinder.reachable_costs(_grid, level, from)
-	var best: Vector2i = NO_CELL
+## La celda (x, y, nivel) de almacén operativo más cercana por coste de ruta desde `from` (a igual
+## coste, la de menor planta, fila y columna), o NO_SPOT si no se alcanza ninguna.
+func _nearest_storage_spot(from: Vector3i) -> Vector3i:
+	var spots: Array[Vector3i] = _storage_spots()
+	if spots.is_empty():
+		return NO_SPOT
+	var costs: Dictionary = Pathfinder.route_costs(_grid, from, _staff_profile())
+	var best: Vector3i = NO_SPOT
 	var best_cost: float = 0.0
-	for cell: Vector2i in cells:
-		if not costs.has(cell):
+	for spot: Vector3i in spots:
+		if not costs.has(spot):
 			continue
-		var cost: float = costs[cell]
-		if best == NO_CELL or cost < best_cost or (cost == best_cost \
-				and (cell.y < best.y or (cell.y == best.y and cell.x < best.x))):
-			best = cell
+		var cost: float = costs[spot]
+		if best == NO_SPOT or cost < best_cost or (cost == best_cost \
+				and [spot.z, spot.y, spot.x] < [best.z, best.y, best.x]):
+			best = spot
 			best_cost = cost
 	return best
 
@@ -613,7 +626,7 @@ func _work_pickup(member: StaffMember, agent: Agent, game_minutes: float) -> voi
 		return
 	var carried: int = _carried_count(member)
 	var wanted: int = CARRY_CAPACITY if carried == 0 else _gather_limit(member) - carried
-	var taken: PackedInt32Array = _piles.take(PiecePiles.cell_of(member.job_ref), member.level, maxi(wanted, 0))
+	var taken: PackedInt32Array = _piles.take(PiecePiles.cell_of(member.job_ref), PiecePiles.level_of(member.job_ref), maxi(wanted, 0))
 	_release_job(member)
 	if carried == 0 and _sum(taken) == 0:
 		_after_task(member)
@@ -640,15 +653,15 @@ func _gather_limit(member: StaffMember) -> int:
 func _try_gather(member: StaffMember, agent: Agent) -> bool:
 	if not is_on_shift(member) or _carried_count(member) >= _gather_limit(member):
 		return false
-	var from: Vector2i = agent.get_cell()
-	var costs: Dictionary = Pathfinder.reachable_costs(_grid, member.level, from)
-	if not _can_haul(member.level, costs):
+	var from: Vector3i = agent.get_spot()
+	var costs: Dictionary = Pathfinder.route_costs(_grid, from, _staff_profile())
+	if not _can_haul(costs):
 		return false
 	var near: Dictionary = {}
-	for cell: Vector2i in costs:
-		if cell != from and float(costs[cell]) <= GATHER_RADIUS:
-			near[cell] = costs[cell]
-	var job: Job = _jobs.pick(Job.Kind.HAUL, member.level, near)
+	for spot: Vector3i in costs:
+		if spot != from and float(costs[spot]) <= GATHER_RADIUS:
+			near[spot] = costs[spot]
+	var job: Job = _jobs.pick_anywhere(Job.Kind.HAUL, near)
 	return job != null and _take_job(member, job)
 
 
@@ -657,9 +670,9 @@ func _try_gather(member: StaffMember, agent: Agent) -> bool:
 func _carry_to_storage(member: StaffMember, agent: Agent) -> void:
 	member.work_minutes = 0.0
 	member.blocked_minutes = 0.0
-	var target: Vector2i = _nearest_storage_cell(member.level, agent.get_cell())
-	if target == NO_CELL or not _send(member, target):
-		_drop_carried(member, agent.get_cell())
+	var target: Vector3i = _nearest_storage_spot(agent.get_spot())
+	if target == NO_SPOT or not _send(member, Vector2i(target.x, target.y), target.z):
+		_drop_carried(member, agent.get_cell(), agent.level)
 		_after_task(member)
 		return
 	_set_state(member, StaffMember.State.CARRYING)
@@ -669,12 +682,12 @@ func _carry_to_storage(member: StaffMember, agent: Agent) -> void:
 ## al llegar, pasa a WORKING para entregarlas.
 func _follow_carry(member: StaffMember, agent: Agent) -> void:
 	if not member.has_target or agent.state == Agent.State.BLOCKED \
-			or not _is_storage_cell(member.level, member.target_cell):
+			or not _is_storage_cell(member.target_level, member.target_cell):
 		_carry_to_storage(member, agent)
 		return
 	if agent.state != Agent.State.IDLE:
 		return
-	if agent.get_cell() == member.target_cell:
+	if agent.get_cell() == member.target_cell and agent.level == member.target_level:
 		member.work_minutes = 0.0
 		_set_state(member, StaffMember.State.WORKING)
 	else:
@@ -685,20 +698,20 @@ func _follow_carry(member: StaffMember, agent: Agent) -> void:
 ## deja el resto en un montón allí. Si ya no está en un almacén, vuelve a llevarlo.
 func _work_delivering(member: StaffMember, agent: Agent, game_minutes: float) -> void:
 	if not member.has_target or agent.state != Agent.State.IDLE or agent.get_cell() != member.target_cell \
-			or not _is_storage_cell(member.level, member.target_cell):
+			or agent.level != member.target_level or not _is_storage_cell(member.target_level, member.target_cell):
 		_carry_to_storage(member, agent)
 		return
 	member.work_minutes += game_minutes
 	if member.work_minutes < PICKUP_MINUTES:
 		return
-	_deliver(member, member.target_cell)
+	_deliver(member, member.target_cell, member.target_level)
 	_after_task(member)
 
 
 ## Mete en el inventario lo que lleva hasta llenar la capacidad (las usadas primero, como al
 ## recogerlas) y deja el resto en un montón en `cell`. Lo que lleva ya ocupaba sitio, así que solo
 ## cuenta lo guardado de verdad.
-func _deliver(member: StaffMember, cell: Vector2i) -> void:
+func _deliver(member: StaffMember, cell: Vector2i, level: int) -> void:
 	var carried: PackedInt32Array = member.carrying
 	member.carrying = PackedInt32Array()
 	var room_left: int = maxi(_inventory.get_capacity() - _inventory.total_items(), 0)
@@ -708,11 +721,11 @@ func _deliver(member: StaffMember, cell: Vector2i) -> void:
 			var stored: int = mini(amount, room_left)
 			room_left -= stored
 			_inventory.add(kind, condition, stored)
-			_piles.add(cell, member.level, kind, condition, amount - stored)
+			_piles.add(cell, level, kind, condition, amount - stored)
 
 
-## Deja todo lo que lleva en un montón en `cell` (no se pierde nada).
-func _drop_carried(member: StaffMember, cell: Vector2i) -> void:
+## Deja todo lo que lleva en un montón en `cell` de `level` (no se pierde nada).
+func _drop_carried(member: StaffMember, cell: Vector2i, level: int) -> void:
 	var carried: PackedInt32Array = member.carrying
 	member.carrying = PackedInt32Array()
 	if _sum(carried) == 0:
@@ -720,7 +733,7 @@ func _drop_carried(member: StaffMember, cell: Vector2i) -> void:
 	for kind in range(_inventory.kinds.count()):
 		for condition in range(BuildItem.CONDITION_COUNT):
 			var amount: int = carried[Inventory.stock_index(kind, condition as BuildItem.Condition)]
-			_piles.add(cell, member.level, kind, condition as BuildItem.Condition, amount)
+			_piles.add(cell, level, kind, condition as BuildItem.Condition, amount)
 
 
 ## Deja lo que lleva donde está su agente (o, si ya no tiene, en la entrada por la que llegó).
@@ -728,7 +741,10 @@ func _drop_carried_at_body(member: StaffMember) -> void:
 	if _carried_count(member) == 0:
 		return
 	var agent: Agent = _agents.get_agent(member.agent_id)
-	_drop_carried(member, agent.get_cell() if agent != null else member.entrance_cell)
+	if agent != null:
+		_drop_carried(member, agent.get_cell(), agent.level)
+	else:
+		_drop_carried(member, member.entrance_cell, member.level)
 
 
 func _carried_count(member: StaffMember) -> int:
@@ -758,6 +774,7 @@ func _try_arrive(member: StaffMember) -> bool:
 	if agent == null:
 		return false
 	agent.wanders = false
+	agent.profile = TravelProfile.Kind.STAFF
 	member.agent_id = agent.id
 	_by_agent[agent.id] = member.id
 	member.entrance_cell = cell
@@ -773,7 +790,7 @@ func _start_leaving(member: StaffMember) -> void:
 	_release_job(member)
 	member.blocked_minutes = 0.0
 	var exit: Vector2i = _exit_cell(member.level, member.entrance_cell)
-	if exit == NO_CELL or not _send(member, exit):
+	if exit == NO_CELL or not _send(member, exit, member.level):
 		_go_off_duty(member)
 		return
 	_set_state(member, StaffMember.State.LEAVING)
@@ -816,7 +833,7 @@ func _exit_cell(level: int, preferred: Vector2i) -> Vector2i:
 ## El agente de un despedido camina a una entrada; si no puede, desaparece ya.
 func _start_departing(agent_id: int, level: int, preferred: Vector2i) -> void:
 	var exit: Vector2i = _exit_cell(level, preferred)
-	if exit == NO_CELL or not _agents.set_destination(agent_id, exit):
+	if exit == NO_CELL or not _agents.set_destination(agent_id, exit, level):
 		_agents.remove(agent_id)
 		return
 	_departing[agent_id] = exit
@@ -853,7 +870,7 @@ func _on_agent_removed(agent: Agent) -> void:
 	var member: StaffMember = get_member_by_agent(agent.id)
 	if member != null:
 		# El agente ya no está en el registro: lo que llevaba queda donde estaba.
-		_drop_carried(member, agent.get_cell())
+		_drop_carried(member, agent.get_cell(), agent.level)
 		_go_off_duty(member)
 
 
@@ -905,7 +922,8 @@ func serialize() -> Dictionary:
 			"schedule": member.schedule.serialize(), "state": member.state, "level": member.level,
 			"agent_id": member.agent_id, "job_kind": member.job_kind, "job_ref": member.job_ref,
 			"entrance_cell": SaveReader.vec2i_data(member.entrance_cell),
-			"target_cell": SaveReader.vec2i_data(member.target_cell), "has_target": member.has_target,
+			"target_cell": SaveReader.vec2i_data(member.target_cell), "target_level": member.target_level,
+			"has_target": member.has_target,
 			"work_minutes": SaveReader.float_data(member.work_minutes),
 			"blocked_minutes": SaveReader.float_data(member.blocked_minutes),
 			"accrued_wages": member.accrued_wages, "carrying": carrying,
@@ -1002,9 +1020,11 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 	member.state = reader.read_enum(row, "state", where, StaffMember.State.size()) as StaffMember.State
 	member.agent_id = reader.read_int(row, "agent_id", where, 0)
 	member.job_kind = reader.read_int(row, "job_kind", where, -1, Job.Kind.size() - 1)
-	member.job_ref = reader.read_int(row, "job_ref", where, 0)
+	# La clave de un montón del sótano es negativa (PiecePiles.key).
+	member.job_ref = reader.read_int(row, "job_ref", where)
 	member.entrance_cell = reader.read_vec2i(row, "entrance_cell", where)
 	member.target_cell = reader.read_vec2i(row, "target_cell", where)
+	member.target_level = reader.read_int(row, "target_level", where, -64, 64)
 	member.has_target = reader.read_bool(row, "has_target", where)
 	member.work_minutes = reader.read_float(row, "work_minutes", where, 0.0)
 	member.blocked_minutes = reader.read_float(row, "blocked_minutes", where, 0.0)
@@ -1069,12 +1089,12 @@ func _is_agent_taken(agent_id: int) -> bool:
 ## derribar la recepción), la sigue teniendo anotada sin reserva y el primer tick la suelta, como
 ## habría pasado en la partida original.
 func _restore_jobs(reader: SaveReader) -> void:
-	_job_sources.sync(_level)
+	_job_sources.sync_all()
 	for member: StaffMember in get_members():
 		if member.job_kind < 0:
 			continue
 		var job: Job = _jobs.find(member.job_kind as Job.Kind, member.job_ref)
-		if job == null or job.level != member.level:
+		if job == null:
 			continue
 		if not _jobs.reserve(job, member.id):
 			reader.fail("personal: la tarea de %s (%d) ya la tiene otro empleado" % [member.name, member.id])
@@ -1097,12 +1117,13 @@ func _release_job(member: StaffMember) -> void:
 	member.work_minutes = 0.0
 
 
-## Manda al agente del empleado a una celda y la recuerda como su objetivo. Devuelve false si no
-## hay camino.
-func _send(member: StaffMember, cell: Vector2i) -> bool:
+## Manda al agente del empleado a una celda de una planta y la recuerda como su objetivo. Devuelve
+## false si no hay camino.
+func _send(member: StaffMember, cell: Vector2i, level: int) -> bool:
 	member.target_cell = cell
+	member.target_level = level
 	member.has_target = true
-	return _agents.set_destination(member.agent_id, cell)
+	return _agents.set_destination(member.agent_id, cell, level)
 
 
 func _set_state(member: StaffMember, new_state: StaffMember.State) -> void:

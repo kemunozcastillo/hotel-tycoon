@@ -17,6 +17,8 @@ var pieces: PlacedPieces
 var room_types: RoomTypeCatalog
 var rooms: RoomRegistry
 var agents: AgentRegistry
+## Las cabinas de los ascensores (quién espera, quién va dentro y dónde están).
+var elevators: ElevatorSystem
 var wander: WanderBehavior
 var entrances: EntrancePoints
 var guests: GuestRegistry
@@ -68,6 +70,9 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	room_types.check_furniture(furniture)
 	rooms = RoomRegistry.new(grid, room_types)
 	agents = AgentRegistry.new(grid)
+	elevators = ElevatorSystem.new(grid, agents)
+	agents.ride_requested = elevators.request
+	agents.ride_cancelled = elevators.cancel
 	wander = WanderBehavior.new(grid, agents)
 	entrances = EntrancePoints.new(grid)
 	guest_rules = p_guest_rules if p_guest_rules != null else GuestRules.disabled()
@@ -75,6 +80,7 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	guests.rules = guest_rules
 	reputation = Reputation.new(guest_rules, clock)
 	guests.guest_reviewed.connect(reputation.add_review_of)
+	elevators.agent_boarded.connect(guests.note_elevator_ride)
 	spawner = GuestSpawner.new(guests)
 	spawner.interval_factor = reputation.arrival_factor
 	economy = Economy.new(rules, ledger, inventory, rooms, room_types, grid, guests, clock, piles, guest_rules)
@@ -108,11 +114,14 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	stars = StarProgress.new(star_levels, rooms, guests, staff, reputation, ledger, clock, grid, guest_rules)
 	if stars.enabled:
 		build.stars_provider = stars.unlocked_stars
+		# Los modelos de ascensor se desbloquean con las mismas estrellas que los muebles.
+		build.elevator_unlocked = stars.is_unlocked
 
 
-## Una partida nueva del juego real: mapa de tamaño normal con el exterior trazado (calle, acera y
-## césped) y los puntos de llegada de los huéspedes en los extremos de la acera. Por defecto usa las
-## reglas de economía, de personal, de huéspedes y de estrellas de data/.
+## Una partida nueva del juego real: mapa de tamaño normal con todas las plantas del hotel (vacías),
+## el exterior trazado en la planta baja (calle, acera y césped) y los puntos de llegada de los
+## huéspedes en los extremos de la acera. Por defecto usa las reglas de economía, de personal, de
+## huéspedes y de estrellas de data/.
 static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: StaffRules = null,
 		p_guest_rules: GuestRules = null, p_star_levels: StarLevels = null) -> GameState:
 	var state := GameState.new(DEFAULT_MAP_SIZE, null,
@@ -120,6 +129,8 @@ static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: St
 			p_staff_rules if p_staff_rules != null else StaffRules.load_default(), null,
 			p_guest_rules if p_guest_rules != null else GuestRules.load_default(),
 			p_star_levels if p_star_levels != null else StarLevels.load_default())
+	for level in range(GridMap2D.MIN_HOTEL_LEVEL, GridMap2D.MAX_HOTEL_LEVEL + 1):
+		state.grid.add_level(level)
 	TerrainGenerator.apply_default_layout(state.grid, 0)
 	for cell: Vector2i in TerrainGenerator.arrival_cells(state.grid.size):
 		state.entrances.add(cell, 0)
@@ -139,6 +150,7 @@ func tick(real_delta: float) -> void:
 	guests.tick(game_minutes)
 	wander.tick(game_minutes)
 	agents.tick(game_minutes)
+	elevators.tick(game_minutes)
 	rooms.refresh()
 	economy.update()
 	stars.update()

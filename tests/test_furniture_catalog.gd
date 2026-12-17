@@ -5,7 +5,7 @@ extends TestCase
 func test_default_catalog_loads_nine_types_without_warnings() -> void:
 	var catalog := FurnitureCatalog.load_file(FurnitureCatalog.DEFAULT_PATH, false)
 	assert_eq(catalog.warnings, [] as Array[String])
-	assert_eq(catalog.count(), 9)
+	assert_eq(catalog.count(), 10)
 	var bed: FurnitureType = catalog.get_type(&"bed")
 	assert_eq(bed.size, Vector2i(1, 2)); assert_eq(bed.price, 60); assert_eq(bed.comfort, 1)
 	assert_true(bed.blocks); assert_eq(bed.display_name, "Cama"); assert_true(bed.feminine)

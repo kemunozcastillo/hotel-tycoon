@@ -124,6 +124,21 @@ static func piles_waiting_text_of(state: GameState, level: int) -> String:
 			state.inventory.total_items(), state.staff.count_on_duty(HANDYMAN_TYPE))
 
 
+## Como `piles_waiting_text_of`, con los montones de todas las plantas.
+static func piles_waiting_text_all(state: GameState) -> String:
+	return GuestTexts.piles_waiting_text(state.piles.total_items(), state.inventory.get_capacity(),
+			state.inventory.total_items(), state.staff.count_on_duty(HANDYMAN_TYPE))
+
+
+## Como `cleaning_warning`, con los dormitorios sucios de todas las plantas.
+static func cleaning_warning_all(state: GameState) -> String:
+	if not state.staff_rules.staff_required:
+		return ""
+	if state.guests.count_dirty_bedrooms_all() > 0 and state.staff.count_on_duty(CLEANER_TYPE) == 0:
+		return "Sin limpieza en turno"
+	return ""
+
+
 ## Aviso de que hay dormitorios sucios y ninguna limpiadora en turno, o "". Solo con personal exigido.
 static func cleaning_warning(state: GameState, level: int) -> String:
 	if not state.staff_rules.staff_required:

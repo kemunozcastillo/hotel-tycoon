@@ -29,6 +29,8 @@ var job_ref: int = 0
 var entrance_cell: Vector2i = Vector2i.ZERO
 ## Celda a la que se dirige ahora; solo vale si `has_target`.
 var target_cell: Vector2i = Vector2i.ZERO
+## La planta de `target_cell`.
+var target_level: int = 0
 var has_target: bool = false
 ## Minutos que lleva trabajando en la tarea actual.
 var work_minutes: float = 0.0

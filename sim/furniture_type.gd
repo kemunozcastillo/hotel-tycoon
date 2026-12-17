@@ -30,6 +30,11 @@ var use_spots: Array[Vector2i] = []
 var has_staff_spot: bool = false
 ## Celda del empleado (mostrador), relativa al origen sin girar y fuera de la huella.
 var staff_spot: Vector2i = Vector2i.ZERO
+## Si es una escalera: une su planta con la de encima. Ocupa su huella en las dos plantas; se entra por
+## su punto de uso abajo y se sale por `climb_exit` arriba (relativa al origen sin girar, fuera de la
+## huella). En el JSON: `"climb": {"exit": [x, y]}`.
+var has_climb: bool = false
+var climb_exit: Vector2i = Vector2i.ZERO
 ## Posición en el catálogo (lo pone FurnitureCatalog).
 var index: int = 0
 ## Estrellas que necesita el hotel para poder colocarlo (0 = desde el principio; ver StarProgress).
@@ -113,6 +118,19 @@ static func from_dict(data: Dictionary, errors: Array[String]) -> FurnitureType:
 			type.has_staff_spot = true
 			type.staff_spot = staff as Vector2i
 
+	if data.has("climb"):
+		var raw_climb: Variant = data["climb"]
+		var exit: Variant = _read_pair((raw_climb as Dictionary).get("exit")) if typeof(raw_climb) == TYPE_DICTIONARY else null
+		if exit == null:
+			errors.append("'%s': 'climb' debe ser {\"exit\": [x, y]}" % label)
+		elif size_ok and _in_footprint(exit as Vector2i, type.size):
+			errors.append("'%s': la salida de 'climb' cae dentro de la huella" % label)
+		else:
+			type.has_climb = true
+			type.climb_exit = exit as Vector2i
+			if type.use_spots.is_empty():
+				errors.append("'%s': una escalera necesita un punto de uso (la entrada)" % label)
+
 	return type if errors.size() == count_before else null
 
 
@@ -153,6 +171,11 @@ func use_cells(origin: Vector2i, rotation: int) -> Array[Vector2i]:
 ## Celda del empleado (solo si `has_staff_spot`).
 func staff_cell(origin: Vector2i, rotation: int) -> Vector2i:
 	return origin + rotate_offset(staff_spot, size, rotation)
+
+
+## Celda de salida en la planta de encima (solo si `has_climb`).
+func exit_cell(origin: Vector2i, rotation: int) -> Vector2i:
+	return origin + rotate_offset(climb_exit, size, rotation)
 
 
 static func _sort_cells(cells: Array[Vector2i]) -> void:

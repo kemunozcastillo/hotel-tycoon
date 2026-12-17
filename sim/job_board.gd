@@ -116,6 +116,30 @@ func has_free(kind: Job.Kind, level: int) -> bool:
 	return false
 
 
+## true si hay alguna tarea libre de esa clase en cualquier nivel.
+func has_free_anywhere(kind: Job.Kind) -> bool:
+	for job: Job in _jobs.values():
+		if job.kind == kind and job.reserved_by == 0:
+			return true
+	return false
+
+
+## Como `pick`, en cualquier nivel: `costs` es (x, y, nivel) -> coste (Pathfinder.route_costs).
+func pick_anywhere(kind: Job.Kind, costs: Dictionary) -> Job:
+	var best: Job = null
+	var best_cost: float = 0.0
+	for job in get_jobs(kind): # ya ordenadas por ref_id
+		var key := Vector3i(job.cell.x, job.cell.y, job.level)
+		if job.reserved_by != 0 or not costs.has(key):
+			continue
+		var cost: float = costs[key]
+		if best == null or job.priority > best.priority \
+				or (job.priority == best.priority and cost < best_cost):
+			best = job
+			best_cost = cost
+	return best
+
+
 ## La tarea libre de esa clase y nivel cuya celda está en `costs` (celda -> coste, de
 ## Pathfinder.reachable_costs): mayor prioridad, luego menor coste, luego menor ref_id.
 ## Nunca desempata por Job.id (los ids se regeneran al cargar una partida).

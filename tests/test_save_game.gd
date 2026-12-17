@@ -978,7 +978,7 @@ func test_stars_round_trip() -> void:
 	assert_true(state.stars.is_goal_done(1), "10 huéspedes atendidos")
 	assert_false(state.stars.is_goal_done(0))
 	var saved: Dictionary = SaveGame.serialize(state)
-	assert_eq(saved["version"], 6)
+	assert_eq(saved["version"], SaveGame.VERSION)
 	assert_eq(saved["stars"], {"enabled": true, "stars": 1, "done": [1], "best_day_income": 120})
 	var loaded: GameState = _reload(state)
 	assert_true(loaded.stars.enabled)

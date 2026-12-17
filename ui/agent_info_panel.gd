@@ -59,13 +59,16 @@ static func describe(agent: Agent, guest: Guest = null, member: StaffMember = nu
 	if member != null and staff != null and rules != null:
 		return StaffTexts.describe(member, staff, rules) + "\nSe gestiona en el panel de personal (P)"
 	if guest != null:
-		return GuestTexts.describe(guest, reason, review) + "\nClic der.: enviarlo a una celda   Supr: eliminarlo"
+		return GuestTexts.describe(guest, reason, review, agent) + "\nClic der.: enviarlo a una celda   Supr: eliminarlo"
 	var text: String = "Agente %d\n" % agent.id
+	var travel: String = GuestTexts.travel_text(agent)
 	match agent.state:
 		Agent.State.WALKING:
-			text += "Camina hacia (%d, %d)" % [agent.destination.x, agent.destination.y]
+			text += travel if not travel.is_empty() else "Camina hacia (%d, %d)" % [agent.destination.x, agent.destination.y]
 		Agent.State.BLOCKED:
 			text += "Bloqueado: no hay camino a (%d, %d)" % [agent.destination.x, agent.destination.y]
+		Agent.State.WAITING_ELEVATOR, Agent.State.RIDING:
+			text += travel
 		_:
 			text += "Quieto"
 	text += "\nClic der.: enviarlo a una celda   Supr: eliminarlo"

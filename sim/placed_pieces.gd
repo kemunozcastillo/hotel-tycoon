@@ -33,6 +33,7 @@ func _init(grid: GridMap2D, clock: GameClock, rules: EconomyRules) -> void:
 	grid.cell_changed.connect(_on_cell_changed.bind(grid))
 	grid.edge_changed.connect(_on_edge_changed.bind(grid))
 	grid.furniture_changed.connect(_on_furniture_changed.bind(grid))
+	grid.shaft_changed.connect(_on_shaft_changed.bind(grid))
 
 
 ## Estado del suelo de la celda (USADA si no hay registro).
@@ -48,6 +49,11 @@ func edge_condition(edge: Edge, level: int) -> BuildItem.Condition:
 ## Estado del mueble con ese id (USADA si no hay registro).
 func furniture_condition(id: int) -> BuildItem.Condition:
 	return _condition_of(_furniture_key(id))
+
+
+## Estado de la planta de ascensor cuyo hueco está en esa celda (USADA si no hay registro).
+func elevator_condition(cell: Vector2i, level: int) -> BuildItem.Condition:
+	return _condition_of(_shaft_key(cell, level))
 
 
 func mark_furniture_used(id: int) -> void:
@@ -99,6 +105,19 @@ func _furniture_key(id: int, level: int = -1) -> Vector4i:
 	return Vector4i(level, id, 0, 3)
 
 
+## Una planta de ascensor: [nivel, x, y, 4].
+func _shaft_key(cell: Vector2i, level: int) -> Vector4i:
+	return Vector4i(level, cell.x, cell.y, 4)
+
+
+func _on_shaft_changed(cell: Vector2i, level: int, grid: GridMap2D) -> void:
+	var key: Vector4i = _shaft_key(cell, level)
+	if grid.get_elevator_at(cell, level) != null:
+		_stamp(key)
+	else:
+		_records.erase(key)
+
+
 func _on_furniture_changed(item: PlacedFurniture, _level: int, grid: GridMap2D) -> void:
 	var key: Vector4i = _furniture_key(item.id, item.level)
 	if grid.get_furniture_by_id(item.id) != null:
@@ -131,7 +150,7 @@ func _stamp(key: Vector4i) -> void:
 # --- Guardado -----------------------------------------------------------------------------------
 
 ## Una fila por pieza: [nivel, x, y, código, momento en que se colocó, usada]. Para un mueble
-## (código 3) es [nivel, id, 0, 3, ...].
+## (código 3) es [nivel, id, 0, 3, ...]; para una planta de ascensor, el código es 4.
 func serialize() -> Dictionary:
 	var rows: Array = []
 	var keys: Array = _records.keys()
@@ -161,7 +180,7 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 			continue
 		record.used = row[5] as bool
 		var level: int = reader.as_int(row[0], where + "[0]", -64, 64)
-		var code: int = reader.as_int(row[3], where + "[3]", 0, 3)
+		var code: int = reader.as_int(row[3], where + "[3]", 0, 4)
 		var key: Vector4i
 		if code == 3:
 			# Un mueble: [nivel, id, 0, 3]. Si su tipo ya no existe, el mapa lo quitó (con un aviso) y

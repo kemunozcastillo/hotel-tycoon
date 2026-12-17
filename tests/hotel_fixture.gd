@@ -170,3 +170,59 @@ static func run_until(state: GameState, condition: Callable, max_minutes: float 
 		state.tick(0.1)
 		elapsed += 0.1
 	return elapsed if condition.call() else -1.0
+
+
+# --- Varias plantas ------------------------------------------------------------------------------
+
+## Crea las plantas que falten hasta `level` (o desde él hasta la 0, si es un sótano) con suelo en
+## todo el mapa (cada una apoyada en la de debajo).
+static func add_level(state: GameState, level: int) -> void:
+	var step: int = 1 if level > 0 else -1
+	for current in range(step, level + step, step):
+		if state.grid.add_level(current):
+			state.build.fill_rect_floor(Rect2i(Vector2i.ZERO, MAP_SIZE), current)
+
+
+## Un dormitorio amueblado en la planta `level` (la crea si hace falta) con la puerta al norte de su
+## esquina. Devuelve la habitación, o null si no se pudo amueblar.
+static func add_upper_bedroom(state: GameState, level: int, rect: Rect2i) -> Room:
+	add_level(state, level)
+	state.build.build_room(rect, level)
+	state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), level)
+	state.rooms.set_room_type(state.rooms.get_room_at(rect.position, level).id, GuestRegistry.BEDROOM_TYPE)
+	if not furnish(state, state.rooms.get_room_at(rect.position, level)):
+		return null
+	return state.rooms.get_room_at(rect.position, level)
+
+
+## Un ascensor del modelo `type_id` en `cell` con la puerta hacia `rotation`, de `min_level` a
+## `max_level` (crea las plantas que falten).
+static func add_elevator(state: GameState, type_id: StringName, cell: Vector2i, rotation: int,
+		min_level: int, max_level: int) -> Elevator:
+	add_level(state, min_level)
+	add_level(state, max_level)
+	for level in range(min_level, max_level + 1):
+		state.build.place_elevator(type_id, cell, rotation, level)
+	return state.grid.get_elevator_at(cell, min_level)
+
+
+## Una escalera en `origin` de la planta `level` hacia la de encima (crea las plantas que falten).
+static func add_stairs(state: GameState, origin: Vector2i, level: int, rotation: int = 0) -> PlacedFurniture:
+	add_level(state, level + 1)
+	if level < 0:
+		add_level(state, level)
+	state.build.place_furniture(&"stairs", origin, rotation, level)
+	return state.grid.get_furniture_at(origin, level)
+
+
+## Un baño amueblado en la planta `level` con la puerta `door`. Devuelve el baño, o null si no se pudo
+## amueblar.
+static func add_bath_at(state: GameState, rect: Rect2i, door: Edge, level: int) -> Room:
+	add_level(state, level)
+	state.build.build_room(rect, level)
+	state.build.place_door(door, level)
+	var bath: Room = state.rooms.get_room_at(rect.position, level)
+	state.rooms.set_room_type(bath.id, BathroomFinder.BATHROOM_TYPE)
+	if not furnish(state, bath):
+		return null
+	return state.rooms.get_room_at(rect.position, level)

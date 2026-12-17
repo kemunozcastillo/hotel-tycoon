@@ -123,10 +123,20 @@ func _redraw_all() -> void:
 
 func _update_terrain(cell: Vector2i) -> void:
 	var coords: Vector2i = TilesetFactory.terrain_coords(_grid.get_terrain_index(cell, _level))
+	# En el sótano, lo que se puede excavar (bajo el césped) y aún no tiene suelo se ve como tierra.
+	if _level < 0 and _grid.in_bounds(cell) and _grid.get_floor_type(cell, _level) == CellTypes.FloorType.NONE \
+			and _grid.is_buildable_cell(cell, _level):
+		_terrain.set_cell(cell, TilesetFactory.DIRT_SOURCE_ID, TilesetFactory.DIRT_COORDS)
+		return
 	if coords.x < 0 or not _grid.in_bounds(cell):
 		_terrain.erase_cell(cell)
 	else:
 		_terrain.set_cell(cell, TilesetFactory.TERRAIN_SOURCE_ID, coords)
+
+
+## true si la celda se dibuja como tierra del sótano (se puede excavar).
+func is_dirt(cell: Vector2i) -> bool:
+	return _terrain.get_cell_source_id(cell) == TilesetFactory.DIRT_SOURCE_ID
 
 
 ## Coordenadas de atlas del tile de terreno de una celda ((-1, -1) si no hay ninguno).
@@ -211,9 +221,13 @@ func _height_of(edge: Edge, type: CellTypes.EdgeType) -> WallStyle.Height:
 
 
 func _on_cell_changed(cell: Vector2i, level: int) -> void:
+	if level == 0 and _level < 0:
+		_update_terrain(cell) # el terreno de la planta baja decide lo que se excava
 	if level != _level:
 		return
 	_update_ground(cell)
+	if _level < 0:
+		_update_terrain(cell)
 	# En el modo corte, el suelo de una celda decide la altura de las paredes que tiene delante.
 	if _wall_mode == WallViewMode.Mode.CUTAWAY:
 		for wall_cell: Vector2i in WallVisibility.dependent_wall_cells(cell):
@@ -221,7 +235,7 @@ func _on_cell_changed(cell: Vector2i, level: int) -> void:
 
 
 func _on_terrain_changed(cell: Vector2i, level: int) -> void:
-	if level == _level:
+	if level == _level or (level == 0 and _level < 0):
 		_update_terrain(cell)
 
 

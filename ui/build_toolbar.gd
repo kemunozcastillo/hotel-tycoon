@@ -5,6 +5,10 @@ extends PanelContainer
 
 const HINT_TEXT: String = "Izq.: construir   Der.: quitar   Mayús+arrastrar: rectángulo   Esc: salir"
 const FURNITURE_HINT_TEXT: String = "Izq.: colocar   Der.: quitar   R: girar   Esc: salir"
+## Ancho máximo de las filas de muebles y ascensores: más largas saltan de línea, para no meterse
+## debajo del saldo y del resumen (arriba a la derecha).
+const ROW_MAX_WIDTH: float = 720.0
+const ELEVATOR_HINT_TEXT: String = "Izq.: construir esta planta   Der.: quitar esta planta   R: girar la puerta   Esc: salir"
 
 var _controller: BuildController
 var _group: ButtonGroup
@@ -12,7 +16,7 @@ var _tool_buttons: Dictionary = {} # BuildController.Tool -> Button
 var _type_buttons: Dictionary = {} # StringName (id del tipo) -> Button
 var _furniture_buttons: Dictionary = {} # StringName (id del mueble) -> Button
 var _furniture_toggle: Button
-var _furniture_row: HBoxContainer
+var _furniture_row: HFlowContainer
 # true mientras la fila de muebles está abierta (botón «Muebles» pulsado).
 var _furniture_open: bool = false
 # true mientras un cambio de herramienta lo provoca la propia fila de muebles.
@@ -24,10 +28,21 @@ var _furniture_group: ButtonGroup
 var _stars: StarProgress = null
 var _furniture: FurnitureCatalog = null
 var _hint: Label
+# La fila de ascensores, como la de muebles.
+var _elevator_buttons: Dictionary = {} # StringName (id del modelo) -> Button
+var _elevator_types: Dictionary = {} # StringName -> ElevatorType
+var _elevator_toggle: Button
+var _elevator_row: HFlowContainer
+var _elevator_open: bool = false
+var _elevator_group: ButtonGroup
+## `Callable(type: ElevatorType) -> bool`: si el modelo está desbloqueado (vacío = todos).
+var _elevator_unlocked: Callable
 
 
 func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: FurnitureCatalog = null,
-		stars: StarProgress = null) -> void:
+		stars: StarProgress = null, elevators: ElevatorCatalog = null,
+		elevator_unlocked: Callable = Callable()) -> void:
+	_elevator_unlocked = elevator_unlocked
 	_controller = controller
 	_stars = stars
 	_furniture = furniture
@@ -55,8 +70,7 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 		box.add_child(VSeparator.new())
 		_furniture_toggle = _make_button(box, _group, "Muebles")
 		_furniture_toggle.toggled.connect(_on_furniture_toggle_toggled)
-		_furniture_row = HBoxContainer.new()
-		_furniture_row.add_theme_constant_override("separation", 8)
+		_furniture_row = _make_row()
 		_furniture_row.visible = false
 		_furniture_group = ButtonGroup.new()
 		_furniture_group.allow_unpress = true
@@ -66,6 +80,22 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 		refresh_locks()
 		if stars != null:
 			stars.star_earned.connect(_on_star_earned)
+
+	# Ascensores: un botón que abre una fila con un botón por modelo (los bloqueados, desactivados).
+	if elevators != null and elevators.count() > 0:
+		_elevator_toggle = _make_button(box, _group, "Ascensores")
+		_elevator_toggle.toggled.connect(_on_elevator_toggle_toggled)
+		_elevator_row = _make_row()
+		_elevator_row.visible = false
+		_elevator_group = ButtonGroup.new()
+		_elevator_group.allow_unpress = true
+		rows.add_child(_elevator_row)
+		for type: ElevatorType in elevators.get_types():
+			var button: Button = _make_button(_elevator_row, _elevator_group, "")
+			button.toggled.connect(_on_elevator_button_toggled.bind(type.id))
+			_elevator_buttons[type.id] = button
+			_elevator_types[type.id] = type
+		refresh_elevator_locks()
 
 	# Herramienta de desarrollo para crear, seleccionar y mandar agentes.
 	box.add_child(VSeparator.new())
@@ -79,6 +109,17 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 	controller.tool_changed.connect(_on_selection_changed)
 	controller.room_type_selected.connect(_on_selection_changed)
 	controller.furniture_selected.connect(_on_selection_changed)
+	controller.elevator_selected.connect(_on_selection_changed)
+
+
+## Una fila que salta de línea al llegar a ROW_MAX_WIDTH.
+static func _make_row() -> HFlowContainer:
+	var row := HFlowContainer.new()
+	row.add_theme_constant_override("h_separation", 8)
+	row.add_theme_constant_override("v_separation", 4)
+	row.custom_minimum_size.x = ROW_MAX_WIDTH
+	row.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	return row
 
 
 func get_tool_button(build_tool: BuildController.Tool) -> Button:
@@ -97,6 +138,51 @@ func get_furniture_toggle() -> Button:
 	return _furniture_toggle
 
 
+func get_elevator_button(type_id: StringName) -> Button:
+	return _elevator_buttons.get(type_id) as Button
+
+
+func get_elevator_toggle() -> Button:
+	return _elevator_toggle
+
+
+## Pone al día el texto y si se puede pulsar cada modelo (se llama al abrir la fila: el progreso del
+## hotel puede haber desbloqueado alguno).
+func refresh_elevator_locks() -> void:
+	for type_id: StringName in _elevator_buttons.keys():
+		var type: ElevatorType = _elevator_types[type_id]
+		var unlocked: bool = _elevator_unlocked.is_null() or bool(_elevator_unlocked.call(type))
+		var button: Button = _elevator_buttons[type_id]
+		button.text = ElevatorTexts.button_text(type, unlocked)
+		button.disabled = not unlocked
+		button.tooltip_text = "Construir: %s" % type.display_name if unlocked \
+				else "Se desbloquea con %d estrellas" % type.required_stars
+
+
+## «Ascensores» abre o cierra su fila, como «Muebles».
+func _on_elevator_toggle_toggled(pressed: bool) -> void:
+	if pressed:
+		_elevator_open = true
+		refresh_elevator_locks()
+		_change_tool_keeping_row(BuildController.Tool.NONE)
+	else:
+		_elevator_open = false
+		if _another_button_is_pressed():
+			_elevator_row.visible = false
+			return
+		if _controller.current_tool == BuildController.Tool.ELEVATOR:
+			_controller.set_tool(BuildController.Tool.NONE)
+		_on_selection_changed()
+
+
+func _on_elevator_button_toggled(pressed: bool, type_id: StringName) -> void:
+	if pressed:
+		_controller.select_elevator(type_id)
+	elif _controller.current_tool == BuildController.Tool.ELEVATOR and _controller.selected_elevator_id == type_id \
+			and _elevator_group.get_pressed_button() == null:
+		_change_tool_keeping_row(BuildController.Tool.NONE)
+
+
 func _add_furniture_button(parent: Control, group: ButtonGroup, type: FurnitureType) -> void:
 	var button: Button = _make_button(parent, group, FurnitureTexts.button_text(type))
 	button.tooltip_text = "Colocar: %s" % type.display_name
@@ -106,6 +192,7 @@ func _add_furniture_button(parent: Control, group: ButtonGroup, type: FurnitureT
 
 func _on_star_earned(_stars_now: int) -> void:
 	refresh_locks()
+	refresh_elevator_locks()
 
 
 ## Desactiva los muebles bloqueados («Sofá ★★★★») y deja los demás con su precio. Se llama sola al
@@ -217,19 +304,36 @@ func _on_selection_changed(_value: Variant = null) -> void:
 	for furniture_id: StringName in _furniture_buttons.keys():
 		var picked: bool = tool_now == BuildController.Tool.FURNITURE and _controller.selected_furniture_id == furniture_id
 		(_furniture_buttons[furniture_id] as Button).set_pressed_no_signal(picked)
+	for elevator_id: StringName in _elevator_buttons.keys():
+		var chosen: bool = tool_now == BuildController.Tool.ELEVATOR and _controller.selected_elevator_id == elevator_id
+		(_elevator_buttons[elevator_id] as Button).set_pressed_no_signal(chosen)
 	if tool_now == BuildController.Tool.FURNITURE:
 		_furniture_open = true
-	elif not _keep_row:
-		# Esc, código u otra herramienta: la fila se cierra.
+		_elevator_open = false
+	elif tool_now == BuildController.Tool.ELEVATOR:
+		_elevator_open = true
 		_furniture_open = false
+	elif not _keep_row:
+		# Esc, código u otra herramienta: las filas se cierran.
+		_furniture_open = false
+		_elevator_open = false
 	if _furniture_toggle != null:
 		_furniture_toggle.set_pressed_no_signal(_furniture_open)
+	if _elevator_toggle != null:
+		_elevator_toggle.set_pressed_no_signal(_elevator_open)
 	_sync_furniture_row()
 
 
 ## La segunda fila solo se ve con el botón «Muebles» pulsado (o un mueble elegido); la ayuda cambia.
 func _sync_furniture_row() -> void:
-	if _furniture_toggle == null:
-		return
-	_furniture_row.visible = _furniture_open
-	_hint.text = FURNITURE_HINT_TEXT if _controller.current_tool == BuildController.Tool.FURNITURE else HINT_TEXT
+	if _furniture_toggle != null:
+		_furniture_row.visible = _furniture_open
+	if _elevator_toggle != null:
+		_elevator_row.visible = _elevator_open
+	match _controller.current_tool:
+		BuildController.Tool.FURNITURE:
+			_hint.text = FURNITURE_HINT_TEXT
+		BuildController.Tool.ELEVATOR:
+			_hint.text = ELEVATOR_HINT_TEXT
+		_:
+			_hint.text = HINT_TEXT

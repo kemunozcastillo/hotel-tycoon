@@ -111,6 +111,28 @@ func set_edge_type(edge: Edge, type: CellTypes.EdgeType) -> bool:
 	return true
 
 
+## Los datos en bruto (copias de solo lectura) para calcular de una vez qué se pisa en el nivel
+## (GridMap2D.step_data). Índice de celda: y × ancho + x; de arista: y × (ancho + 1) + x.
+func floor_bytes() -> PackedByteArray:
+	return _floor
+
+
+func terrain_bytes() -> PackedByteArray:
+	return _terrain
+
+
+func edges_x_bytes() -> PackedByteArray:
+	return _edges_x
+
+
+func edges_y_bytes() -> PackedByteArray:
+	return _edges_y
+
+
+func furniture_ids() -> PackedInt32Array:
+	return _furniture
+
+
 func _edge_index(edge: Edge) -> int:
 	return edge.cell.y * (size.x + 1) + edge.cell.x
 

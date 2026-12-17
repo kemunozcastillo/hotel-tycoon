@@ -4,3 +4,6 @@
 
 # Exportaciones (export_presets.cfg escribe en build/)
 /build/
+
+# Bocetos del brainstorming
+/.superpowers/

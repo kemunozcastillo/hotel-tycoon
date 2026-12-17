@@ -5,8 +5,9 @@ extends RefCounted
 ##
 ## Quien se va enfadado sin habitación pone siempre `left_no_room_score`. Los demás parten de
 ## `base_score` y suman o restan, en este orden: el nivel de confort del dormitorio, el baño privado,
-## la espera hasta tener habitación, haber esperado a un baño, un baño lejos, no haber podido ir y
-## cada habitación perdida. La nota se recorta a 0..10 y, si se fue antes de tiempo por no poder ir
+## la espera hasta tener habitación, haber esperado a un baño, un baño lejos, no haber podido ir,
+## cada habitación perdida, haber esperado mucho al ascensor y haber viajado en uno que suma (el
+## panorámico). La nota se recorta a 0..10 y, si se fue antes de tiempo por no poder ir
 ## al baño, a `left_no_bath_max_score` como mucho.
 
 enum Motive {
@@ -20,12 +21,14 @@ enum Motive {
 	ROOM_LOST, ## Perdió la habitación (todas las veces en un solo motivo).
 	LEFT_NO_ROOM, ## Se fue enfadado sin habitación.
 	LEFT_NO_BATH, ## Se fue antes de tiempo por no poder ir al baño.
+	ELEVATOR_WAIT, ## Esperó demasiado al ascensor (en total).
+	ELEVATOR_BONUS, ## Viajó en un ascensor que suma (el panorámico).
 }
 
 ## Id de texto de cada motivo, en el orden del enum (es lo que se guarda en la partida).
 const MOTIVE_IDS: Array[StringName] = [
 	&"comfort", &"private_bath", &"wait_medium", &"wait_long", &"bath_queue", &"bath_far",
-	&"bath_desperate", &"room_lost", &"left_no_room", &"left_no_bath",
+	&"bath_desperate", &"room_lost", &"left_no_room", &"left_no_bath", &"elevator_wait", &"elevator_bonus",
 ]
 
 
@@ -83,6 +86,10 @@ static func evaluate(guest: Guest, context: GuestReview.Context, rules: GuestRul
 		_add(result, Motive.BATH_DESPERATE, rules.points(&"bath_desperate"))
 	if guest.rooms_lost > 0:
 		_add(result, Motive.ROOM_LOST, guest.rooms_lost * rules.points(&"room_lost"))
+	if guest.elevator_wait_minutes > rules.elevator_wait_minutes:
+		_add(result, Motive.ELEVATOR_WAIT, rules.points(&"elevator_wait"))
+	if guest.elevator_bonus > 0:
+		_add(result, Motive.ELEVATOR_BONUS, guest.elevator_bonus)
 
 	var score: int = rules.base_score
 	for item: Item in result.items:

@@ -22,6 +22,12 @@ static func problem_text(problem: FurniturePlacement.Problem, type: FurnitureTyp
 			return "Tapa el acceso de otro mueble"
 		FurniturePlacement.Problem.LOCKED:
 			return locked_text(type.required_stars if type != null else 0)
+		FurniturePlacement.Problem.NO_UPPER_LEVEL:
+			return "No hay planta encima"
+		FurniturePlacement.Problem.NO_UPPER_FLOOR:
+			return "Falta suelo arriba"
+		FurniturePlacement.Problem.EXIT_BLOCKED:
+			return "La salida está tapada"
 	return ""
 
 

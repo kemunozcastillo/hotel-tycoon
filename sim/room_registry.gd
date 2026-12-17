@@ -50,6 +50,11 @@ func _init(grid: GridMap2D, catalog: RoomTypeCatalog) -> void:
 		_dirty_levels[level] = true
 
 
+## Los niveles del mapa, de abajo arriba.
+func get_levels() -> Array[int]:
+	return _grid.get_levels()
+
+
 ## Habitaciones de un nivel, ordenadas por id. Recalcula antes si hace falta.
 func get_rooms(level: int) -> Array[Room]:
 	refresh()
@@ -167,6 +172,12 @@ func _on_edge_changed(_edge: Edge, level: int) -> void:
 
 
 func _on_furniture_changed(item: PlacedFurniture, level: int) -> void:
+	_note_furniture_cells(item, level)
+	if item.has_climb(): # el hueco de una escalera está también en la planta de encima
+		_note_furniture_cells(item, item.upper_level())
+
+
+func _note_furniture_cells(item: PlacedFurniture, level: int) -> void:
 	var cells: Dictionary = _furniture_cells.get(level, {}) as Dictionary
 	for cell: Vector2i in item.cells():
 		cells[cell] = true

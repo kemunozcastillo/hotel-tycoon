@@ -69,7 +69,7 @@ static func private_bath_of(bedroom: Room, rooms: RoomRegistry) -> Room:
 
 
 ## Los baños que puede usar el huésped del dormitorio, por id: su privado si lo tiene; si no, los
-## públicos y los que están entre su dormitorio y otro.
+## públicos (de cualquier planta) y los que están entre su dormitorio y otro.
 static func usable_baths_for(bedroom: Room, rooms: RoomRegistry) -> Array[Room]:
 	var result: Array[Room] = []
 	var own: Room = private_bath_of(bedroom, rooms)
@@ -77,7 +77,7 @@ static func usable_baths_for(bedroom: Room, rooms: RoomRegistry) -> Array[Room]:
 		result.append(own)
 		return result
 	var next_to: Array[Room] = _baths_next_to(bedroom, rooms)
-	for bath: Room in rooms.get_rooms(bedroom.level):
+	for bath: Room in _all_baths(rooms):
 		match kind_of(bath, rooms):
 			Kind.PUBLIC:
 				result.append(bath)
@@ -85,6 +85,24 @@ static func usable_baths_for(bedroom: Room, rooms: RoomRegistry) -> Array[Room]:
 				if next_to.has(bath):
 					result.append(bath)
 	result.sort_custom(func(a: Room, b: Room) -> bool: return a.id < b.id)
+	return result
+
+
+## true si hay algún baño operativo en cualquier planta.
+static func has_operational_bath_anywhere(rooms: RoomRegistry) -> bool:
+	for room: Room in _all_baths(rooms):
+		if is_operational_bath(room, rooms):
+			return true
+	return false
+
+
+## Las habitaciones de tipo baño de todas las plantas (de abajo arriba y por id).
+static func _all_baths(rooms: RoomRegistry) -> Array[Room]:
+	var result: Array[Room] = []
+	for level: int in rooms.get_levels():
+		for room: Room in rooms.get_rooms(level):
+			if room.type_id == BATHROOM_TYPE:
+				result.append(room)
 	return result
 
 

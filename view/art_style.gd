@@ -63,6 +63,18 @@ var bucket_water: Color = Color.BLUE
 var selection: Color = Color.YELLOW
 var blocked: Color = Color.RED
 
+# --- Plantas ---
+## Cómo se ve la planta de debajo de la actual (gris y semitransparente).
+var lower_level_modulate: Color = Color(0.6, 0.6, 0.65, 0.5)
+## Las celdas del sótano que se pueden excavar (bajo el césped).
+var basement_dirt: Color = Color(0.25, 0.2, 0.15)
+## El hueco de la escalera en la planta de arriba.
+var stairwell: Color = Color(0.12, 0.1, 0.08)
+## El marco y las puertas del ascensor (el resto, del color del modelo).
+var elevator_frame: Color = Color(0.3, 0.3, 0.32)
+var elevator_door: Color = Color(0.72, 0.74, 0.76)
+var elevator_light: Color = Color(1.0, 0.8, 0.3)
+
 # --- Muebles ---
 ## Construye la receta de un tipo de mueble: (estilo, FurnitureType) -> FurnitureRecipe o null (null
 ## = la caja por defecto, del color y la altura del tipo).
@@ -160,6 +172,13 @@ static func classic_warm() -> ArtStyle:
 	style.street_marking = Color(0.92, 0.88, 0.70)
 	style.curb = Color(0.82, 0.80, 0.75)
 	style.curb_shadow = Color(0.36, 0.36, 0.38)
+
+	style.lower_level_modulate = Color(0.62, 0.63, 0.68, 0.5)
+	style.basement_dirt = Color(0.27, 0.21, 0.16)
+	style.stairwell = Color(0.13, 0.10, 0.08)
+	style.elevator_frame = Color(0.33, 0.33, 0.36)
+	style.elevator_door = Color(0.74, 0.76, 0.78)
+	style.elevator_light = Color(1.0, 0.82, 0.32)
 
 	style.crate_top = Color(0.86, 0.66, 0.36)
 	style.crate_left = Color(0.62, 0.43, 0.20)

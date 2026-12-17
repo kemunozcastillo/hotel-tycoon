@@ -11,6 +11,10 @@ extends RefCounted
 const TILE_SIZE: Vector2i = Vector2i(64, 32)
 const HALF_W: float = 32.0
 const HALF_H: float = 16.0
+## Altura de una planta en píxeles. Las plantas se dibujan todas en la misma posición de pantalla (la
+## de debajo, atenuada, queda justo debajo de cada celda); solo se usa para dibujar a quien sube o baja
+## una escalera (`Agent.climb` × LEVEL_HEIGHT).
+const LEVEL_HEIGHT: float = 64.0
 
 
 ## Centro de la celda en coordenadas del mundo (igual que TileMapLayer.map_to_local).

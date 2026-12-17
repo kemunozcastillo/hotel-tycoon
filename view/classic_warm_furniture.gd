@@ -27,8 +27,12 @@ const LEAF_DARK: Color = Color(0.14, 0.40, 0.18)
 const SIZES: Dictionary = {
 	&"bed": Vector2i(1, 2), &"desk": Vector2i(2, 1), &"toilet": Vector2i(1, 1), &"sink": Vector2i(1, 1),
 	&"nightstand": Vector2i(1, 1), &"wardrobe": Vector2i(1, 1), &"sofa": Vector2i(1, 2),
-	&"plant": Vector2i(1, 1), &"rug": Vector2i(1, 1),
+	&"plant": Vector2i(1, 1), &"rug": Vector2i(1, 1), &"stairs": Vector2i(1, 2),
 }
+## Peldaños de la escalera y altura que gana cada uno (sube hacia −y: el último, en la celda origen,
+## llega a la mitad de una planta; el resto de la subida es el hueco de la planta de encima).
+const STAIR_STEPS: int = 6
+const STAIR_STEP_RISE: float = 5.0
 
 
 ## La receta de un tipo del catálogo, o null si este estilo no tiene una para él (o no es del
@@ -55,7 +59,31 @@ static func recipe_for(style: ArtStyle, type: FurnitureType) -> FurnitureRecipe:
 			return _plant()
 		&"rug":
 			return _rug(type.color)
+		&"stairs":
+			return _stairs(style, type.color)
 	return null
+
+
+## Escalera de 1 x 2: peldaños de madera que suben hacia −y (de la entrada, en +y, a la celda origen)
+## entre dos zancas oscuras.
+static func _stairs(style: ArtStyle, tread: Color) -> FurnitureRecipe:
+	var recipe := FurnitureRecipe.new()
+	for i in range(STAIR_STEPS):
+		var y_low: float = 2.0 - float(i + 1) * 2.0 / STAIR_STEPS
+		var y_high: float = 2.0 - float(i) * 2.0 / STAIR_STEPS
+		recipe.add(Vector3(0.12, y_low, 0.0), Vector3(0.88, y_high, float(i + 1) * STAIR_STEP_RISE), tread)
+	recipe.add(Vector3(0.0, 0.0, 0.0), Vector3(0.12, 2.0, 6.0), style.wood_dark)
+	recipe.add(Vector3(0.88, 0.0, 0.0), Vector3(1.0, 2.0, 6.0), style.wood_dark)
+	return recipe
+
+
+## El hueco de una escalera en la planta de encima (misma huella y giro que la escalera): un agujero
+## oscuro con barandilla a los lados largos.
+static func stairwell_recipe(style: ArtStyle) -> FurnitureRecipe:
+	return FurnitureRecipe.new() \
+		.add(Vector3(0.0, 0.0, 0.0), Vector3(1.0, 2.0, 1.0), style.stairwell) \
+		.add(Vector3(0.0, 0.0, 0.0), Vector3(0.08, 2.0, 16.0), style.wood_mid) \
+		.add(Vector3(0.92, 0.0, 0.0), Vector3(1.0, 2.0, 16.0), style.wood_mid)
 
 
 ## Cama de 1 x 2 (altura 10): somier de madera, colchón, colcha del color de la cama desde los pies,

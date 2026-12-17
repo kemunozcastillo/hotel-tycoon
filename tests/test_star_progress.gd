@@ -67,6 +67,20 @@ func test_new_hotel_game_starts_without_stars() -> void:
 	assert_true(state.build.placement_problem(sofa, Vector2i(5, 5), 0, 0) != FurniturePlacement.Problem.LOCKED)
 
 
+## Los modelos de ascensor se desbloquean con las mismas estrellas que los muebles; sin progreso
+## por estrellas, todos están disponibles.
+func test_elevators_unlock_with_stars() -> void:
+	var neutral := GameState.new()
+	assert_true(neutral.build.elevator_unlocked.is_null())
+	var state := GameState.new_hotel_game()
+	var basic: ElevatorType = state.grid.elevator_types.get_type(&"basic")
+	var fast: ElevatorType = state.grid.elevator_types.get_type(&"fast")
+	assert_true(state.build.is_elevator_unlocked(basic))
+	assert_false(state.build.is_elevator_unlocked(fast))
+	state.stars.debug_set_stars(fast.required_stars)
+	assert_true(state.build.is_elevator_unlocked(fast))
+
+
 func test_measures_operational_rooms() -> void:
 	var state: GameState = HotelFixture.build(2)
 	var progress: StarProgress = _progress_for(state)

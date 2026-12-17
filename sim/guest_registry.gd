@@ -191,6 +191,14 @@ func has_operational_reception(level: int) -> bool:
 	return false
 
 
+## true si hay alguna recepción operativa en cualquier planta.
+func has_operational_reception_anywhere() -> bool:
+	for level: int in _grid.get_levels():
+		if has_operational_reception(level):
+			return true
+	return false
+
+
 ## true si algún huésped que llegue por una entrada válida podría llegar a una recepción operativa
 ## (es decir, hay camino de la calle a la recepción, por una puerta). Se guarda el resultado hasta
 ## que cambie el mapa, las habitaciones o las entradas.
@@ -242,7 +250,7 @@ func wait_reason(guest: Guest) -> WaitReason:
 			if not _is_desk_staffed(guest.reception_room_id):
 				return WaitReason.DESK_UNSTAFFED
 		Guest.State.WAITING_ROOM:
-			return _bedroom_shortage(guest.level)
+			return _bedroom_shortage_all()
 		Guest.State.STAYING:
 			match needs.waiting_reason(guest):
 				GuestNeeds.Waiting.NO_BATHROOM:
@@ -267,12 +275,12 @@ func count_bath_waiting(level: int) -> Vector2i:
 	return result
 
 
-## Por qué no hay dormitorio para quien lo espera en ese nivel.
-func _bedroom_shortage(level: int) -> WaitReason:
+## Por qué no hay dormitorio para quien lo espera (en todo el hotel).
+func _bedroom_shortage_all() -> WaitReason:
 	var usable: int = 0
 	var free: int = 0
 	var free_and_clean: int = 0
-	for room: Room in _rooms.get_rooms(level):
+	for room: Room in _all_rooms():
 		if not _is_usable_bedroom(room):
 			continue
 		usable += 1
@@ -287,6 +295,66 @@ func _bedroom_shortage(level: int) -> WaitReason:
 	if free_and_clean == 0:
 		return WaitReason.ALL_DIRTY
 	return WaitReason.UNREACHABLE
+
+
+## Dormitorios operativos de todo el hotel y cuántos de ellos están libres y limpios.
+func count_bedrooms_all() -> Vector2i:
+	var result := Vector2i.ZERO
+	for level: int in _grid.get_levels():
+		result += count_bedrooms(level)
+	return result
+
+
+## Dormitorios operativos sucios de todo el hotel.
+func count_dirty_bedrooms_all() -> int:
+	var count: int = 0
+	for level: int in _grid.get_levels():
+		count += count_dirty_bedrooms(level)
+	return count
+
+
+## Huéspedes que esperan algo (llegando, en cola, en check-in o sin habitación) en todo el hotel.
+func get_waiting_count_all() -> int:
+	var count: int = 0
+	for guest: Guest in _guests.values():
+		if LINE_STATES.has(guest.state):
+			count += 1
+	return count
+
+
+## Huéspedes alojados que esperan con ganas de ir al baño en todo el hotel (x = sin baño al que
+## llegar, y = con los baños ocupados).
+func count_bath_waiting_all() -> Vector2i:
+	var result := Vector2i.ZERO
+	for guest: Guest in _guests.values():
+		if guest.state != Guest.State.STAYING:
+			continue
+		match needs.waiting_reason(guest):
+			GuestNeeds.Waiting.NO_BATHROOM:
+				result.x += 1
+			GuestNeeds.Waiting.BUSY:
+				result.y += 1
+	return result
+
+
+## Huéspedes que esperan ahora el ascensor en un rellano y llevan en total más de `min_minutes`
+## esperándolo.
+func count_elevator_waiting(min_minutes: float) -> int:
+	var count: int = 0
+	for guest: Guest in _guests.values():
+		var agent: Agent = _agents.get_agent(guest.agent_id)
+		if agent != null and agent.state == Agent.State.WAITING_ELEVATOR and guest.elevator_wait_minutes >= min_minutes:
+			count += 1
+	return count
+
+
+## El huésped que usa ese agente acaba de subir a un ascensor: se apunta lo que suma el modelo a la
+## nota (el panorámico).
+func note_elevator_ride(agent_id: int, elevator_id: int) -> void:
+	var guest: Guest = get_guest_by_agent(agent_id)
+	var elevator: Elevator = _grid.get_elevator_by_id(elevator_id)
+	if guest != null and elevator != null:
+		guest.elevator_bonus = maxi(guest.elevator_bonus, elevator.type.review_bonus)
 
 
 ## Huéspedes que esperan algo en ese nivel (llegando, en cola, en check-in o sin habitación).
@@ -369,6 +437,7 @@ func arrive(level: int) -> Guest:
 	if agent == null:
 		return null
 	agent.wanders = false
+	agent.profile = TravelProfile.Kind.GUEST
 
 	var guest := Guest.new(_next_id, agent.id, level)
 	_next_id += 1
@@ -385,19 +454,36 @@ func arrive(level: int) -> Guest:
 	return guest
 
 
-## La recepción operativa más cercana (por coste de ruta) a la entrada, o null.
+## La recepción operativa más cercana (por coste de ruta, en cualquier planta) a la entrada, o null.
 func _pick_reception(entrance: Vector2i, level: int) -> Room:
-	var costs: Dictionary = Pathfinder.reachable_costs(_grid, level, entrance)
+	var costs: Dictionary = Pathfinder.route_costs(_grid, Vector3i(entrance.x, entrance.y, level), _guest_profile())
 	var best: Room = null
 	var best_cost: float = INF
-	for room: Room in _rooms.get_rooms(level):
+	for room: Room in _all_rooms():
 		if room.type_id != RECEPTION_TYPE or not _rooms.get_status(room).is_operational():
 			continue
 		for cell: Vector2i in room.cells:
-			if costs.has(cell) and float(costs[cell]) < best_cost:
-				best_cost = costs[cell]
+			var key := Vector3i(cell.x, cell.y, room.level)
+			if costs.has(key) and float(costs[key]) < best_cost:
+				best_cost = costs[key]
 				best = room
 	return best
+
+
+## Las habitaciones de todas las plantas, de abajo arriba y por id.
+func _all_rooms() -> Array[Room]:
+	var result: Array[Room] = []
+	for level: int in _grid.get_levels():
+		result.append_array(_rooms.get_rooms(level))
+	return result
+
+
+## Cómo viaja un huésped (la escalera, con maleta, le cuesta más; no usa el montacargas). Si sus
+## agentes no pueden usar ascensores (nadie lleva las cabinas), tampoco cuentan aquí.
+func _guest_profile() -> TravelProfile:
+	var profile: TravelProfile = TravelProfile.of(TravelProfile.Kind.GUEST)
+	profile.elevators = not _agents.ride_requested.is_null()
+	return profile
 
 
 # --- Avance --------------------------------------------------------------------------------
@@ -411,6 +497,8 @@ func tick(game_minutes: float) -> void:
 		if agent == null:
 			continue
 		guest.blocked_minutes = guest.blocked_minutes + game_minutes if agent.state == Agent.State.BLOCKED else 0.0
+		if agent.state == Agent.State.WAITING_ELEVATOR:
+			guest.elevator_wait_minutes += game_minutes
 		match guest.state:
 			Guest.State.ARRIVING:
 				_wait(guest, game_minutes)
@@ -433,13 +521,13 @@ func tick(game_minutes: float) -> void:
 				elif _is_at_target(guest, agent):
 					var room: Room = _rooms.get_room(guest.room_id)
 					var use: Vector2i = bed_use_cell(room, _grid)
-					if agent.get_cell() == use:
+					if agent.get_cell() == use and agent.level == room.level:
 						# Junto a la cama: se tumba en ella.
 						_agents.place(agent.id, bed_rest_cell(room, _grid))
 						guest.timer_minutes = rng.randf_range(STAY_MIN_MINUTES, STAY_MAX_MINUTES)
 						_set_state(guest, Guest.State.STAYING)
 						needs.start_stay(guest)
-					elif not _send(guest, use): # la cama cambió mientras llegaba
+					elif not _send(guest, use, room.level): # la cama cambió mientras llegaba
 						_revoke_room(guest)
 			Guest.State.STAYING:
 				if not _room_is_valid(guest):
@@ -467,18 +555,19 @@ func tick(game_minutes: float) -> void:
 ## uso; al llegar se tumba. La estancia sigue contando mientras tanto.
 func _keep_in_bed(guest: Guest, agent: Agent) -> void:
 	var cell: Vector2i = agent.get_cell()
-	if _bed_checked(guest, cell):
-		return
 	var room: Room = _rooms.get_room(guest.room_id)
+	if _bed_checked(guest, cell) and agent.level == room.level:
+		return
 	var rest: Vector2i = bed_rest_cell(room, _grid)
-	if cell == rest:
+	if cell == rest and agent.level == room.level:
 		_mark_bed_checked(guest, cell)
 		return
 	var use: Vector2i = bed_use_cell(room, _grid)
-	if agent.state == Agent.State.IDLE and cell == use:
+	if agent.state == Agent.State.IDLE and cell == use and agent.level == room.level:
 		_agents.place(agent.id, rest)
-	elif not (guest.has_target and guest.target_cell == use and agent.has_destination and agent.destination == use):
-		_send(guest, use)
+	elif not (guest.has_target and guest.target_cell == use and guest.target_level == room.level \
+			and agent.has_destination and agent.destination == use and agent.destination_level == room.level):
+		_send(guest, use, room.level)
 
 
 ## Un huésped que va a su dormitorio va al punto de uso de su cama: si cambia por el camino (pusieron
@@ -486,8 +575,9 @@ func _keep_in_bed(guest: Guest, agent: Agent) -> void:
 func _follow_bed(guest: Guest) -> bool:
 	if _bed_checked(guest, guest.target_cell):
 		return true
-	var use: Vector2i = bed_use_cell(_rooms.get_room(guest.room_id), _grid)
-	if use != NO_CELL and use != guest.target_cell and not _send(guest, use):
+	var room: Room = _rooms.get_room(guest.room_id)
+	var use: Vector2i = bed_use_cell(room, _grid)
+	if use != NO_CELL and use != guest.target_cell and not _send(guest, use, room.level):
 		return false
 	_mark_bed_checked(guest, guest.target_cell)
 	return true
@@ -520,7 +610,8 @@ func _wait(guest: Guest, game_minutes: float) -> void:
 
 
 func _is_at_target(guest: Guest, agent: Agent) -> bool:
-	return guest.has_target and agent.state == Agent.State.IDLE and agent.get_cell() == guest.target_cell
+	return guest.has_target and agent.state == Agent.State.IDLE and agent.get_cell() == guest.target_cell \
+			and agent.level == guest.target_level
 
 
 func _finish_check_in(guest: Guest) -> void:
@@ -586,20 +677,21 @@ func _try_assign_room(guest: Guest) -> bool:
 	var agent: Agent = _agents.get_agent(guest.agent_id)
 	if agent == null:
 		return false
-	var costs: Dictionary = Pathfinder.reachable_costs(_grid, guest.level, agent.get_cell())
+	var costs: Dictionary = Pathfinder.route_costs(_grid, agent.get_spot(), _guest_profile())
 	var best: Room = null
 	var best_cost: float = INF
 	var spot: Vector2i = NO_CELL
-	for room: Room in _rooms.get_rooms(guest.level):
+	for room: Room in _all_rooms():
 		if not _is_usable_bedroom(room) or not occupancy.is_free(room.id) or cleanliness.is_dirty(room.id):
 			continue
 		# Tiene que poder llegar a la cama (a su punto de uso).
 		var use: Vector2i = bed_use_cell(room, _grid)
-		if not costs.has(use):
+		if not costs.has(Vector3i(use.x, use.y, room.level)):
 			continue
 		for cell: Vector2i in room.cells:
-			if costs.has(cell) and float(costs[cell]) < best_cost:
-				best_cost = costs[cell]
+			var key := Vector3i(cell.x, cell.y, room.level)
+			if costs.has(key) and float(costs[key]) < best_cost:
+				best_cost = costs[key]
 				best = room
 				spot = use
 	if best == null:
@@ -609,7 +701,7 @@ func _try_assign_room(guest: Guest) -> bool:
 	if not occupancy.reserve(best.id, guest.id):
 		return false
 	guest.room_id = best.id
-	if not _send(guest, spot):
+	if not _send(guest, spot, best.level):
 		occupancy.release_guest(guest.id)
 		guest.room_id = 0
 		return false
@@ -664,7 +756,7 @@ func _start_next_check_ins() -> void:
 ## empieza ningún check-in: la cola se queda donde está).
 func _is_at_desk(guest: Guest, reception_id: int) -> bool:
 	var room: Room = _rooms.get_room(reception_id)
-	return room != null and guest.target_cell == desk_guest_cell(room, _grid)
+	return room != null and guest.target_cell == desk_guest_cell(room, _grid) and guest.target_level == room.level
 
 
 # --- Salida --------------------------------------------------------------------------------
@@ -693,7 +785,7 @@ func _start_leaving(guest: Guest, unhappy: bool, early: bool = false) -> void:
 			_despawn(guest)
 			return
 		exit = valid[0]
-	if not _send(guest, exit):
+	if not _send(guest, exit, guest.level):
 		_despawn(guest)
 
 
@@ -796,8 +888,8 @@ func _refresh_line(reception_id: int) -> void:
 	var line: Array[Guest] = _line_of(reception_id)
 	for i in range(line.size()):
 		var cell: Vector2i = slots[mini(i, slots.size() - 1)] # si no caben, comparten el último
-		if not line[i].has_target or line[i].target_cell != cell:
-			_send(line[i], cell)
+		if not line[i].has_target or line[i].target_cell != cell or line[i].target_level != room.level:
+			_send(line[i], cell, room.level)
 
 
 ## Puestos de la cola de una recepción: primero el punto de uso del mostrador (donde se hace el
@@ -827,12 +919,13 @@ func _line_cells(room: Room) -> Array[Vector2i]:
 
 # --- Utilidades ----------------------------------------------------------------------------
 
-## Manda al agente del huésped a una celda y la recuerda como su objetivo. Devuelve false si no
-## hay camino.
-func _send(guest: Guest, cell: Vector2i) -> bool:
+## Manda al agente del huésped a una celda de una planta y la recuerda como su objetivo. Devuelve false
+## si no hay camino.
+func _send(guest: Guest, cell: Vector2i, level: int) -> bool:
 	guest.target_cell = cell
+	guest.target_level = level
 	guest.has_target = true
-	return _agents.set_destination(guest.agent_id, cell)
+	return _agents.set_destination(guest.agent_id, cell, level)
 
 
 func _set_state(guest: Guest, new_state: Guest.State) -> void:
@@ -852,7 +945,10 @@ func serialize() -> Dictionary:
 			"id": guest.id, "agent_id": guest.agent_id, "level": guest.level, "state": guest.state,
 			"ticket": guest.ticket, "entrance_cell": SaveReader.vec2i_data(guest.entrance_cell),
 			"reception_room_id": guest.reception_room_id, "room_id": guest.room_id,
-			"target_cell": SaveReader.vec2i_data(guest.target_cell), "has_target": guest.has_target,
+			"target_cell": SaveReader.vec2i_data(guest.target_cell), "target_level": guest.target_level,
+			"has_target": guest.has_target,
+			"elevator_wait_minutes": SaveReader.float_data(guest.elevator_wait_minutes),
+			"elevator_bonus": guest.elevator_bonus,
 			"waited_minutes": SaveReader.float_data(guest.waited_minutes),
 			"blocked_minutes": SaveReader.float_data(guest.blocked_minutes),
 			"timer_minutes": SaveReader.float_data(guest.timer_minutes), "left_unhappy": guest.left_unhappy,
@@ -911,6 +1007,9 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 		guest.reception_room_id = reader.read_int(row, "reception_room_id", where, 0)
 		guest.room_id = reader.read_int(row, "room_id", where, 0)
 		guest.target_cell = reader.read_vec2i(row, "target_cell", where)
+		guest.target_level = reader.read_int(row, "target_level", where, -64, 64)
+		guest.elevator_wait_minutes = reader.read_float(row, "elevator_wait_minutes", where, 0.0)
+		guest.elevator_bonus = reader.read_int(row, "elevator_bonus", where, 0, 10)
 		guest.has_target = reader.read_bool(row, "has_target", where)
 		guest.waited_minutes = reader.read_float(row, "waited_minutes", where, 0.0)
 		guest.blocked_minutes = reader.read_float(row, "blocked_minutes", where, 0.0)

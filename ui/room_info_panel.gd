@@ -16,6 +16,7 @@ var _needs: GuestNeeds
 var _guest_rules: GuestRules
 var _label: RichTextLabel
 var _shown_room: Room = null
+var _shown_extra: String = ""
 
 
 ## Con `needs` y `guest_rules` (las necesidades de los huéspedes), un dormitorio dice si tiene baño
@@ -55,14 +56,21 @@ func setup(registry: RoomRegistry, occupancy: RoomOccupancy, staff: StaffRegistr
 
 
 ## Muestra la información de una habitación (null oculta el panel).
-func show_room(room: Room) -> void:
+## Describe la habitación (null = ninguna). `extra` son líneas que se añaden al final (el ascensor bajo
+## el cursor); sin habitación y con `extra`, solo se muestra eso. Fuera de la planta baja se dice la
+## planta.
+func show_room(room: Room, extra: String = "") -> void:
 	_shown_room = room
+	_shown_extra = extra
 	if room == null:
-		visible = false
+		visible = not extra.is_empty()
+		_label.text = extra
 		return
 	var type: RoomType = _registry.get_type_of(room)
 	var status: RoomStatus = _registry.get_status(room)
 	var text: String = RoomTexts.panel_bbcode(room, type, status)
+	if room.level != 0:
+		text += "\n" + FloorTexts.level_name(room.level)
 	if type != null and _grid != null:
 		text += "\n" + RoomTexts.comfort_line(
 				RoomComfort.evaluate(room, type, _grid, _registry, _shows_baths()), type)
@@ -80,6 +88,8 @@ func show_room(room: Room) -> void:
 		var receptionist: StaffMember = _staff.receptionist_at(room.id)
 		text += "\n" + RoomTexts.desk_line(receptionist.name if receptionist != null else "",
 				_staff.is_desk_staffed(room.id))
+	if not extra.is_empty():
+		text += "\n" + extra
 	_label.text = text
 	visible = true
 
@@ -100,4 +110,4 @@ func _on_staff_state_changed(_member: StaffMember) -> void:
 
 func _on_occupancy_changed() -> void:
 	if _shown_room != null:
-		show_room(_shown_room)
+		show_room(_shown_room, _shown_extra)

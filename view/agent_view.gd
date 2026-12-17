@@ -37,15 +37,14 @@ var _last_state: Agent.State = Agent.State.IDLE
 var _last_look: int = 0
 ## Para saber si el agente está sobre una celda no pisable (un huésped alojado, sobre su cama).
 var _grid: GridMap2D
-var _level: int = 0
 var _last_lying: bool = false
 ## Dónde está el nodo respecto a los pies del agente (solo tumbado, ver _follow_agent).
 var _draw_shift: Vector2 = Vector2.ZERO
 
 
-func setup(p_agent: Agent, guests: GuestRegistry, staff: StaffRegistry, grid: GridMap2D = null, level: int = 0) -> void:
+## `_level` se conserva por compatibilidad: la planta es siempre la del agente.
+func setup(p_agent: Agent, guests: GuestRegistry, staff: StaffRegistry, grid: GridMap2D = null, _level: int = 0) -> void:
 	_grid = grid
-	_level = level
 	agent = p_agent
 	_guests = guests
 	_staff = staff
@@ -55,6 +54,13 @@ func setup(p_agent: Agent, guests: GuestRegistry, staff: StaffRegistry, grid: Gr
 
 
 func _process(_delta: float) -> void:
+	sync_with_agent()
+
+
+## Sigue al agente y se redibuja si cambió algo de su aspecto. Dentro de la cabina de un ascensor no
+## se ve.
+func sync_with_agent() -> void:
+	visible = agent.state != Agent.State.RIDING
 	var shift_before: Vector2 = _draw_shift
 	_follow_agent()
 	var look: int = _look()
@@ -73,7 +79,7 @@ func is_lying() -> bool:
 	var guest: Guest = _guests.get_guest_by_agent(agent.id)
 	if guest == null or guest.state != Guest.State.STAYING:
 		return false
-	return not _grid.is_walkable(Vector2i(floori(agent.position.x), floori(agent.position.y)), _level)
+	return not _grid.is_walkable(Vector2i(floori(agent.position.x), floori(agent.position.y)), agent.level)
 
 
 ## 0 = agente normal, 1 = huésped, 2 = huésped de viaje (llegando o yéndose, con maleta),
@@ -105,7 +111,8 @@ func _look() -> int:
 ## Sigue al agente. Tumbado en una cama, el nodo (y su punto de ordenación) pasa al centro de la
 ## celda de la almohada (la celda origen de la cama sin girar), esté el agente en esa celda o en la de
 ## los pies: el cuerpo se dibuja desde ahí, lo que hay delante de esa celda (paredes, muebles) lo tapa
-## y, si la celda de los pies queda delante, su colcha le cubre las piernas.
+## y, si la celda de los pies queda delante, su colcha le cubre las piernas. En una escalera se dibuja
+## a la altura a la que va (`Agent.climb`).
 func _follow_agent() -> void:
 	var world: Vector2 = IsoProjection.grid_to_world(agent.position)
 	_draw_shift = Vector2.ZERO
@@ -113,7 +120,7 @@ func _follow_agent() -> void:
 		var bed: PlacedFurniture = _bed_under()
 		if bed != null:
 			_draw_shift = IsoProjection.grid_to_world(Vector2(_pillow_cell(bed)) + Vector2(0.5, 0.5)) - world
-	position = world + _draw_shift
+	position = world + _draw_shift - Vector2(0.0, agent.climb * IsoProjection.LEVEL_HEIGHT)
 
 
 ## Punto del mundo en el centro del cuerpo de un huésped tumbado (del color de su ropa; lo miran las
@@ -239,7 +246,7 @@ func _bed_head_direction() -> Vector2:
 func _bed_under() -> PlacedFurniture:
 	if _grid == null:
 		return null
-	return _grid.get_furniture_at(Vector2i(floori(agent.position.x), floori(agent.position.y)), _level)
+	return _grid.get_furniture_at(Vector2i(floori(agent.position.x), floori(agent.position.y)), agent.level)
 
 
 func _blanket_color() -> Color:

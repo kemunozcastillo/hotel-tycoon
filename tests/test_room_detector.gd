@@ -125,6 +125,7 @@ func test_nested_room_is_separate_from_the_outer_one() -> void:
 func test_levels_are_detected_independently() -> void:
 	var state := GameState.new(MAP_SIZE)
 	state.grid.add_level(1)
+	state.build.fill_rect_floor(Rect2i(Vector2i(1, 1), Vector2i(4, 4)), 0) # el apoyo (sin paredes)
 	state.build.build_room(Rect2i(Vector2i(2, 2), Vector2i(2, 2)), 1)
 	assert_eq(RoomDetector.detect(state.grid, 0).size(), 0)
 	assert_eq(RoomDetector.detect(state.grid, 1).size(), 1)

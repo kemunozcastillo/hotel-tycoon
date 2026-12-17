@@ -6,6 +6,22 @@ const BUTTON_SIZE: Vector2 = Vector2(460.0, 40.0)
 const TITLE_FONT_SIZE: int = 40
 const HEADING_FONT_SIZE: int = 22
 const MESSAGE_COLOR: Color = Color(1.0, 0.7, 0.55)
+## Alto que ocupa la fila de abajo del HUD (Planta, Al quitar, Paredes) con su margen: lo que suben
+## los paneles anclados abajo y los avisos.
+const BOTTOM_BAR_HEIGHT: float = 52.0
+## Margen del HUD con el borde de la pantalla.
+const HUD_MARGIN: float = 8.0
+const HUD_COLOR: Color = Color(0.07, 0.08, 0.10, 0.78)
+
+
+## El fondo de los paneles del HUD (barra, bloque de la derecha, fila de abajo): gris oscuro
+## semitransparente, para que el texto se lea sobre el mapa.
+static func hud_panel() -> StyleBoxFlat:
+	var style := StyleBoxFlat.new()
+	style.bg_color = HUD_COLOR
+	style.set_content_margin_all(6.0)
+	style.set_corner_radius_all(6)
+	return style
 
 
 ## Panel centrado en la pantalla con fondo casi opaco.

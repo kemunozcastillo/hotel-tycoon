@@ -16,14 +16,17 @@ func setup(reputation: Reputation) -> void:
 	_reputation = reputation
 	flat = true
 	focus_mode = Control.FOCUS_NONE # que la barra espaciadora siga siendo del reloj
-	tooltip_text = "Opiniones (O)"
 	reputation.reputation_changed.connect(_refresh)
 	_refresh()
 
 
 func _refresh() -> void:
 	var value: float = _reputation.get_value()
-	text = ReviewTexts.reputation_text(value, _reputation.is_initial()) + "  [O]"
+	# «(inicial)» va en la ayuda: en el botón no cabe junto al saldo.
+	text = ReviewTexts.reputation_text(value, false) + "  [O]"
+	tooltip_text = "Opiniones de los huéspedes [O]"
+	if _reputation.is_initial():
+		tooltip_text += "\nReputación inicial: todavía no hay notas"
 	var color: Color = Color(1, 1, 1)
 	if value < BAD_BELOW:
 		color = BAD_COLOR

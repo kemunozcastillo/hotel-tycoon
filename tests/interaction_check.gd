@@ -692,7 +692,8 @@ func _check_reviews() -> void:
 	state.clock.set_speed(GameClock.Speed.PAUSED)
 	await _frames(2)
 	_check(state.guest_rules.needs_enabled, "la partida real usa las necesidades")
-	_check(button.text == "Reputación 5,0 (inicial)  [O]", "el botón muestra la reputación inicial: '%s'" % button.text)
+	_check(button.text == "Reputación 5,0  [O]" and button.tooltip_text.contains("inicial"),
+			"el botón muestra la reputación inicial: '%s' / '%s'" % [button.text, button.tooltip_text])
 	await _press_key(KEY_O)
 	_check(panel.visible and panel.get_plain_text().contains("Todavía no hay opiniones"), "O abre el panel de opiniones: '%s'" % panel.get_plain_text())
 	await _press_key(KEY_O)

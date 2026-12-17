@@ -27,8 +27,9 @@ func setup(registry: AgentRegistry, guests: GuestRegistry, staff: StaffRegistry,
 	anchor_bottom = 1.0
 	offset_left = -PANEL_WIDTH - MARGIN
 	offset_right = -MARGIN
-	offset_top = -MARGIN
-	offset_bottom = -MARGIN
+	# Por encima de la fila de abajo (Planta, Al quitar, Paredes).
+	offset_top = -MARGIN - MenuStyle.BOTTOM_BAR_HEIGHT
+	offset_bottom = -MARGIN - MenuStyle.BOTTOM_BAR_HEIGHT
 	grow_vertical = Control.GROW_DIRECTION_BEGIN
 
 	_label = Label.new()

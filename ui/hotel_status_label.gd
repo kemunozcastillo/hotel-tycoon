@@ -28,6 +28,8 @@ func setup(state: GameState, level: int) -> void:
 	for staff_signal: Signal in [state.staff.staff_hired, state.staff.staff_fired, state.staff.staff_state_changed]:
 		staff_signal.connect(func(_member: StaffMember) -> void: mark.call())
 	state.piles.piles_changed.connect(mark)
+	state.guests.cleanliness.cleanliness_changed.connect(mark)
+	state.guests.needs.bath_reservations_changed.connect(mark)
 	state.inventory.stock_changed.connect(mark)
 	_refresh()
 

@@ -39,6 +39,9 @@ func setup(registry: AgentRegistry, guests: GuestRegistry, staff: StaffRegistry,
 	_label.custom_minimum_size = Vector2(PANEL_WIDTH - 24.0, 0.0)
 	add_child(_label)
 	registry.agent_state_changed.connect(_on_agent_changed)
+	# El estado del huésped o del empleado cambia sin que cambie el de su agente (check-in, alojarse).
+	guests.guest_state_changed.connect(func(guest: Guest) -> void: _refresh_if_shown(guest.agent_id))
+	staff.staff_state_changed.connect(func(member: StaffMember) -> void: _refresh_if_shown(member.agent_id))
 	visible = false
 
 
@@ -75,6 +78,11 @@ static func describe(agent: Agent, guest: Guest = null, member: StaffMember = nu
 			text += "Quieto"
 	text += "\nClic der.: enviarlo a una celda   Supr: eliminarlo"
 	return text
+
+
+func _refresh_if_shown(agent_id: int) -> void:
+	if visible and agent_id == _agent_id:
+		_refresh()
 
 
 func _on_agent_changed(agent: Agent) -> void:

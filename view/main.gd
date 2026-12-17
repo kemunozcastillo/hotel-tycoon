@@ -10,6 +10,8 @@ const HUD_MARGIN: float = MenuStyle.HUD_MARGIN
 ## Ancho mínimo del reloj, para que las estrellas no bailen al cambiar los minutos.
 const CLOCK_MIN_WIDTH: float = 190.0
 const HUD_ROW_SEPARATION: int = 8
+## Lo que ocupan el margen interior del bloque de la derecha a los dos lados (MenuStyle.hud_panel).
+const RIGHT_PANEL_PADDING: float = 12.0
 ## Cuánto dura el aviso de una estrella ganada.
 const STAR_NOTICE_SECONDS: float = 6.0
 ## Cuánto dura el aviso de una partida cargada con avisos.
@@ -61,6 +63,9 @@ func _apply_display() -> void:
 var right_panel: PanelContainer
 ## La fila de abajo: planta, «Al quitar» y paredes.
 var bottom_bar: BottomBar
+# La fila de botones de los paneles (Reputación, Personal, Inventario, Ayuda): salta de línea si el
+# bloque de la derecha no cabe a lo ancho (escala de la interfaz grande).
+var _panels_row: HFlowContainer
 var staff_panel: StaffPanel
 var schedule_editor: ScheduleEditor
 var finance_panel: FinancePanel
@@ -280,7 +285,12 @@ func _build_right_panel() -> void:
 	money_row.add_child(money_button)
 	money_button.setup(state.ledger, state.clock)
 
-	var panels_row: HBoxContainer = _hud_row(rows)
+	var panels_row := HFlowContainer.new()
+	panels_row.alignment = FlowContainer.ALIGNMENT_END
+	panels_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	panels_row.add_theme_constant_override("h_separation", HUD_ROW_SEPARATION)
+	rows.add_child(panels_row)
+	_panels_row = panels_row
 	reputation_button = ReputationButton.new()
 	panels_row.add_child(reputation_button)
 	reputation_button.setup(state.reputation)
@@ -359,7 +369,31 @@ func _undo_tip(undoing: bool) -> String:
 	return HelpTexts.undo_tip(preview, undoing)
 
 
+## Encaja el HUD en el tamaño de la vista: el bloque de la derecha no llega a la barra (su fila de
+## botones salta de línea si hace falta) y los paneles del centro se centran en el hueco libre entre
+## lo de arriba y la fila de abajo.
+func _layout_hud() -> void:
+	var view: Vector2 = get_viewport().get_visible_rect().size
+	var natural: float = 0.0
+	var buttons: Array[Node] = _panels_row.get_children()
+	for button: Node in buttons:
+		natural += (button as Control).get_combined_minimum_size().x
+	natural += HUD_ROW_SEPARATION * maxi(buttons.size() - 1, 0)
+	var available: float = view.x - toolbar.size.x - HUD_MARGIN * 3.0 - RIGHT_PANEL_PADDING
+	var width: float = clampf(available, 0.0, natural)
+	if not is_equal_approx(_panels_row.custom_minimum_size.x, width):
+		_panels_row.custom_minimum_size.x = width
+	var top: float = maxf(toolbar.get_global_rect().end.y, right_panel.get_global_rect().end.y) + HUD_MARGIN
+	var bottom: float = bottom_bar.get_global_rect().position.y - HUD_MARGIN
+	var shift: float = (top + bottom - view.y) * 0.5
+	for panel: Control in _center_panels():
+		if panel.visible and not is_equal_approx(panel.offset_top, shift):
+			panel.offset_top = shift
+			panel.offset_bottom = shift
+
+
 func _process(delta: float) -> void:
+	_layout_hud()
 	state.tick(delta)
 	var day: int = state.clock.get_day()
 	if day != _autosave_day:

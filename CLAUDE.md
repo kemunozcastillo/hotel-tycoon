@@ -469,6 +469,28 @@ Referencias de género: Project Hospital y Prison Architect.
   estancia; si no la completa, se devuelve el anticipo (y al reasignarle otra habitación paga uno
   nuevo). Quien se va enfadado antes de tener habitación no paga. El mantenimiento diario de cada
   habitación con tipo se cobra al cambiar de día (`Economy.update` cobra cada día pendiente).
+- **Deshacer y rehacer** (`BuildHistory`, `sim/`; en `BuildCommands.history`): cada `execute` que
+  cambia el mapa apila un `BuildRecord` con sus `BuildChange` (suelo, arista, mueble o planta de
+  ascensor; el estado de antes y el de después, si la pieza nueva salió del inventario o de un montón
+  (`from_stock`), si la retirada quedó en un montón (`piled`, `pile_cell`) y la excavación pagada).
+  `BuildCommands.begin_group()` / `end_group()` juntan varias órdenes en un registro: `BuildController`
+  los llama en cada trazo de pincel (Suelo, Pared, Puerta), así que un arrastre es un paso. Como mucho
+  `MAX_RECORDS` = 50; una orden nueva vacía la pila de rehacer; **no se guarda** (una partida cargada
+  empieza sin historial). `undo()` / `redo()` (y `preview_undo/redo`, que no cambian nada) planifican
+  la orden contraria, del último cambio al primero, con los `_raw_*_op` (las operaciones sin las
+  comprobaciones de colocación: el mapa vuelve a un estado que ya fue válido) y la pasan por `quote`
+  + `execute` de siempre, así que el dinero, el inventario y la atomicidad son los de cualquier
+  orden; si algo ya no está como lo dejó la orden («El mapa ha cambiado»), hay un montón ajeno en la
+  huella («Hay un montón en medio»), no hay dinero o hay un grupo abierto, no se hace nada y el
+  registro se queda. **Vuelve a su origen**: al deshacer, lo que la orden puso se retira con
+  `BuildOp.disposal` forzado (`RESTOCK`: al inventario, sin montón, si salió de él; `SELL`: se vende a
+  su valor si se compró; la excavación se devuelve) y lo que quitó se vuelve a poner pagando como
+  siempre, recogiendo antes la misma pieza del montón que dejó (`BuildOp.take_pile`) si sigue allí.
+  Rehacer usa el modo «Al quitar» normal. Nunca se gana dinero (un test mide saldo + inventario +
+  montones + lo construido en 200 pasos al azar). `GameState.undo_build()` / `redo_build()` (lo que
+  llama la UI) además devuelven el tipo a las habitaciones que tocaba la orden si lo perdieron
+  (`RoomRegistry.typed_rooms_snapshot`, sin refrescar, se toma al abrir el registro). Solo se
+  deshace lo que pasa por `BuildCommands` (no los tipos asignados a mano, el personal ni las ventas).
 - **Guardar y cargar** (`SaveGame`, `SaveReader`, `sim/`): un JSON legible en `user://saves/` con
   `version` (hoy 7; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:
   `SaveGame.migrate` las deja sin empleados, dormitorios sucios ni montones y con ceros en las
@@ -576,6 +598,7 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          PiecePiles (montones de piezas),
          FurnitureType / FurnitureCatalog / PlacedFurniture / FurniturePlacement / RoomFurniture
          (muebles), PieceKinds (tipos de pieza: suelo, pared, puerta y un tipo por mueble),
+         BuildHistory (deshacer y rehacer),
          EconomyRules / Ledger / BuildItem / PlacedPieces / Inventory / BuildOp / BuildQuote /
          Economy (dinero, costes, inventario y pagos), StorageCapacity (capacidad del almacén),
          SaveGame / SaveReader (guardar y cargar la partida), SaveSlots (ranuras de partida),
@@ -593,11 +616,13 @@ view/    main.tscn/main.gd (`HotelGame`, la partida), IsoProjection (única que 
          FurnitureLayer (muebles), FurniturePreview (vista previa de un mueble),
          BuildController, WallStyle / WallViewMode / WallVisibility (alturas y modo corte de
          paredes), LevelStack (todas las plantas: la actual y la de debajo atenuada),
-         ElevatorLayer (huecos y puertas de ascensor); view/audio/: SoundSynth, SoundStyle,
+         ElevatorLayer (huecos y puertas de ascensor), DisplaySettings (pantalla completa, escala de
+         la interfaz y velocidad de la cámara, en settings.cfg); view/audio/: SoundSynth, SoundStyle,
          SoundLimiter, GameAudio, EffectsPlayer, MusicPlayer, HotelAudio, AudioBuses, AudioSettings
          (sonido, ver «Sonido»)
-ui/      BuildToolbar (herramientas, paleta de tipos, filas de Muebles y Ascensores, y Agente), WallModeBar,
-         FloorBar (selector de planta), FloorTexts y ElevatorTexts (textos de plantas y ascensores),
+ui/      BuildToolbar (herramientas, filas de Tipos, Muebles y Ascensores, Agente, Deshacer y Rehacer),
+         WallModeBar, FloorBar (selector de planta), BottomBar (la fila de abajo con los dos y
+         RemovalModeBar), FloorTexts y ElevatorTexts (textos de plantas y ascensores),
          RoomInfoPanel, AgentInfoPanel, HotelStatusLabel, RoomTexts, GuestTexts y FurnitureTexts
          (textos en español), ClockLabel
          (día, hora y velocidad), MoneyTexts (importes y textos de dinero), MoneyButton (saldo),
@@ -609,7 +634,10 @@ ui/      BuildToolbar (herramientas, paleta de tipos, filas de Muebles y Ascenso
          (metas de la siguiente estrella, tecla G), VictoryPanel (pantalla de 5 estrellas),
          StartMenu (pantalla de inicio, escena principal),
          PauseMenu, SlotPicker, SaveSlotTexts y MenuStyle (menús y ranuras de partida),
-         SoundSettingsBox (volumen de música y efectos y silencio, en la pausa y en el inicio)
+         SoundSettingsBox (volumen de música y efectos y silencio), OptionsBox (Opciones: sonido,
+         pantalla y cámara, en la pausa y en el inicio), RefreshThrottle (cuándo rehacer un panel),
+         HelpTexts (ayudas al pasar el ratón), ShortcutTexts y ShortcutsPanel (ventana de atajos, F1),
+         UndoTexts (avisos de deshacer y rehacer)
 data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, niveles de confort,
          precios de estancia, mantenimiento y capacidad de almacén),
          furniture_types.json (muebles: tamaño, precio, confort, puntos de uso, estrellas que piden),
@@ -686,11 +714,19 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
   música sonando, un derribo de 6x6 que suena una vez como `remove_big`, el clic de un botón real y
   el error sin fondos, mirando `EffectsPlayer.played`) y reloj. Las habitaciones con tipo se amueblan con
   `HotelFixture.furnish` (o con el mueble en un sitio fijo cuando importan las celdas). Admite
-  hasta treinta y siete rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver
+  hasta treinta y nueve rutas de PNG tras `--` (en el orden en que las guarda cada comprobación; ver
   las llamadas `_save_args`; la 30.ª es el huésped tumbado, la 31.ª el panel de opiniones, la 32.ª el
   panel de metas al empezar, la 33.ª la pantalla de final, la 34.ª la planta de debajo atenuada, la
-  35.ª la escalera recién puesta, la 36.ª el ascensor de tres plantas y la 37.ª el huésped tumbado en
-  la planta 1). Las plantas (`_check_floors`, después de `_check_stars`):
+  35.ª la escalera recién puesta, la 36.ª el ascensor de tres plantas, la 37.ª el huésped tumbado en
+  la planta 1, la 38.ª la disposición del HUD y la 39.ª la interfaz al 120 %). Tras el sonido:
+  deshacer (`_check_undo`: un trazo de 3 suelos con el ratón, Ctrl+Z, Ctrl+Y, Ctrl+Mayús+Z y el
+  botón, con su ayuda y el aviso), ayuda (`_check_help`: F1, el botón Ayuda, Esc, Inventario y los
+  paneles del centro excluyentes), la disposición (`_check_layout`: la regla de no solaparse con cada
+  fila abierta, un saldo de −99.999.999 € y cada panel abierto de uno en uno) y la escala
+  (`_check_ui_scale`: al 120 % la cámara compensa, nada se solapa y un clic real cae en su celda). Los
+  eventos inyectados van en píxeles de la ventana (`_to_window`): con la escala distinta de 100 % no
+  coinciden con los de la vista. Usa unos ajustes de pantalla de prueba
+  (`DisplaySettings.set_current`), igual que `menu_check` y `ui_showcase`. Las plantas (`_check_floors`, después de `_check_stars`):
   `AvPág`/`RePág` y los botones del selector, suelo arriba con y sin apoyo, la planta de debajo
   atenuada por píxeles, el sótano bajo el césped y no bajo la acera, una escalera y un ascensor de 3
   plantas con clics (vista previa con coste) y un huésped con dormitorio en la planta 1 que sube en
@@ -716,6 +752,10 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
   acera sobre `GameState.new_hotel_game()` (con `GuestRules.disabled()`: su hotel no tiene baños).
 - `tests/capture_view.gd`: captura una escena de demostración con varias habitaciones y agentes
   paseando.
+- `tests/ui_showcase.gd`: captura la interfaz de la partida real a 1280x720 en una carpeta (inicio,
+  filas de Muebles, Ascensores y Tipos, saldo grande y negativo, personal y horario, inventario,
+  finanzas, opiniones, panel de habitación, atajos, pausa y Opciones). Sirve para comparar la
+  interfaz antes y después de un cambio.
 - `tests/art_showcase.gd`: monta un hotel completo (recepción, dormitorios amueblados, baño, almacén,
   personal, huéspedes alojados y llegando, montones y una galería con cada mueble en sus 4 giros),
   simula un rato y guarda 8 capturas en una carpeta (vista general en Corte y en Arriba, primeros
@@ -726,6 +766,7 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
 "$GODOT" --path . --script res://tests/interaction_check.gd -- captura0.png captura1.png
 "$GODOT" --path . --script res://tests/capture_view.gd -- demo.png
 "$GODOT" --path . --script res://tests/art_showcase.gd -- carpeta_de_capturas
+"$GODOT" --path . --script res://tests/ui_showcase.gd -- carpeta_de_capturas
 ```
 
 Mientras corre `interaction_check.gd` conviene no mover el ratón sobre su ventana: los eventos
@@ -819,7 +860,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `BaseButton` (sin tocar `ui/`).
 - **Canales y ajustes** (`AudioBuses`, `AudioSettings`): los canales `Music` y `Effects` (hacia
   `Master`) se crean por código. `AudioSettings` lee y escribe `user://settings.cfg` (`ConfigFile`,
-  sección `audio`: `music_volume` 0,4, `effects_volume` 0,7, `muted`), aparte de las partidas: lo que
+  sección `audio`: `music_volume` 0,4, `effects_volume` 0,7, `muted`; la sección `display` es de
+  `DisplaySettings` y cada uno, al guardar, lee el archivo y solo cambia la suya), aparte de las partidas: lo que
   no vale (texto, NaN...) vuelve al valor por defecto y lo que se sale de 0..1 se recorta. Volumen y silencio van en
   `Music` y `Effects`, **nunca en `Master`** (las comprobaciones con ventana silencian `Master` sin
   tocar los ajustes); volumen 0 = canal silenciado. `SoundSettingsBox` (`ui/`) guarda en cada cambio.
@@ -928,9 +970,11 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - **Rendimiento** (hoy va bien en 32x32). Ya resuelto: `PiecePiles.total_items_on` lleva la cuenta
   por nivel y `StaffRegistry` no calcula rutas si no hay ninguna tarea libre de la clase del
   empleado (`JobBoard.has_free`); el estado de las habitaciones y las celdas de mostrador y cama
-  van con caché (ver «Requisitos y confort»). Pendiente, para mapas grandes o muchos empleados:
-  `HotelStatusLabel`, `AgentInfoPanel` y `StaffPanel` se rehacen en cada fotograma (bastaría unas
-  veces por segundo); `PilesLayer` se rehace entero con cada `piles_changed` (un derribo grande son
+  van con caché (ver «Requisitos y confort»); los paneles (`HotelStatusLabel`, `AgentInfoPanel`,
+  `StaffPanel`, `MoneyButton`, `ClockLabel`) se rehacen con `RefreshThrottle`: en el fotograma
+  siguiente a una señal de lo que muestran y, sin señales, cada 0,25 s (`refresh_now()` para las
+  comprobaciones que leen el texto al instante). Pendiente, para mapas grandes o muchos empleados:
+  `PilesLayer` se rehace entero con cada `piles_changed` (un derribo grande son
   N señales y N repasos: convendría agruparlas una vez por fotograma, cuidando que las
   comprobaciones lo leen al instante), y lo mismo `FurnitureLayer` con `furniture_changed`; cada empleado libre hace un Dijkstra de todo el mapa en cada
   reparto de tareas, y el reparto se repite con cualquier cambio de estado o del tablón;
@@ -951,9 +995,21 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   empezar, el arrastre define un rectángulo (suelo relleno o perímetro de paredes). Habitación
   siempre usa rectángulo y crea suelo y paredes (clic derecho la derriba). `Esc` cancela el
   arrastre en curso y, si no hay, deselecciona la herramienta.
-- Tipos de habitación: los botones Dormitorio / Baño de la barra (generados desde
-  `data/room_types.json`) activan la herramienta Tipo; clic izquierdo dentro de una habitación le
-  asigna el tipo, clic derecho se lo quita. Al pasar el cursor sobre una habitación se resalta y
+- Deshacer: `Ctrl+Z` deshace la última construcción (un trazo de pincel entero es un paso) y
+  `Ctrl+Y` o `Ctrl+Mayús+Z` la rehace; también los botones **Deshacer** y **Rehacer** de la barra (a
+  la derecha de la línea de ayuda), cuya ayuda dice qué harían y con cuánto dinero («Deshacer
+  [Ctrl+Z]: 3 suelos (+30 €)»). Lo puesto vuelve a su origen (lo comprado se devuelve a su valor, lo
+  que salió del inventario vuelve a él) y lo quitado se reconstruye pagando; un derribo deshecho
+  vuelve con su tipo. Sale un aviso con lo hecho o por qué no se pudo. No funciona a mitad de un
+  arrastre y el historial no se guarda en la partida.
+- Ayuda: al pasar el ratón, cada botón explica qué hace y su atajo entre corchetes (los tipos, sus
+  requisitos; los muebles, tamaño, precio y confort). `F1`, `?` o el botón **Ayuda [F1]** abren la
+  ventana de atajos de teclado; `F1` o `Esc` la cierran.
+- Tipos de habitación: el botón **Tipos** abre una fila con un botón por tipo (Dormitorio, Baño...,
+  generados desde `data/room_types.json`; al abrirla no hay ninguno elegido); elegir uno activa la
+  herramienta Tipo; clic izquierdo dentro de una habitación le asigna el tipo, clic derecho se lo
+  quita. Pulsar otra vez el tipo elegido lo suelta y deja la fila abierta; `Esc`, otra fila u otra
+  herramienta la cierran. Al pasar el cursor sobre una habitación se resalta y
   el panel (abajo a la izquierda) muestra sus requisitos con OK / NO (también los muebles exigidos,
   «Cama: 0/1») y una línea de confort («Confort 5 · Cómoda (+10 €) · Lujosa con 9»).
 - Muebles: el botón «Muebles» abre una segunda fila con un botón por mueble del catálogo
@@ -968,7 +1024,13 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   celda (se dibuja su ruta), `Supr` lo elimina. Los agentes libres pasean solos. Al personal solo
   se le puede **seleccionar** (ver su estado y su próximo cambio de turno): clic derecho y `Supr`
   no le hacen nada.
-- Personal: el botón «Personal [P]» (junto al saldo) o la tecla `P` abren el panel: una fila por
+- Arriba a la derecha, un bloque con las estrellas y el reloj; el saldo; los botones **Reputación**,
+  **Personal [P]**, **Inventario [I]** y **Ayuda [F1]** (saltan de línea si no caben); y debajo el
+  resumen del hotel. Abajo en el centro, una sola fila con Planta, Al quitar y Paredes; los paneles de
+  habitación (izquierda) y de agente (derecha) quedan por encima de ella y los avisos salen justo
+  encima. Los paneles del centro (finanzas, inventario, opiniones y atajos) se abren de uno en uno:
+  abrir uno cierra los demás.
+- Personal: el botón «Personal [P]» (en el bloque de la derecha) o la tecla `P` abren el panel: una fila por
   puesto con «Contratar (coste, sueldo/h)», la lista de empleados (estado, horas por semana,
   «Horario», «Despedir», que pide un segundo clic) y arriba los avisos de cobertura. Si no llega el
   dinero para contratar, bajo las filas dice cuánto falta y sugiere vender piezas del inventario o
@@ -989,7 +1051,7 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
 - Hotel: para que lleguen huéspedes hacen falta una habitación de tipo **Recepción** operativa (con
   un **Mostrador**) a la que se llegue desde la acera **por una puerta al exterior** y dormitorios
   (tipo **Dormitorio**, cada uno con una **Cama**; un Baño necesita Inodoro y Lavabo).
-  Arriba a la derecha, debajo del reloj, un resumen indica qué
+  Arriba a la derecha, al pie del bloque del reloj y el saldo, un resumen indica qué
   falta o cuántos huéspedes, cuántos esperan y cuántos dormitorios hay libres. Con la herramienta
   Agente se puede seleccionar a un huésped y ver su estado y, si está parado o esperando, por qué
   (nadie en el mostrador, dormitorios ocupados o sucios, sin camino...); el panel de un dormitorio indica quién
@@ -1000,8 +1062,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   **baño propio** (+15 € al precio y +1 a la nota). El panel de un dormitorio dice «Baño propio: sí
   (+15 €)» o «no»; el de un baño, si es privado, compartido o entre dormitorios y quién lo usa. El
   resumen avisa de «Sin baños: los huéspedes alojados necesitarán uno» (hay dormitorios y ningún baño
-  operativo), «Faltan baños: N huéspedes sin poder ir» y «Baños ocupados: N esperando». Junto al
-  saldo, «Reputación 7,4 [O]» (rojo por debajo de 4, verde desde 7; «(inicial)» sin notas): al
+  operativo), «Faltan baños: N huéspedes sin poder ir» y «Baños ocupados: N esperando». Bajo el
+  saldo, «Reputación 7,4 [O]» (rojo por debajo de 4, verde desde 7; si aún no hay notas su ayuda
+  dice que es la inicial): al
   pulsarla o con la tecla `O` se abre el panel de opiniones (reputación, cómo afecta a las
   llegadas, lo que más pesa y las últimas notas con sus motivos). El panel de un huésped dice qué
   hace en el baño o por qué espera para ir, y su nota prevista (o la que dejó) con sus motivos.
@@ -1012,42 +1075,48 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   tiene ★★★! Desbloqueado: Armario. Premio: +1.000 €»). En la fila de Muebles, lo bloqueado sale
   desactivado con las estrellas que pide («Sofá ★★★★»). Con 5 estrellas sale la pantalla de final
   (resumen de la partida, el reloj en pausa) y «Seguir jugando» la cierra.
-- Paredes: el selector de abajo en el centro (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
+- Paredes: «Paredes» en la fila de abajo (Arriba / Corte / Bajas / Ocultas) o la tecla `C`, que
   rota entre los cuatro modos. Corte es el modo por defecto.
-- Plantas: el selector de abajo en el centro, encima de «Al quitar» (Sótano, Baja, 1..4), o
+- Plantas: «Planta» en la fila de abajo (Sótano, Baja, 1..4), o
   `RePág` / `AvPág` suben y bajan de planta; se construye en la que se ve. Arriba solo hay suelo donde hay suelo debajo; el sótano se
   excava bajo el césped (más caro). La **Escalera** está en la fila de Muebles (une la planta con la
-  de encima). Las filas de Muebles y Ascensores saltan de línea a los 720 px
-  (`BuildToolbar.ROW_MAX_WIDTH`) para no quedar debajo del saldo. «Ascensores» abre una fila con un
+  de encima). Las filas de Tipos, Muebles y Ascensores saltan de línea a los 700 px
+  (`BuildToolbar.ROW_MAX_WIDTH`) para no quedar debajo del bloque de la derecha. «Ascensores» abre una fila con un
   botón por modelo («Ascensor básico (300 €/planta)»;
   los bloqueados, desactivados con «★N»): clic izquierdo construye esa planta del ascensor (amplía el
   del mismo modelo y giro de encima o debajo), clic derecho la quita, `R` gira la puerta. Al pasar el
   ratón por un hueco, el panel dice el modelo, las plantas que sirve, la ocupación y quién espera. Los
   huéspedes cogen el ascensor (la escalera, con maleta, les cuesta el triple); el personal, lo que
   le salga más a cuenta. El resumen avisa de «N esperando el ascensor» si llevan más de 5 min.
-- Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas, igual
-  que `F`. Al arrastrar una forma, la vista previa muestra su coste o lo que devuelve (en rojo si no
-  hay fondos, y entonces no se construye nada y sale un aviso). Abajo, sobre el selector de paredes,
-  "Al quitar": **Vender** (entra el dinero) o **Guardar** (la pieza va al inventario, o a un
-  montón si hay personal exigido); tecla `V` los alterna. `I` abre el inventario: capacidad
+- Dinero: el saldo (arriba a la derecha, bajo el reloj; rojo en negativo) abre las finanzas (en
+  dos columnas: saldo, hoy y últimos días; movimientos recientes), igual que `F`. Al arrastrar una
+  forma, la vista previa muestra su coste o lo que devuelve (en rojo si no hay fondos, y entonces no
+  se construye nada y sale un aviso). En la fila de abajo, "Al quitar": **Vender** (entra el dinero) o **Guardar** (la pieza va al inventario, o a un
+  montón si hay personal exigido); tecla `V` los alterna. `I` o el botón Inventario abren el inventario: capacidad
   (con lo que ocupan los montones y lo que llevan los operarios), piezas nuevas y usadas con su
   valor y un botón para venderlas, más «Vender montones» si hay piezas esperando al operario. Para guardar piezas hace falta una habitación **Almacén** operativa (botón Almacén de
-  la barra); la vista previa avisa de las piezas que no caben y se venden.
-- Partida: el juego arranca en la pantalla de inicio (Continuar, Nueva partida, Cargar, Salir).
+  la fila Tipos); la vista previa avisa de las piezas que no caben y se venden.
+- Partida: el juego arranca en la pantalla de inicio (Continuar, Nueva partida, Cargar, Opciones,
+  Salir).
   `F5` guarda en la ranura de la partida, `F9` la carga (sustituye la partida actual sin pedir
   confirmación) y `Mayús+F9` carga el autoguardado, que se escribe solo al empezar cada día de juego en otra ranura.
   Al cargar se rehace toda la vista (`main.gd`: `_build()`) y se conservan la cámara, el modo de
   paredes y la planta. Un archivo roto o inexistente avisa y no cambia nada. `Esc`, si no cancela nada de la
   construcción, abre el menú de pausa (ver «Pantalla de inicio, partidas y exportación»).
 - Reloj: `Espacio` pausa, `1` / `2` / `3` velocidades.
-- Sonido: en el menú de pausa y en el de inicio, barras de **Música** y **Efectos** (0-100 %) y la
-  casilla **Silencio**; se guardan al momento en `user://settings.cfg`, aparte de las partidas.
+- Opciones (botón **Opciones** del menú de pausa y del de inicio; «Volver» o `Esc` regresan):
+  **Sonido** (barras de Música y Efectos 0-100 % y la casilla Silencio), **Pantalla** (casilla
+  Pantalla completa y escala de la interfaz 80 / 90 / 100 / 110 / 120 %, que agranda o reduce el HUD
+  sin cambiar el tamaño del mapa: la cámara compensa) y **Cámara** (velocidad con el teclado: Lenta,
+  Normal, Rápida, Muy rápida). Se aplican y se guardan al momento en `user://settings.cfg` (secciones
+  `audio` y `display`), aparte de las partidas; la pantalla de inicio aplica la pantalla completa y
+  la escala al arrancar.
 
 ## Pantalla de inicio, partidas y exportación
 
 - **Pantalla de inicio** (`ui/start_menu.tscn` + `StartMenu`, escena principal en `project.godot`):
   Continuar (la partida más reciente; desactivado si no hay ninguna), Nueva partida (elige ranura),
-  Cargar partida y Salir. La partida se carga y se **valida en el menú** (`SaveGame.load_slot`)
+  Cargar partida, Opciones (`OptionsBox`, en el mismo panel) y Salir. La partida se carga y se **valida en el menú** (`SaveGame.load_slot`)
   antes de cambiar de escena; si falla, avisa y se queda en el menú. Entra en la partida con
   `change_scene_to_node` pasando a `view/main.gd` (`HotelGame`) `initial_state` (null = partida
   nueva), `current_slot` y `save_directory`.
@@ -1066,12 +1135,14 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   cascada: primero cancela el arrastre, luego deselecciona la herramienta (`BuildController` marca
   el evento como usado y expone `has_cancelable_action()`), y solo si no hay nada de eso abre la
   pausa. Pausa el árbol (`get_tree().paused`; el reloj se para) y el menú sigue vivo con
-  `process_mode = ALWAYS`. Volver al juego, Guardar (elige ranura) y Menú principal (lo no guardado
-  se pierde). Dentro, `Esc` vuelve atrás.
+  `process_mode = ALWAYS`. Volver al juego, Guardar (elige ranura), Opciones y Menú principal (lo no
+  guardado se pierde). Dentro, `Esc` vuelve atrás. Con la ventana de atajos abierta, `Esc` la cierra
+  antes de abrir la pausa.
 - Verificación con ventana propia: `tests/menu_check.gd` (Nueva partida, Esc en cascada, guardar
   desde la pausa, Continuar (con las reglas reales de personal y de huéspedes), Cargar, confirmar al
-  sustituir, archivo roto, el volumen en el inicio y en la pausa y la música sonando en ambos; usa
-  `user://test_menu_saves`). Admite cuatro capturas tras `--`. Las dos comprobaciones con ventana
+  sustituir, archivo roto, las Opciones en el inicio y en la pausa (el volumen dentro, la escala de la
+  interfaz con clics reales, la velocidad de la cámara, Volver y Esc) y la música sonando en ambos;
+  usa `user://test_menu_saves` y `user://test_menu_settings`). Admite cuatro capturas tras `--`. Las dos comprobaciones con ventana
   silencian el canal `Master` al empezar (no escriben ajustes), igual que `art_showcase.gd` y
   `capture_view.gd`.
 - **Exportar a Windows**: `export_presets.cfg` tiene el preset «Windows Desktop» (incluye

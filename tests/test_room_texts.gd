@@ -132,7 +132,19 @@ func test_comfort_line() -> void:
 	var types: RoomTypeCatalog = RoomTypeCatalog.load_default()
 	var bedroom: RoomType = types.get_type(&"bedroom")
 	var bathroom: RoomType = types.get_type(&"bathroom")
-	assert_eq(RoomTexts.comfort_line(0, bedroom), "Confort 0 · Básica · Cómoda con 4")
-	assert_eq(RoomTexts.comfort_line(5, bedroom), "Confort 5 · Cómoda (+%s) · Lujosa con 9" % MoneyTexts.format(10))
-	assert_eq(RoomTexts.comfort_line(9, bedroom), "Confort 9 · Lujosa (+%s)" % MoneyTexts.format(25))
-	assert_eq(RoomTexts.comfort_line(0, bathroom), "Confort 0")
+	assert_eq(RoomTexts.comfort_line(_comfort(0, 0, 0), bedroom), "Confort 0 · Básica · Cómoda con 6")
+	assert_eq(RoomTexts.comfort_line(_comfort(5, 1, 1), bedroom),
+			"Confort 7 (muebles 5 · tamaño 1 · baño propio 1) · Cómoda (+%s) · Lujosa con 13" % MoneyTexts.format(10))
+	assert_eq(RoomTexts.comfort_line(_comfort(11, 0, 2), bedroom),
+			"Confort 13 (muebles 11 · baño propio 2) · Lujosa (+%s)" % MoneyTexts.format(25))
+	assert_eq(RoomTexts.comfort_line(_comfort(0, 0, 0), bathroom), "Confort 0")
+	assert_eq(RoomTexts.comfort_line(_comfort(2, 0, 0), bathroom), "Confort 2 (muebles 2)")
+	assert_eq(RoomTexts.comfort_line(_comfort(1, 0, 0), null), "Confort 1 (muebles 1)")
+
+
+func _comfort(furniture: int, size: int, bath: int) -> RoomComfort.Breakdown:
+	var breakdown := RoomComfort.Breakdown.new()
+	breakdown.furniture = furniture
+	breakdown.size = size
+	breakdown.bath = bath
+	return breakdown

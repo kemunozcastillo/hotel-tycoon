@@ -58,7 +58,8 @@ func stay_price_of(room: Room) -> int:
 		return 0
 	var extra_cells: int = maxi(room.get_area() - type.min_area, 0)
 	var price: int = type.stay_price + extra_cells * type.stay_price_per_extra_cell
-	var level: RoomType.ComfortLevel = type.comfort_level_for(RoomFurniture.comfort(room, _grid))
+	var level: RoomType.ComfortLevel = type.comfort_level_for(
+			RoomComfort.of(room, type, _grid, _rooms, _guest_rules.needs_enabled))
 	if level != null:
 		price += level.stay_bonus
 	if _guest_rules.needs_enabled and type.private_bath_bonus > 0 \

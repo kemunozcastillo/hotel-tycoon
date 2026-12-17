@@ -104,7 +104,8 @@ static func context_for(bedroom: Room, rooms: RoomRegistry, grid: GridMap2D, rul
 		return context
 	var type: RoomType = rooms.get_type_of(bedroom)
 	if type != null:
-		var level: RoomType.ComfortLevel = type.comfort_level_for(RoomFurniture.comfort(bedroom, grid))
+		var level: RoomType.ComfortLevel = type.comfort_level_for(
+				RoomComfort.of(bedroom, type, grid, rooms, rules.needs_enabled))
 		if level != null:
 			context.comfort_index = type.comfort_levels.find(level)
 			context.comfort_name = level.name

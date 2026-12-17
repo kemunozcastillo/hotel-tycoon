@@ -85,7 +85,9 @@ func test_losing_the_room_is_noted() -> void:
 
 func test_comfort_is_read_when_leaving() -> void:
 	var state := _hotel()
-	# Cama (1) + mesilla (2) + alfombra (1, no tapa el paso) = 4: Cómoda. (3,9) es la de la puerta.
+	# Cama (1) + mesilla (4 en este estado) + alfombra (1, no tapa el paso) = 6: Cómoda (el dormitorio
+	# es mínimo y no tiene baño propio). (3,9) es la de la puerta.
+	state.furniture.get_type(&"nightstand").comfort = 4
 	assert_true(state.build.place_furniture(&"nightstand", Vector2i(3, 10), 0, 0))
 	assert_true(state.build.place_furniture(&"rug", Vector2i(4, 10), 0, 0))
 	var guest: Guest = state.guests.arrive(0)

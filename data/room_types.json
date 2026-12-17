@@ -13,10 +13,12 @@
 			"stay_price_per_extra_cell": 5,
 			"daily_upkeep": 20,
 			"private_bath_bonus": 15,
+			"comfort_cells_step": 5,
+			"private_bath_comfort": 2,
 			"required_furniture": {"bed": 1},
 			"comfort_levels": [
-				{"name": "Cómoda", "min_comfort": 4, "stay_bonus": 10},
-				{"name": "Lujosa", "min_comfort": 9, "stay_bonus": 25}
+				{"name": "Cómoda", "min_comfort": 6, "stay_bonus": 10},
+				{"name": "Lujosa", "min_comfort": 13, "stay_bonus": 25}
 			]
 		},
 		{

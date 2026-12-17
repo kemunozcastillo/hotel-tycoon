@@ -197,10 +197,3 @@ static func first_usable(room: Room, grid: GridMap2D, type_id: StringName) -> Pl
 	var all: Array[PlacedFurniture] = usable_of_type(room, grid, type_id)
 	return null if all.is_empty() else all[0]
 
-
-## Confort de la habitación: la suma del de todos sus muebles.
-static func comfort(room: Room, grid: GridMap2D) -> int:
-	var total: int = 0
-	for item: PlacedFurniture in furniture_in(room, grid):
-		total += item.type.comfort
-	return total

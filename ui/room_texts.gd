@@ -133,12 +133,24 @@ static func cleanliness_line(dirty: bool) -> String:
 	return "Sucio (esperando limpieza)" if dirty else "Limpio"
 
 
-## Línea de confort de una habitación: nivel actual, su extra y el siguiente (si el tipo tiene niveles).
-static func comfort_line(comfort: int, type: RoomType) -> String:
+## Línea de confort de una habitación: total con su desglose (las partes que no son 0), nivel
+## actual con su extra y el siguiente (si el tipo tiene niveles).
+static func comfort_line(breakdown: RoomComfort.Breakdown, type: RoomType) -> String:
+	var comfort: int = breakdown.total()
+	var text: String = "Confort %d" % comfort
+	var parts: PackedStringArray = []
+	if breakdown.furniture != 0:
+		parts.append("muebles %d" % breakdown.furniture)
+	if breakdown.size != 0:
+		parts.append("tamaño %d" % breakdown.size)
+	if breakdown.bath != 0:
+		parts.append("baño propio %d" % breakdown.bath)
+	if not parts.is_empty():
+		text += " (%s)" % " · ".join(parts)
 	if type == null or type.comfort_levels.is_empty():
-		return "Confort %d" % comfort
+		return text
+	text += " · "
 	var level: RoomType.ComfortLevel = type.comfort_level_for(comfort)
-	var text: String = "Confort %d · " % comfort
 	if level == null:
 		text += "Básica"
 	else:

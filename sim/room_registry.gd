@@ -96,6 +96,18 @@ func set_room_type(room_id: int, type_id: StringName) -> bool:
 	return true
 
 
+## Las habitaciones con tipo tal como están ahora, **sin recalcular** (no dispara `refresh`, así que
+## no adelanta señales: lo usa el historial de construcción en mitad de una orden): `{level, cells
+## (copia), type_id}`. Si el mapa cambió desde el último recálculo, las celdas pueden ir un paso por
+## detrás; para devolver un tipo basta con una celda que siga en la habitación.
+func typed_rooms_snapshot() -> Array[Dictionary]:
+	var typed: Array[Dictionary] = []
+	for room: Room in _rooms.values():
+		if room.type_id != &"":
+			typed.append({"level": room.level, "cells": room.cells.duplicate(), "type_id": room.type_id})
+	return typed
+
+
 ## El tipo de una habitación, o null si no tiene.
 func get_type_of(room: Room) -> RoomType:
 	return _catalog.get_type(room.type_id)

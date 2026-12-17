@@ -46,6 +46,10 @@ var _open_record: BuildHistory.BuildRecord = null
 # Quién ejecuta: una orden normal, deshacer o rehacer (decide a qué pila va el registro).
 enum _Replay { NONE, UNDO, REDO }
 var _replay: _Replay = _Replay.NONE
+## `func() -> Array[Dictionary]`: las habitaciones con tipo (`{level, cells, type_id}`) antes de una
+## orden, para que deshacer y rehacer devuelvan el tipo a las que lo pierdan. Lo conecta GameState;
+## vacío = no se anotan.
+var typed_rooms_provider: Callable = Callable()
 
 
 func _init(grid: GridMap2D, rules: EconomyRules, ledger: Ledger, inventory: Inventory, pieces: PlacedPieces) -> void:
@@ -407,7 +411,9 @@ func execute(ops: Array[BuildOp]) -> int:
 	var capacity: int = _inventory.get_capacity()
 	# Lo que ocupa sitio (inventario y lo que está en camino), llevado a mano como en el presupuesto.
 	var occupied: int = _inventory.occupied_items()
-	var record: BuildHistory.BuildRecord = _open_record if _open_record != null else BuildHistory.BuildRecord.new()
+	var record: BuildHistory.BuildRecord = _open_record
+	if record == null:
+		record = _new_record()
 	for op in ops:
 		var piled: bool = false
 		# 1. Se retira la pieza antigua: se guarda (en el inventario o, con personal, en un montón)
@@ -483,7 +489,7 @@ func execute(ops: Array[BuildOp]) -> int:
 func begin_group() -> void:
 	_group_depth += 1
 	if _group_depth == 1:
-		_open_record = BuildHistory.BuildRecord.new()
+		_open_record = _new_record()
 
 
 func end_group() -> void:
@@ -500,10 +506,20 @@ func is_grouping() -> bool:
 	return _group_depth > 0
 
 
-## Apila un registro con cambios en la pila que toca según quién ejecutó la orden.
+## Un registro nuevo con la foto de las habitaciones con tipo de antes de la orden.
+func _new_record() -> BuildHistory.BuildRecord:
+	var record := BuildHistory.BuildRecord.new()
+	if not typed_rooms_provider.is_null():
+		record.room_types = typed_rooms_provider.call()
+	return record
+
+
+## Apila un registro con cambios en la pila que toca según quién ejecutó la orden. Antes se queda solo
+## con las habitaciones con tipo que tocó la orden.
 func _finish_record(record: BuildHistory.BuildRecord) -> void:
 	if record == null or record.is_empty():
 		return
+	_keep_touched_rooms(record)
 	match _replay:
 		_Replay.NONE:
 			history.push_undo(record, true)
@@ -511,6 +527,31 @@ func _finish_record(record: BuildHistory.BuildRecord) -> void:
 			history.push_redo(record)
 		_Replay.REDO:
 			history.push_undo(record, false)
+
+
+## Quita de `record.room_types` las habitaciones que no tienen ninguna celda tocada por sus cambios.
+func _keep_touched_rooms(record: BuildHistory.BuildRecord) -> void:
+	if record.room_types.is_empty():
+		return
+	var touched: Dictionary = {} # Vector3i -> true
+	for change: BuildHistory.BuildChange in record.changes:
+		var cells: Array[Vector2i] = []
+		match change.kind:
+			BuildHistory.BuildChange.Kind.FLOOR, BuildHistory.BuildChange.Kind.ELEVATOR:
+				cells.append(change.cell)
+			BuildHistory.BuildChange.Kind.EDGE:
+				cells = change.edge.cells()
+			BuildHistory.BuildChange.Kind.FURNITURE:
+				cells = change.furniture_type.footprint(change.origin, change.rotation)
+		for cell: Vector2i in cells:
+			touched[_cell_key(cell, change.level)] = true
+	var kept: Array[Dictionary] = []
+	for entry: Dictionary in record.room_types:
+		for cell: Vector2i in entry["cells"]:
+			if touched.has(_cell_key(cell, int(entry["level"]))):
+				kept.append(entry)
+				break
+	record.room_types = kept
 
 
 ## El cambio que va a hacer `op`, con el estado del mapa de antes de aplicarla.

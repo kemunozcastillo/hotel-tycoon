@@ -442,3 +442,90 @@ func test_undo_redo_cycles_never_make_money() -> void:
 				_:
 					state.build.redo()
 					assert_true(_wealth(state) <= before, "rehacer no da dinero (paso %d)" % step)
+
+
+# --- Tipos de habitación y partidas cargadas ------------------------------------------------------
+
+## Un dormitorio de 4x4 con puerta, amueblado y con tipo.
+func _bedroom(state: GameState, rect: Rect2i) -> Room:
+	state.build.build_room(rect, 0)
+	state.build.place_door(Edge.from_side(rect.position + Vector2i(1, 0), Edge.Side.NORTH), 0)
+	var room: Room = state.rooms.get_room_at(rect.position, 0)
+	state.rooms.set_room_type(room.id, &"bedroom")
+	assert_true(HotelFixture.furnish(state, room), "se amuebla")
+	return room
+
+
+func test_undo_demolish_restores_room_type() -> void:
+	var state := _state(100000)
+	var rect := Rect2i(Vector2i(4, 4), Vector2i(4, 4))
+	_bedroom(state, rect)
+	state.build.demolish_room(rect, 0)
+	var result: BuildCommands.UndoResult = state.undo_build()
+	assert_true(result.done)
+	var room: Room = state.rooms.get_room_at(Vector2i(5, 5), 0)
+	assert_true(room != null)
+	assert_eq(room.type_id, &"bedroom", "vuelve con su tipo")
+	assert_true(state.rooms.get_status(room).is_operational(), "y funciona")
+
+
+func test_redo_then_undo_again_restores_type() -> void:
+	var state := _state(100000)
+	var rect := Rect2i(Vector2i(4, 4), Vector2i(4, 4))
+	_bedroom(state, rect)
+	state.build.demolish_room(rect, 0)
+	state.undo_build()
+	assert_true(state.redo_build().done)
+	assert_true(state.rooms.get_room_at(Vector2i(5, 5), 0) == null, "derribada otra vez")
+	state.undo_build()
+	assert_eq(state.rooms.get_room_at(Vector2i(5, 5), 0).type_id, &"bedroom")
+
+
+func test_undo_split_wall_keeps_types() -> void:
+	var state := _state(100000)
+	var rect := Rect2i(Vector2i(4, 4), Vector2i(6, 4))
+	state.build.build_room(rect, 0)
+	var room: Room = state.rooms.get_room_at(Vector2i(5, 5), 0)
+	state.rooms.set_room_type(room.id, &"storage")
+	var split: Array[BuildOp] = []
+	for y in range(4, 8):
+		split.append_array(state.build.plan_place_wall(Edge.from_side(Vector2i(6, y), Edge.Side.WEST), 0))
+	state.build.execute(split)
+	state.undo_build()
+	assert_eq(state.rooms.get_room_at(Vector2i(5, 5), 0).type_id, &"storage")
+	assert_eq(state.rooms.get_room_at(Vector2i(8, 5), 0).type_id, &"storage", "una sola habitación otra vez")
+
+
+func test_undo_only_restores_types_of_touched_rooms() -> void:
+	var state := _state(100000)
+	var other := Rect2i(Vector2i(12, 4), Vector2i(3, 3))
+	state.build.build_room(other, 0)
+	var other_room: Room = state.rooms.get_room_at(Vector2i(13, 5), 0)
+	state.rooms.set_room_type(other_room.id, &"storage")
+	state.build.place_floor(CELL, 0)
+	state.rooms.set_room_type(other_room.id, &"") # el jugador le quita el tipo a mano
+	state.undo_build()
+	assert_eq(state.rooms.get_room_at(Vector2i(13, 5), 0).type_id, &"", "la otra habitación no se toca")
+
+
+func test_loaded_game_starts_without_history() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	var data: Dictionary = SaveGame.serialize(state)
+	var loaded: GameState = SaveGame.restore(data, _rules()).state
+	assert_true(loaded != null)
+	assert_false(loaded.build.history.can_undo())
+	assert_false(loaded.build.history.can_redo())
+
+
+func test_recording_does_not_refresh_rooms_early() -> void:
+	var state := _state(100000)
+	state.build.build_room(Rect2i(Vector2i(4, 4), Vector2i(3, 3)), 0)
+	state.rooms.refresh()
+	var created: Array[int] = [0]
+	state.rooms.room_created.connect(func(_room: Room) -> void: created[0] += 1)
+	state.build.build_room(Rect2i(Vector2i(10, 4), Vector2i(3, 3)), 0)
+	state.build.place_floor(CELL, 0)
+	assert_eq(created[0], 0, "las habitaciones siguen recalculándose solo al refrescar")
+	state.rooms.refresh()
+	assert_eq(created[0], 1)

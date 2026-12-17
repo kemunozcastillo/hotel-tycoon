@@ -140,7 +140,7 @@ func test_measures_reputation() -> void:
 	var progress: StarProgress = _progress_for(state)
 	var goal: StarGoal = _goal({"kind": "reputation", "target": 6})
 	assert_near(progress.goal_value(goal), 5.0, "la inicial")
-	for i in range(20):
+	for i in range(state.reputation.window_size()):
 		state.reputation.add(i + 1, _review(9))
 	assert_near(progress.goal_value(goal), 9.0)
 

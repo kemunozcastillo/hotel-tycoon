@@ -5,10 +5,11 @@ extends TestCase
 func test_default_file_loads_cleanly_with_the_documented_values() -> void:
 	var rules: EconomyRules = EconomyRules.load_default()
 	assert_eq(rules.warnings, [] as Array[String], "sin avisos")
-	assert_eq(rules.start_money, 2000)
-	assert_eq(rules.price_of(BuildItem.Kind.FLOOR), 10)
-	assert_eq(rules.price_of(BuildItem.Kind.WALL), 8)
-	assert_eq(rules.price_of(BuildItem.Kind.DOOR), 25)
+	assert_eq(rules.start_money, 4000)
+	assert_eq(rules.price_of(BuildItem.Kind.FLOOR), 15)
+	assert_eq(rules.price_of(BuildItem.Kind.WALL), 12)
+	assert_eq(rules.price_of(BuildItem.Kind.DOOR), 35)
+	assert_eq(rules.basement_floor_price, 40)
 	assert_near(rules.sell_rate_new, 1.0)
 	assert_near(rules.sell_rate_used, 0.85)
 	assert_near(rules.new_window_minutes, 60.0)
@@ -34,7 +35,7 @@ func test_free_rules_cost_nothing() -> void:
 
 
 func test_sale_value_new_is_full_price_and_used_is_85_percent() -> void:
-	var rules: EconomyRules = EconomyRules.load_default()
+	var rules := EconomyRules.new() # los precios del código: 10, 8 y 25
 	assert_eq(rules.sale_value(BuildItem.Kind.DOOR, BuildItem.Condition.NEW), 25)
 	assert_eq(rules.sale_value(BuildItem.Kind.DOOR, BuildItem.Condition.USED), 21, "25 * 0,85 = 21,25 -> 21")
 	assert_eq(rules.sale_value(BuildItem.Kind.WALL, BuildItem.Condition.USED), 7, "8 * 0,85 = 6,8 -> 7")

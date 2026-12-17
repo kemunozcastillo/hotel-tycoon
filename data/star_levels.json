@@ -27,7 +27,7 @@
 			"goals": [
 				{"kind": "operational_rooms", "room_type": "bedroom", "target": 6, "text": "Dormitorios operativos"},
 				{"kind": "reputation", "target": 6.0},
-				{"kind": "day_income", "target": 400},
+				{"kind": "day_income", "target": 1500},
 				{"kind": "comfort_rooms", "comfort_level": "Cómoda", "target": 1}
 			]
 		},
@@ -37,7 +37,7 @@
 			"goals": [
 				{"kind": "operational_rooms", "room_type": "bedroom", "target": 10, "text": "Dormitorios operativos"},
 				{"kind": "reputation", "target": 7.0},
-				{"kind": "day_income", "target": 800},
+				{"kind": "day_income", "target": 3000},
 				{"kind": "comfort_rooms", "comfort_level": "Cómoda", "target": 3}
 			]
 		},
@@ -46,8 +46,8 @@
 			"reward": 2500,
 			"goals": [
 				{"kind": "operational_rooms", "room_type": "bedroom", "target": 14, "text": "Dormitorios operativos"},
-				{"kind": "reputation", "target": 8.0},
-				{"kind": "day_income", "target": 1500},
+				{"kind": "reputation", "target": 8.5},
+				{"kind": "day_income", "target": 3500},
 				{"kind": "comfort_rooms", "comfort_level": "Lujosa", "target": 2}
 			]
 		}

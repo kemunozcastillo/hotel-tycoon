@@ -2,8 +2,8 @@
 	"needs_enabled": true,
 	"reputation_affects_arrivals": true,
 	"complaints_enabled": true,
-	"arrival_interval_min": 15,
-	"arrival_interval_max": 45,
+	"arrival_interval_min": 20,
+	"arrival_interval_max": 60,
 	"stay_min_minutes": 120,
 	"stay_max_minutes": 360,
 	"urge_interval_min": 120,
@@ -28,11 +28,11 @@
 		"room_lost": -2,
 		"elevator_wait": -1
 	},
-	"left_no_room_score": 1,
+	"left_no_room_score": 3,
 	"left_no_bath_max_score": 3,
-	"reputation_window": 20,
+	"reputation_window": 50,
 	"initial_reputation": 5,
-	"arrival_factor": {"0": 3.0, "5": 1.0, "10": 0.6},
+	"arrival_factor": {"0": 3.0, "5": 1.0, "10": 0.8},
 	"complaint_max_score": 4,
 	"complaint_discount_percent": 50
 }

@@ -24,4 +24,4 @@ func test_star_texts() -> void:
 
 func test_button_text() -> void:
 	var bed: FurnitureType = FurnitureCatalog.load_default().get_type(&"bed")
-	assert_eq(FurnitureTexts.button_text(bed), "Cama (%s)" % MoneyTexts.format(60))
+	assert_eq(FurnitureTexts.button_text(bed), "Cama (%s)" % MoneyTexts.format(bed.price))

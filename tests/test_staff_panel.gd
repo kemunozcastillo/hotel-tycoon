@@ -60,7 +60,7 @@ func test_hire_button_and_member_rows() -> void:
 	var panel := _panel(state)
 	panel.set_open(true)
 	assert_true(panel.get_plain_text().contains("Ahora no hay recepcionista en turno"), panel.get_plain_text())
-	assert_eq(panel.get_hire_button(RECEPTIONIST).text, "Contratar (50 €, 6 €/h)")
+	assert_eq(panel.get_hire_button(RECEPTIONIST).text, "Contratar (80 €, 8 €/h)")
 	panel.get_hire_button(RECEPTIONIST).pressed.emit()
 	assert_eq(state.staff.get_members().size(), 1)
 	var member: StaffMember = state.staff.get_members()[0]
@@ -206,14 +206,14 @@ func test_a_failed_hire_suggests_how_to_get_money() -> void:
 	assert_false(panel.get_plain_text().contains("No llega el dinero"), "antes de intentarlo no dice nada")
 	panel.get_hire_button(RECEPTIONIST).pressed.emit()
 	panel._process(0.0)
-	assert_true(panel.get_plain_text().contains("No llega el dinero (faltan 40 €). Espera a cobrar las estancias"),
+	assert_true(panel.get_plain_text().contains("No llega el dinero (faltan 70 €). Espera a cobrar las estancias"),
 			panel.get_plain_text())
 	state.piles.add(Vector2i(4, 12), 0, BuildItem.Kind.FLOOR, BuildItem.Condition.NEW, 1)
 	panel._process(0.0)
 	assert_true(panel.get_plain_text().contains("Vende piezas del inventario o montones (I)"), panel.get_plain_text())
 	state.ledger.balance = 30
 	panel._process(0.0)
-	assert_true(panel.get_plain_text().contains("faltan 20 €"), "sigue la cuenta: " + panel.get_plain_text())
+	assert_true(panel.get_plain_text().contains("faltan 50 €"), "sigue la cuenta: " + panel.get_plain_text())
 	state.ledger.balance = 1000
 	panel._process(0.0)
 	assert_false(panel.get_plain_text().contains("No llega el dinero"), "con dinero desaparece")

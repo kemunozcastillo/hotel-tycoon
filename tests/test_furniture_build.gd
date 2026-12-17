@@ -6,6 +6,10 @@ extends TestCase
 const MAP := Vector2i(12, 12)
 const NEW := BuildItem.Condition.NEW
 const USED := BuildItem.Condition.USED
+## El precio de la cama en data/furniture_types.json (sale del archivo para que estas pruebas no
+## dependan del equilibrio del juego) y su valor de venta usada (85 %, redondeado).
+var BED: int = FurnitureCatalog.load_default().get_type(&"bed").price
+var BED_USED: int = roundi(BED * 0.85)
 
 
 ## Estado con las reglas reales de economía (saldo 2000), suelo en todo el mapa y, si `unlimited`,
@@ -30,14 +34,14 @@ func test_place_bed_charges_price_and_records_ledger() -> void:
 	assert_eq(state.ledger.balance, 2000)
 	var plan: Array[BuildOp] = state.build.plan_place_furniture(_type(state, &"bed"), Vector2i(2, 2), 0, 0)
 	var quote: BuildQuote = state.build.quote(plan)
-	assert_eq(quote.cost, 60)
+	assert_eq(quote.cost, BED)
 	assert_eq(quote.bought, 1)
 	assert_true(state.build.place_furniture(&"bed", Vector2i(2, 2), 0, 0))
-	assert_eq(state.ledger.balance, 1940)
+	assert_eq(state.ledger.balance, 2000 - BED)
 	assert_true(state.grid.get_furniture_at(Vector2i(2, 3), 0) != null, "ocupa sus dos celdas")
 	var last: Dictionary = state.ledger.get_recent(1)[0]
 	assert_eq(last["category"], Ledger.Category.BUILD)
-	assert_eq(last["amount"], -60)
+	assert_eq(last["amount"], -BED)
 	assert_eq(state.pieces.furniture_condition(state.grid.get_furniture_at(Vector2i(2, 2), 0).id), NEW)
 
 
@@ -96,7 +100,7 @@ func test_insufficient_funds_places_nothing() -> void:
 	state.build.funds_insufficient.connect(func(required: int, balance: int) -> void:
 		spy.append([required, balance]))
 	assert_false(state.build.place_furniture(&"bed", Vector2i(2, 2), 0, 0))
-	assert_eq(spy, [[60, 50]])
+	assert_eq(spy, [[BED, 50]])
 	assert_eq(state.ledger.balance, 50)
 	assert_eq(state.grid.get_furniture_list(0).size(), 0, "el mapa no cambia")
 
@@ -109,14 +113,14 @@ func test_remove_sells_new_furniture_at_full_price() -> void:
 	assert_eq(state.ledger.balance, 2000, "nueva: se recupera todo")
 	assert_eq(state.grid.get_furniture_list(0).size(), 0)
 	assert_false(state.build.remove_furniture(id), "ya no existe")
-	# Pasada la ventana de "nueva", vale el 85% (51 de 60).
+	# Pasada la ventana de "nueva", vale el 85%.
 	assert_true(state.build.place_furniture(&"bed", Vector2i(2, 2), 0, 0))
 	state.clock.total_minutes += 61.0
 	var id2: int = state.grid.get_furniture_at(Vector2i(2, 2), 0).id
 	assert_eq(state.pieces.furniture_condition(id2), USED)
 	var before: int = state.ledger.balance
 	assert_true(state.build.remove_furniture(id2))
-	assert_eq(state.ledger.balance - before, 51)
+	assert_eq(state.ledger.balance - before, BED_USED)
 
 
 func test_store_and_reuse_from_inventory_for_free() -> void:
@@ -126,13 +130,13 @@ func test_store_and_reuse_from_inventory_for_free() -> void:
 	state.inventory.removal_mode = Inventory.RemovalMode.STORE
 	assert_true(state.build.remove_furniture(state.grid.get_furniture_at(Vector2i(2, 2), 0).id))
 	assert_eq(state.inventory.count(kind, NEW), 1, "guardada como nueva")
-	assert_eq(state.ledger.balance, 1940, "no se vende")
+	assert_eq(state.ledger.balance, 2000 - BED, "no se vende")
 	var plan: Array[BuildOp] = state.build.plan_place_furniture(_type(state, &"bed"), Vector2i(2, 2), 0, 0)
 	var quote: BuildQuote = state.build.quote(plan)
 	assert_eq(quote.cost, 0)
 	assert_eq(quote.from_stock, 1)
 	assert_true(state.build.place_furniture(&"bed", Vector2i(2, 2), 0, 0))
-	assert_eq(state.ledger.balance, 1940, "gratis")
+	assert_eq(state.ledger.balance, 2000 - BED, "gratis")
 	assert_eq(state.inventory.count(kind, NEW), 0)
 	var id: int = state.grid.get_furniture_at(Vector2i(2, 2), 0).id
 	assert_eq(state.pieces.furniture_condition(id), NEW, "sigue contando como recién colocada")

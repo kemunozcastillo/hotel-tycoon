@@ -37,15 +37,15 @@ func test_default_bathroom_and_bedroom_values() -> void:
 func test_default_money_values_of_each_type() -> void:
 	var catalog: RoomTypeCatalog = RoomTypeCatalog.load_default()
 	var bedroom: RoomType = catalog.get_type(&"bedroom")
-	assert_eq(bedroom.stay_price, 40)
-	assert_eq(bedroom.stay_price_per_extra_cell, 5)
-	assert_eq(bedroom.daily_upkeep, 20)
+	assert_eq(bedroom.stay_price, 30)
+	assert_eq(bedroom.stay_price_per_extra_cell, 3)
+	assert_eq(bedroom.daily_upkeep, 50)
 	var bathroom: RoomType = catalog.get_type(&"bathroom")
 	assert_eq(bathroom.stay_price, 0, "un baño no se alquila")
-	assert_eq(bathroom.daily_upkeep, 10)
+	assert_eq(bathroom.daily_upkeep, 15)
 	var reception: RoomType = catalog.get_type(&"reception")
 	assert_eq(reception.stay_price, 0)
-	assert_eq(reception.daily_upkeep, 30)
+	assert_eq(reception.daily_upkeep, 40)
 
 
 func test_default_storage_type_and_capacity_field() -> void:
@@ -55,7 +55,7 @@ func test_default_storage_type_and_capacity_field() -> void:
 	assert_eq(storage.min_area, 4)
 	assert_eq(storage.max_area, 0)
 	assert_eq(storage.storage_capacity_per_cell, 12)
-	assert_eq(storage.daily_upkeep, 15)
+	assert_eq(storage.daily_upkeep, 20)
 	assert_eq(catalog.get_type(&"bedroom").storage_capacity_per_cell, 0, "solo el almacén guarda piezas")
 	for extra: String in [', "storage_capacity_per_cell": -1', ', "storage_capacity_per_cell": 2.5']:
 		var broken: RoomTypeCatalog = RoomTypeCatalog.parse(_wrap(['{"id": "x", "name": "X"' + extra + '}']))

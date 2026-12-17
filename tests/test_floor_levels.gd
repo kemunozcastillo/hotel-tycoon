@@ -49,18 +49,20 @@ func test_basement_only_under_grass() -> void:
 
 func test_basement_floor_costs_more() -> void:
 	var rules := EconomyRules.load_default()
-	assert_eq(rules.basement_floor_price, 25)
+	var basement: int = rules.basement_floor_price
+	var excavation: int = basement - rules.floor_price
+	assert_true(excavation > 0, "el suelo del sótano cuesta más")
 	assert_eq(EconomyRules.without_costs().basement_floor_price, 0)
 	var state := _hotel(rules)
-	assert_eq(state.build.quote(state.build.plan_place_floor(Vector2i(3, 3), -1)).cost, 25)
-	assert_eq(state.build.quote(state.build.plan_place_floor(Vector2i(3, 3), 0)).cost, 10)
+	assert_eq(state.build.quote(state.build.plan_place_floor(Vector2i(3, 3), -1)).cost, basement)
+	assert_eq(state.build.quote(state.build.plan_place_floor(Vector2i(3, 3), 0)).cost, rules.floor_price)
 	state.inventory.add(BuildItem.Kind.FLOOR, BuildItem.Condition.USED, 1)
 	var quote: BuildQuote = state.build.quote(state.build.plan_place_floor(Vector2i(3, 3), -1))
-	assert_eq(quote.cost, 15, "la pieza sale del inventario; la excavación se paga igual")
+	assert_eq(quote.cost, excavation, "la pieza sale del inventario; la excavación se paga igual")
 	assert_eq(quote.from_stock, 1)
 	var balance: int = state.ledger.balance
 	assert_true(state.build.place_floor(Vector2i(3, 3), -1))
-	assert_eq(state.ledger.balance, balance - 15)
+	assert_eq(state.ledger.balance, balance - excavation)
 
 
 func test_basement_price_is_read_from_json() -> void:

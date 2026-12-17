@@ -99,8 +99,15 @@ func test_a_busy_hotel_with_automatic_arrivals_stays_consistent() -> void:
 
 # --- Reputación -----------------------------------------------------------------------------------
 
+## Las reglas del archivo sin que la reputación toque las llegadas (mismo intervalo que las reales).
+func _without_reputation() -> GuestRules:
+	var rules: GuestRules = GuestRules.load_default()
+	rules.reputation_affects_arrivals = false
+	return rules
+
+
 func test_initial_reputation_keeps_the_arrival_sequence() -> void:
-	var before: Array[float] = _arrival_times(HotelFixture.build(2, 77, true, null, null, GuestRules.disabled()), 3000)
+	var before: Array[float] = _arrival_times(HotelFixture.build(2, 77, true, null, null, _without_reputation()), 3000)
 	var with_reputation: Array[float] = _arrival_times(
 			HotelFixture.build(2, 77, true, null, null, GuestRules.load_default()), 3000)
 	assert_true(before.size() > 3)
@@ -108,10 +115,10 @@ func test_initial_reputation_keeps_the_arrival_sequence() -> void:
 
 
 func test_bad_reputation_slows_arrivals() -> void:
-	var neutral := HotelFixture.build(2, 5, true, null, null, GuestRules.disabled())
+	var neutral := HotelFixture.build(2, 5, true, null, null, _without_reputation())
 	var bad := HotelFixture.build(2, 5, true, null, null, GuestRules.load_default())
 	var awful := GuestReview.Result.new() # nota 0
-	for i in range(20):
+	for i in range(bad.reputation.window_size()):
 		bad.reputation.add(i + 1, awful)
 	neutral.spawner.set_seed(9)
 	bad.spawner.set_seed(9)

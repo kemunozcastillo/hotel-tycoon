@@ -7,7 +7,7 @@ func test_default_catalog_loads_nine_types_without_warnings() -> void:
 	assert_eq(catalog.warnings, [] as Array[String])
 	assert_eq(catalog.count(), 10)
 	var bed: FurnitureType = catalog.get_type(&"bed")
-	assert_eq(bed.size, Vector2i(1, 2)); assert_eq(bed.price, 60); assert_eq(bed.comfort, 1)
+	assert_eq(bed.size, Vector2i(1, 2)); assert_eq(bed.price, 120); assert_eq(bed.comfort, 1)
 	assert_true(bed.blocks); assert_eq(bed.display_name, "Cama"); assert_true(bed.feminine)
 	assert_false(catalog.get_type(&"rug").blocks)
 	assert_eq(catalog.index_of(&"bed"), 0); assert_eq(catalog.get_by_index(0), bed)

@@ -9,16 +9,16 @@
 			"min_short_side": 2,
 			"min_doors": 1,
 			"requires_complete_floor": true,
-			"stay_price": 40,
-			"stay_price_per_extra_cell": 5,
-			"daily_upkeep": 20,
-			"private_bath_bonus": 15,
+			"stay_price": 30,
+			"stay_price_per_extra_cell": 3,
+			"daily_upkeep": 50,
+			"private_bath_bonus": 10,
 			"comfort_cells_step": 5,
 			"private_bath_comfort": 2,
 			"required_furniture": {"bed": 1},
 			"comfort_levels": [
-				{"name": "Cómoda", "min_comfort": 6, "stay_bonus": 10},
-				{"name": "Lujosa", "min_comfort": 13, "stay_bonus": 25}
+				{"name": "Cómoda", "min_comfort": 6, "stay_bonus": 6},
+				{"name": "Lujosa", "min_comfort": 13, "stay_bonus": 15}
 			]
 		},
 		{
@@ -30,7 +30,7 @@
 			"min_short_side": 2,
 			"min_doors": 1,
 			"requires_complete_floor": true,
-			"daily_upkeep": 10,
+			"daily_upkeep": 15,
 			"required_furniture": {"toilet": 1, "sink": 1}
 		},
 		{
@@ -42,7 +42,7 @@
 			"min_short_side": 2,
 			"min_doors": 1,
 			"requires_complete_floor": true,
-			"daily_upkeep": 30,
+			"daily_upkeep": 40,
 			"required_furniture": {"desk": 1}
 		},
 		{
@@ -54,7 +54,7 @@
 			"min_short_side": 2,
 			"min_doors": 1,
 			"requires_complete_floor": true,
-			"daily_upkeep": 15,
+			"daily_upkeep": 20,
 			"storage_capacity_per_cell": 12
 		}
 	]

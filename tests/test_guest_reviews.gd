@@ -102,7 +102,7 @@ func test_game_state_new_is_neutral() -> void:
 	assert_false(state.guest_rules.needs_enabled)
 	assert_false(state.guest_rules.complaints_enabled)
 	var bad := GuestReview.Result.new()
-	for i in range(20):
+	for i in range(state.reputation.window_size()):
 		state.reputation.add(i + 1, bad)
 	assert_near(state.reputation.get_value(), 0.0)
 	assert_near(state.reputation.arrival_factor(), 1.0, "las notas no cambian las llegadas")

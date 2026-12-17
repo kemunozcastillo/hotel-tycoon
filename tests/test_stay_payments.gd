@@ -4,6 +4,23 @@ extends TestCase
 
 const NEW := BuildItem.Condition.NEW
 
+## El dormitorio de data/room_types.json. Los del hotel de prueba (3x2) tienen el área mínima y una cama
+## (confort Básica), así que su precio es `stay_price`: las cifras salen del archivo para que estas
+## pruebas no dependan del equilibrio del juego.
+var _bedroom: RoomType = RoomTypeCatalog.load_default().get_type(GuestRegistry.BEDROOM_TYPE)
+
+
+func _price() -> int:
+	return _bedroom.stay_price
+
+
+func _deposit() -> int:
+	return _rules().deposit_of(_price())
+
+
+func _rest() -> int:
+	return _price() - _deposit()
+
 
 func _rules() -> EconomyRules:
 	var rules := EconomyRules.new()
@@ -39,9 +56,9 @@ func test_half_is_paid_at_check_in() -> void:
 	var guest: Guest = state.guests.arrive(0)
 	assert_eq(_total(state, Ledger.Category.STAY_DEPOSIT), 0, "al llegar todavía no ha pagado")
 	_stage(state, guest, Guest.State.GOING_TO_ROOM)
-	assert_eq(guest.stay_price, 40)
-	assert_eq(guest.deposit_paid, 20)
-	assert_eq(_total(state, Ledger.Category.STAY_DEPOSIT), 20, "el anticipo se cobra al asignarle dormitorio")
+	assert_eq(guest.stay_price, _price())
+	assert_eq(guest.deposit_paid, _deposit())
+	assert_eq(_total(state, Ledger.Category.STAY_DEPOSIT), _deposit(), "el anticipo se cobra al asignarle dormitorio")
 	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 0)
 
 
@@ -52,10 +69,10 @@ func test_the_rest_is_paid_when_the_stay_is_completed() -> void:
 	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 0, "durante la estancia solo hay anticipo")
 	_stage(state, guest, Guest.State.LEAVING)
 	assert_true(guest.stay_completed)
-	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 20)
-	assert_eq(_stay_money(state), 40, "en total, el precio entero")
+	assert_eq(_total(state, Ledger.Category.STAY_FINAL), _rest())
+	assert_eq(_stay_money(state), _price(), "en total, el precio entero")
 	HotelFixture.run_until(state, func() -> bool: return state.guests.get_guest_count() == 0, 300.0)
-	assert_eq(_stay_money(state), 40, "irse no cobra ni devuelve nada más")
+	assert_eq(_stay_money(state), _price(), "irse no cobra ni devuelve nada más")
 	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), 0)
 
 
@@ -77,11 +94,12 @@ func test_bigger_bedrooms_cost_more() -> void:
 	var room: Room = state.rooms.get_room_at(rect.position, 0)
 	state.rooms.set_room_type(room.id, GuestRegistry.BEDROOM_TYPE)
 	assert_true(HotelFixture.furnish(state, room), "con su cama")
-	assert_eq(state.economy.stay_price_of(room), 40 + 3 * 5)
+	var price: int = _price() + 3 * _bedroom.stay_price_per_extra_cell
+	assert_eq(state.economy.stay_price_of(room), price)
 	var guest: Guest = state.guests.arrive(0)
 	_stage(state, guest, Guest.State.LEAVING)
-	assert_eq(guest.stay_price, 55)
-	assert_eq(_stay_money(state), 55, "55 = 27 de anticipo + 28 al final")
+	assert_eq(guest.stay_price, price)
+	assert_eq(_stay_money(state), price, "anticipo + resto al final")
 
 
 func test_the_price_is_fixed_when_the_room_is_assigned() -> void:
@@ -90,7 +108,7 @@ func test_the_price_is_fixed_when_the_room_is_assigned() -> void:
 	_stage(state, guest, Guest.State.GOING_TO_ROOM)
 	state.room_types.get_type(&"bedroom").stay_price = 100 # sube el precio con el huésped ya dentro
 	_stage(state, guest, Guest.State.LEAVING)
-	assert_eq(_stay_money(state), 40, "paga lo que se acordó")
+	assert_eq(_stay_money(state), _price(), "paga lo que se acordó")
 
 
 func test_stay_price_of_unknown_or_untyped_rooms_is_zero() -> void:
@@ -113,11 +131,11 @@ func test_losing_the_room_on_the_way_refunds_the_deposit_and_a_new_room_charges_
 	var lost_index: int = 0 if HotelFixture.bedroom(state, 0).id == lost_id else 1
 	state.build.demolish_room(HotelFixture.bedroom_rect(lost_index), 0)
 	HotelFixture.run(state, 0.3)
-	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), -20, "se devuelve el anticipo del dormitorio perdido")
+	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), -_deposit(), "se devuelve el anticipo del dormitorio perdido")
 	assert_true(guest.room_id != 0 and guest.room_id != lost_id, "y le dan el otro")
-	assert_eq(_total(state, Ledger.Category.STAY_DEPOSIT), 40, "con un anticipo nuevo")
-	assert_eq(guest.deposit_paid, 20)
-	assert_eq(_stay_money(state), 20, "a la vista solo hay un anticipo pagado")
+	assert_eq(_total(state, Ledger.Category.STAY_DEPOSIT), 2 * _deposit(), "con un anticipo nuevo")
+	assert_eq(guest.deposit_paid, _deposit())
+	assert_eq(_stay_money(state), _deposit(), "a la vista solo hay un anticipo pagado")
 
 
 func test_losing_the_room_while_staying_also_refunds() -> void:
@@ -135,9 +153,9 @@ func test_a_guest_removed_while_staying_gets_his_deposit_back() -> void:
 	var state := _hotel(1)
 	var guest: Guest = state.guests.arrive(0)
 	_stage(state, guest, Guest.State.STAYING)
-	assert_eq(_stay_money(state), 20)
+	assert_eq(_stay_money(state), _deposit())
 	state.agents.remove(guest.agent_id)
-	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), -20)
+	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), -_deposit())
 	assert_eq(_stay_money(state), 0)
 
 
@@ -147,7 +165,7 @@ func test_a_guest_who_already_paid_in_full_is_not_refunded_when_leaving() -> voi
 	_stage(state, guest, Guest.State.LEAVING)
 	state.agents.remove(guest.agent_id) # desaparece de camino a la salida
 	assert_eq(_total(state, Ledger.Category.DEPOSIT_REFUND), 0)
-	assert_eq(_stay_money(state), 40)
+	assert_eq(_stay_money(state), _price())
 
 
 func test_a_guest_who_gives_up_waiting_never_paid_anything() -> void:
@@ -181,10 +199,10 @@ func test_every_euro_paid_is_accounted_for_in_a_long_busy_simulation() -> void:
 	_assert_stay_money_matches(state, 12000)
 
 
-## El dinero de estancias (anticipos + restos - devoluciones) debe ser exactamente: 40 por cada
+## El dinero de estancias (anticipos + restos - devoluciones) debe ser exactamente: el precio por cada
 ## estancia completada, más lo que ya han pagado los huéspedes que siguen aquí.
 func _assert_stay_money_matches(state: GameState, step: int) -> void:
-	var expected: int = 40 * state.guests.total_left_happy
+	var expected: int = _price() * state.guests.total_left_happy
 	for guest: Guest in state.guests.get_guests():
 		if guest.stay_completed:
 			expected += guest.stay_price
@@ -211,7 +229,7 @@ func test_a_complaint_halves_the_final_payment() -> void:
 	guest.timer_minutes = 1.0
 	_stage(state, guest, Guest.State.LEAVING)
 	assert_eq(guest.review.score, 3)
-	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 10, "la mitad de los 20 que quedaban")
+	assert_eq(_total(state, Ledger.Category.STAY_FINAL), _rest() * 50 / 100, "la mitad de lo que quedaba")
 	var found: bool = false
 	for transaction: Dictionary in state.ledger.get_recent(10):
 		if transaction["category"] == Ledger.Category.STAY_FINAL:
@@ -226,16 +244,17 @@ func test_complaints_off_pay_in_full() -> void:
 	guest.rooms_lost = 2
 	guest.timer_minutes = 1.0
 	_stage(state, guest, Guest.State.LEAVING)
-	assert_eq(_total(state, Ledger.Category.STAY_FINAL), 20)
+	assert_eq(_total(state, Ledger.Category.STAY_FINAL), _rest())
 
 
 func test_a_private_bath_raises_the_price_only_with_needs() -> void:
 	var with_needs := HotelFixture.build(1, 1, false, _rules(), null, GuestRules.load_default())
 	assert_true(HotelFixture.add_private_bath(with_needs, 0) != null)
-	assert_eq(with_needs.economy.stay_price_of(HotelFixture.bedroom(with_needs, 0)), 55, "40 + 15 del baño propio")
+	assert_eq(with_needs.economy.stay_price_of(HotelFixture.bedroom(with_needs, 0)),
+			_price() + _bedroom.private_bath_bonus, "más el plus del baño propio")
 	var without := HotelFixture.build(1, 1, false, _rules(), null, GuestRules.disabled())
 	assert_true(HotelFixture.add_private_bath(without, 0) != null)
-	assert_eq(without.economy.stay_price_of(HotelFixture.bedroom(without, 0)), 40)
+	assert_eq(without.economy.stay_price_of(HotelFixture.bedroom(without, 0)), _price())
 
 
 func test_leaving_early_keeps_the_deposit() -> void:

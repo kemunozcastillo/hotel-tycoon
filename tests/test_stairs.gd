@@ -27,7 +27,7 @@ func test_stairs_type_reads_its_exit() -> void:
 	assert_eq(type.exit_cell(ORIGIN, 0), ORIGIN + Vector2i(0, -1))
 	assert_eq(type.use_cells(ORIGIN, 0), [ORIGIN + Vector2i(0, 2)] as Array[Vector2i])
 	assert_eq(type.exit_cell(ORIGIN, 1), ORIGIN + Vector2i(2, 0), "girada: se sale por el otro extremo")
-	assert_eq(type.price, 120)
+	assert_eq(type.price, 240)
 	assert_false(FurnitureCatalog.load_default().get_type(&"bed").has_climb)
 
 

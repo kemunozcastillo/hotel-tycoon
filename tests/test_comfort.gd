@@ -22,7 +22,8 @@ func test_comfort_levels_from_json() -> void:
 	var bedroom: RoomType = RoomTypeCatalog.load_default().get_type(&"bedroom")
 	assert_true(bedroom.comfort_level_for(5) == null)
 	assert_eq(bedroom.comfort_level_for(6).name, "Cómoda")
-	assert_eq(bedroom.comfort_level_for(13).stay_bonus, 25)
+	assert_eq(bedroom.comfort_level_for(6).stay_bonus, 6)
+	assert_eq(bedroom.comfort_level_for(13).stay_bonus, 15)
 	assert_eq(bedroom.next_comfort_level(6).name, "Lujosa")
 	assert_true(bedroom.next_comfort_level(13) == null)
 	assert_eq(bedroom.next_comfort_level(0).name, "Cómoda")
@@ -31,20 +32,21 @@ func test_comfort_levels_from_json() -> void:
 func test_stay_price_includes_level_bonus() -> void:
 	var state: GameState = HotelFixture.build(1)
 	var room: Room = HotelFixture.bedroom(state, 0)
-	assert_eq(state.economy.stay_price_of(room), 40)
+	var base: int = state.room_types.get_type(&"bedroom").stay_price
+	assert_eq(state.economy.stay_price_of(room), base)
 	var type: RoomType = state.rooms.get_type_of(room)
 	# Cama (1) + mesilla (2) + planta (1) = 4: aún Básica (Cómoda pide 6).
 	assert_true(state.build.place_furniture(&"nightstand", Vector2i(3, 10), 0, 0))
 	assert_true(state.build.place_furniture(&"plant", Vector2i(3, 9), 0, 0))
 	assert_eq(RoomComfort.of(room, type, state.grid, state.rooms, false), 4)
-	assert_eq(state.economy.stay_price_of(room), 40)
+	assert_eq(state.economy.stay_price_of(room), base)
 	# La sala es mínima (sin puntos por tamaño): se sube el confort de la planta para llegar.
 	state.furniture.get_type(&"plant").comfort = 3
 	assert_eq(RoomComfort.of(room, type, state.grid, state.rooms, false), 6)
-	assert_eq(state.economy.stay_price_of(room), 50, "Cómoda: +10")
+	assert_eq(state.economy.stay_price_of(room), base + type.comfort_levels[0].stay_bonus, "Cómoda")
 	state.furniture.get_type(&"plant").comfort = 10
 	assert_eq(RoomComfort.of(room, type, state.grid, state.rooms, false), 13)
-	assert_eq(state.economy.stay_price_of(room), 65, "Lujosa: +25")
+	assert_eq(state.economy.stay_price_of(room), base + type.comfort_levels[1].stay_bonus, "Lujosa")
 
 
 func test_comfort_levels_must_increase() -> void:

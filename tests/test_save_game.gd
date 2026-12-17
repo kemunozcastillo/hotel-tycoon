@@ -389,7 +389,8 @@ func test_a_version_2_game_loads_with_no_staff() -> void:
 			"las horas ya pasadas no se devengan")
 	var balance: int = loaded.ledger.balance
 	loaded.staff.hire(RECEPTIONIST)
-	assert_eq(loaded.ledger.balance, balance - 50, "se puede contratar")
+	assert_eq(loaded.ledger.balance, balance - StaffRules.load_default().get_type(RECEPTIONIST).hire_cost,
+			"se puede contratar")
 
 
 ## Los dormitorios sucios se guardan tal cual y, al cargar, el tablón vuelve a tener su tarea de

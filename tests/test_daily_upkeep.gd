@@ -3,6 +3,15 @@ extends TestCase
 
 const MINUTES_PER_DAY: float = 24.0 * 60.0
 
+## Mantenimiento de cada tipo según data/room_types.json (las cifras salen del archivo para que estas
+## pruebas no dependan del equilibrio del juego).
+var _catalog: RoomTypeCatalog = RoomTypeCatalog.load_default()
+var BEDROOM: int = _catalog.get_type(&"bedroom").daily_upkeep
+var RECEPTION: int = _catalog.get_type(&"reception").daily_upkeep
+var BATHROOM: int = _catalog.get_type(&"bathroom").daily_upkeep
+## La recepción y los dos dormitorios del hotel de prueba.
+var TWO_ROOMS: int = 2 * BEDROOM + RECEPTION
+
 
 func _rules() -> EconomyRules:
 	var rules := EconomyRules.new()
@@ -10,7 +19,7 @@ func _rules() -> EconomyRules:
 	return rules
 
 
-## Un hotel con la recepción (30 al día) y N dormitorios (20 al día cada uno).
+## Un hotel con la recepción y N dormitorios.
 func _hotel(bedrooms: int = 2) -> GameState:
 	return HotelFixture.build(bedrooms, 1, false, _rules())
 
@@ -30,13 +39,13 @@ func _run_days(state: GameState, minutes: float) -> void:
 
 func test_daily_upkeep_is_the_sum_of_every_typed_room() -> void:
 	var state := _hotel(2)
-	assert_eq(state.economy.daily_upkeep(), 2 * 20 + 30)
+	assert_eq(state.economy.daily_upkeep(), TWO_ROOMS)
 	var rect := Rect2i(Vector2i(14, 9), Vector2i(2, 2))
 	state.build.build_room(rect, 0)
 	state.build.place_door(Edge.from_side(rect.position, Edge.Side.NORTH), 0)
-	assert_eq(state.economy.daily_upkeep(), 70, "una habitación sin tipo no cuesta nada")
+	assert_eq(state.economy.daily_upkeep(), TWO_ROOMS, "una habitación sin tipo no cuesta nada")
 	state.rooms.set_room_type(state.rooms.get_room_at(rect.position, 0).id, &"bathroom")
-	assert_eq(state.economy.daily_upkeep(), 80, "un baño cuesta 10")
+	assert_eq(state.economy.daily_upkeep(), TWO_ROOMS + BATHROOM, "un baño cuesta lo suyo")
 
 
 func test_upkeep_is_charged_when_a_new_day_starts_and_not_before() -> void:
@@ -47,7 +56,7 @@ func test_upkeep_is_charged_when_a_new_day_starts_and_not_before() -> void:
 	assert_eq(_upkeep_on(state, first_day), 0, "el primer día no se cobra nada al empezar")
 	_run_days(state, 2.0 * 60.0) # pasada la medianoche
 	assert_eq(state.clock.get_day(), first_day + 1)
-	assert_eq(_upkeep_on(state, first_day + 1), -70, "al empezar el día 2 se cobran las tres habitaciones")
+	assert_eq(_upkeep_on(state, first_day + 1), -TWO_ROOMS, "al empezar el día 2 se cobran las tres habitaciones")
 
 
 func test_every_new_day_charges_again() -> void:
@@ -55,7 +64,7 @@ func test_every_new_day_charges_again() -> void:
 	var first_day: int = state.clock.get_day()
 	_run_days(state, 3.0 * MINUTES_PER_DAY)
 	for day in range(first_day + 1, first_day + 4):
-		assert_eq(_upkeep_on(state, day), -70, "día %d" % day)
+		assert_eq(_upkeep_on(state, day), -TWO_ROOMS, "día %d" % day)
 	assert_eq(_upkeep_on(state, first_day), 0)
 
 
@@ -66,27 +75,27 @@ func test_jumping_several_days_charges_each_one_in_its_own_day() -> void:
 	state.clock.total_minutes += 3.0 * MINUTES_PER_DAY
 	state.tick(0.1)
 	for day in range(first_day + 1, first_day + 4):
-		assert_eq(_upkeep_on(state, day), -70, "día %d" % day)
-	assert_eq(state.ledger.balance, balance - 3 * 70, "se cobraron los tres días")
+		assert_eq(_upkeep_on(state, day), -TWO_ROOMS, "día %d" % day)
+	assert_eq(state.ledger.balance, balance - 3 * TWO_ROOMS, "se cobraron los tres días")
 	state.tick(0.1)
-	assert_eq(state.ledger.balance, balance - 3 * 70, "y no se vuelve a cobrar")
+	assert_eq(state.ledger.balance, balance - 3 * TWO_ROOMS, "y no se vuelve a cobrar")
 
 
 func test_the_charge_follows_the_rooms_that_exist_that_day() -> void:
 	var state := _hotel(2)
 	var first_day: int = state.clock.get_day()
 	_run_days(state, 17.0 * 60.0) # pasa a día 2
-	assert_eq(_upkeep_on(state, first_day + 1), -70)
+	assert_eq(_upkeep_on(state, first_day + 1), -TWO_ROOMS)
 	state.build.demolish_room(HotelFixture.bedroom_rect(1), 0)
 	_run_days(state, MINUTES_PER_DAY)
-	assert_eq(_upkeep_on(state, first_day + 2), -50, "con un dormitorio menos")
+	assert_eq(_upkeep_on(state, first_day + 2), -(BEDROOM + RECEPTION), "con un dormitorio menos")
 
 
 func test_a_typed_room_that_is_not_operational_still_costs_upkeep() -> void:
 	var state := _hotel(1)
 	state.build.place_wall(Edge.from_side(HotelFixture.bedroom_rect(0).position, Edge.Side.NORTH), 0) # sin puerta
 	assert_false(state.rooms.get_status(HotelFixture.bedroom(state, 0)).is_operational())
-	assert_eq(state.economy.daily_upkeep(), 50)
+	assert_eq(state.economy.daily_upkeep(), BEDROOM + RECEPTION)
 
 
 func test_upkeep_can_leave_the_balance_negative() -> void:
@@ -94,7 +103,7 @@ func test_upkeep_can_leave_the_balance_negative() -> void:
 	state.ledger.record(Ledger.Category.SALE, -(state.ledger.balance - 50), "se deja casi sin dinero")
 	assert_eq(state.ledger.balance, 50)
 	_run_days(state, 17.0 * 60.0)
-	assert_eq(state.ledger.balance, -20, "el mantenimiento sí puede dejar el saldo en negativo")
+	assert_eq(state.ledger.balance, 50 - TWO_ROOMS, "el mantenimiento sí puede dejar el saldo en negativo")
 
 
 func test_without_charges_there_is_no_upkeep() -> void:

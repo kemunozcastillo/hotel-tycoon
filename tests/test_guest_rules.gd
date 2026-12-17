@@ -34,10 +34,22 @@ func _assert_defaults(rules: GuestRules, label: String) -> void:
 	assert_eq(rules.complaint_discount_percent, 50, label)
 
 
+## El archivo se aparta de los valores por defecto del código solo en lo que se equilibró (ver
+## docs/balance/): llegadas, ventana de reputación, factor de llegadas y nota sin habitación.
 func test_defaults_match_the_data_file() -> void:
 	var loaded: GuestRules = GuestRules.load_file(GuestRules.DEFAULT_PATH, false)
 	assert_eq(loaded.warnings, [] as Array[String])
-	_assert_defaults(loaded, "archivo")
+	assert_eq(loaded.arrival_interval_min, 20.0)
+	assert_eq(loaded.arrival_interval_max, 60.0)
+	assert_eq(loaded.stay_min_minutes, 120.0)
+	assert_eq(loaded.stay_max_minutes, 360.0)
+	assert_eq(loaded.reputation_window, 50)
+	assert_eq(loaded.arrival_points, [Vector2(0, 3.0), Vector2(5, 1.0), Vector2(10, 0.8)] as Array[Vector2])
+	assert_eq(loaded.left_no_room_score, 3)
+	loaded.reputation_window = 20
+	loaded.arrival_points = GuestRules.DEFAULT_ARRIVAL_POINTS.duplicate()
+	loaded.left_no_room_score = 1
+	_assert_defaults(loaded, "archivo, salvo lo equilibrado")
 	_assert_defaults(GuestRules.new(), "código")
 
 
@@ -78,7 +90,7 @@ func test_arrival_factor_interpolates() -> void:
 
 func test_room_type_reads_the_private_bath_bonus() -> void:
 	var catalog: RoomTypeCatalog = RoomTypeCatalog.load_default()
-	assert_eq(catalog.get_type(&"bedroom").private_bath_bonus, 15)
+	assert_eq(catalog.get_type(&"bedroom").private_bath_bonus, 10)
 	assert_eq(catalog.get_type(&"bathroom").private_bath_bonus, 0)
 	var errors: Array[String] = []
 	RoomType.from_dict({"id": "x", "name": "X", "private_bath_bonus": -5}, errors)

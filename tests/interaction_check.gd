@@ -1811,23 +1811,25 @@ func _check_undo() -> void:
 		free = free and state.grid.get_floor_type(cell, 0) == CellTypes.FloorType.NONE
 	_check(free, "las celdas de prueba están libres")
 	var balance: int = state.ledger.balance
+	# El precio sale de las reglas (data/economy.json), así un ajuste de cifras no rompe la comprobación.
+	var cost: int = 3 * state.rules.floor_price
 	# Un trazo de pincel de tres suelos con clics reales: un solo paso de deshacer.
 	await _click_button(toolbar.get_tool_button(BuildController.Tool.FLOOR))
 	var points: Array[Vector2] = []
 	for cell: Vector2i in UNDO_CELLS:
 		points.append(_center(cell))
 	await _drag_grid(points, MOUSE_BUTTON_LEFT)
-	_check(_count_floors(UNDO_CELLS) == 3 and state.ledger.balance == balance - 30, "se pintan 3 suelos (30 €)")
+	_check(_count_floors(UNDO_CELLS) == 3 and state.ledger.balance == balance - cost, "se pintan 3 suelos (%d €)" % cost)
 	_check(not toolbar.get_undo_button().disabled, "Deshacer se activa")
 	toolbar.get_undo_button().mouse_entered.emit()
-	_check(toolbar.get_undo_button().tooltip_text == "Deshacer [Ctrl+Z]: 3 suelos (+30 €)",
+	_check(toolbar.get_undo_button().tooltip_text == "Deshacer [Ctrl+Z]: 3 suelos (+%d €)" % cost,
 			"su ayuda dice qué deshace: '%s'" % toolbar.get_undo_button().tooltip_text)
 	await _press_key(KEY_Z, false, true)
 	_check(_count_floors(UNDO_CELLS) == 0, "Ctrl+Z deshace el trazo entero")
 	_check(state.ledger.balance == balance, "y devuelve el dinero (piezas nuevas)")
-	_check(_main.notice_label.text == "Deshecho: 3 suelos (+30 €)", "aviso: '%s'" % _main.notice_label.text)
+	_check(_main.notice_label.text == "Deshecho: 3 suelos (+%d €)" % cost, "aviso: '%s'" % _main.notice_label.text)
 	await _press_key(KEY_Y, false, true)
-	_check(_count_floors(UNDO_CELLS) == 3 and state.ledger.balance == balance - 30, "Ctrl+Y lo rehace")
+	_check(_count_floors(UNDO_CELLS) == 3 and state.ledger.balance == balance - cost, "Ctrl+Y lo rehace")
 	await _click_button(toolbar.get_undo_button())
 	_check(_count_floors(UNDO_CELLS) == 0, "el botón Deshacer también deshace")
 	await _press_key(KEY_Z, true, true)

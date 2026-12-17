@@ -46,6 +46,11 @@ var _levels: Dictionary = {} # int -> LevelLayer
 var _furniture_items: Dictionary = {} # int (id) -> PlacedFurniture
 var _elevators: Dictionary = {} # int (id) -> Elevator
 var _shafts: Dictionary = {} # Vector3i (x, y, nivel) -> id del ascensor
+# Enlaces entre plantas por nodo de origen, calculados para `_links_revision` (no es estado de la
+# partida: se deducen de las escaleras, los ascensores y lo que se pisa).
+var _links: Dictionary = {} # Vector3i -> Array[FloorLink]
+var _links_revision: int = -1
+var _no_links: Array[FloorLink] = []
 
 
 ## El nivel 0 siempre existe.
@@ -264,6 +269,72 @@ func remove_furniture(id: int) -> bool:
 	revision += 1
 	furniture_changed.emit(item, item.level)
 	return true
+
+
+# --- Enlaces entre plantas -------------------------------------------------------------------------
+
+## Los pasos a otras plantas que salen de esa celda: la entrada o la salida de una escalera, o el
+## rellano de un ascensor (uno por cada otra planta que sirve). Solo los que se pueden usar ahora: los
+## dos extremos se pisan y no los separa una pared de la escalera o del hueco. Se recalculan cuando
+## cambia `revision`; no modificar la lista.
+func get_links(cell: Vector2i, level: int) -> Array[FloorLink]:
+	if _links_revision != revision:
+		_rebuild_links()
+	if _links.is_empty():
+		return _no_links
+	var links: Variant = _links.get(Vector3i(cell.x, cell.y, level))
+	return links as Array[FloorLink] if links != null else _no_links
+
+
+## El primer enlace de `from` a `to`, o null.
+func link_between(from: Vector3i, to: Vector3i) -> FloorLink:
+	for link: FloorLink in get_links(Vector2i(from.x, from.y), from.z):
+		if link.to == to:
+			return link
+	return null
+
+
+func _rebuild_links() -> void:
+	_links_revision = revision
+	_links = {}
+	for stairs: PlacedFurniture in get_stairs():
+		var entry := Vector3i(stairs.entry_cell().x, stairs.entry_cell().y, stairs.level)
+		var exit := Vector3i(stairs.exit_cell().x, stairs.exit_cell().y, stairs.upper_level())
+		if _stairs_end_open(stairs, entry) and _stairs_end_open(stairs, exit):
+			_add_link(entry, FloorLink.new(FloorLink.Kind.STAIRS, exit, stairs.id))
+			_add_link(exit, FloorLink.new(FloorLink.Kind.STAIRS, entry, stairs.id))
+	for elevator: Elevator in get_elevators():
+		var landing: Vector2i = elevator.landing_cell()
+		var open: Array[int] = []
+		for level: int in elevator.levels():
+			if is_walkable(landing, level) and not is_blocked_between(elevator.cell, landing, level):
+				open.append(level)
+		for from_level: int in open:
+			for to_level: int in open:
+				if from_level == to_level:
+					continue
+				var link := FloorLink.new(FloorLink.Kind.ELEVATOR, Vector3i(landing.x, landing.y, to_level), elevator.id)
+				link.minutes = elevator.travel_estimate(from_level, to_level)
+				link.staff_only = elevator.type.staff_only
+				_add_link(Vector3i(landing.x, landing.y, from_level), link)
+
+
+## Un extremo de la escalera se puede usar si se pisa y no lo separa una pared de la huella.
+func _stairs_end_open(stairs: PlacedFurniture, end: Vector3i) -> bool:
+	var cell := Vector2i(end.x, end.y)
+	if not is_walkable(cell, end.z):
+		return false
+	for step: Vector2i in [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]:
+		if stairs.contains(cell + step):
+			return not is_blocked_between(cell, cell + step, end.z)
+	return false
+
+
+func _add_link(from: Vector3i, link: FloorLink) -> void:
+	if not _links.has(from):
+		var list: Array[FloorLink] = []
+		_links[from] = list
+	(_links[from] as Array[FloorLink]).append(link)
 
 
 # --- Ascensores ---------------------------------------------------------------------------------

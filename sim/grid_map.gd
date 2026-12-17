@@ -15,6 +15,11 @@ signal terrain_changed(cell: Vector2i, level: int)
 ## Se añadió o se quitó un mueble.
 signal furniture_changed(item: PlacedFurniture, level: int)
 
+## Las plantas que puede tener el hotel de una partida real (sótano y cuatro sobre la baja). El mapa
+## de `GameState.new(...)` solo tiene el nivel 0; `GameState.new_hotel_game()` las crea todas.
+const MIN_HOTEL_LEVEL: int = -1
+const MAX_HOTEL_LEVEL: int = 4
+
 var size: Vector2i
 ## Los terrenos exteriores que existen (calle, acera, césped...). Una celda sin terreno se comporta
 ## como antes de haber exterior: solo se puede pisar si tiene suelo construido.
@@ -221,9 +226,24 @@ func remove_furniture(id: int) -> bool:
 	return true
 
 
-## true si se puede construir suelo (y paredes) en la celda: está en el mapa y su terreno lo permite.
+## true si se puede construir suelo (y paredes) en la celda. En la planta baja, si su terreno lo
+## permite; en una planta de arriba, si hay suelo justo debajo (el apoyo); en el sótano, si el terreno
+## de esa celda en la planta baja se puede construir (se excava bajo el césped, no bajo la acera ni la
+## calle).
 func is_buildable_cell(cell: Vector2i, level: int) -> bool:
-	return has_level(level) and in_bounds(cell) and get_terrain_type(cell, level).buildable
+	if not has_level(level) or not in_bounds(cell):
+		return false
+	if level > 0:
+		return get_floor_type(cell, level - 1) != CellTypes.FloorType.NONE
+	if level < 0:
+		return get_terrain_type(cell, 0).buildable
+	return get_terrain_type(cell, level).buildable
+
+
+## true si el suelo de la celda sostiene el de la planta de encima (entonces no se puede quitar). El
+## sótano no sostiene nada: la planta baja se apoya en el terreno.
+func supports_above(cell: Vector2i, level: int) -> bool:
+	return level >= 0 and has_level(level + 1) and get_floor_type(cell, level + 1) != CellTypes.FloorType.NONE
 
 
 ## true si se puede construir en la arista: basta con que una de las dos celdas que separa se pueda

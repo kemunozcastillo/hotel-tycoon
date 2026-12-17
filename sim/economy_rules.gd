@@ -17,6 +17,9 @@ var start_money: int = 2000
 var floor_price: int = 10
 var wall_price: int = 8
 var door_price: int = 25
+## Lo que cuesta una celda de suelo en el sótano (excavar). La pieza de suelo es la misma: la diferencia
+## con `floor_price` se paga como suplemento aunque la pieza salga del inventario, y no se devuelve.
+var basement_floor_price: int = 25
 ## Fracción del precio que devuelve vender una pieza nueva y una usada.
 var sell_rate_new: float = 1.0
 var sell_rate_used: float = 0.85
@@ -45,6 +48,7 @@ static func without_costs() -> EconomyRules:
 	rules.floor_price = 0
 	rules.wall_price = 0
 	rules.door_price = 0
+	rules.basement_floor_price = 0
 	rules.charges_enabled = false
 	rules.furniture_free = true
 	return rules
@@ -89,6 +93,7 @@ static func parse(text: String) -> EconomyRules:
 		rules.floor_price = rules._read_int(prices as Dictionary, "floor", rules.floor_price, "build_prices.")
 		rules.wall_price = rules._read_int(prices as Dictionary, "wall", rules.wall_price, "build_prices.")
 		rules.door_price = rules._read_int(prices as Dictionary, "door", rules.door_price, "build_prices.")
+		rules.basement_floor_price = rules._read_int(prices as Dictionary, "basement_floor", rules.basement_floor_price, "build_prices.")
 	rules.sell_rate_new = rules._read_rate(data, "sell_rate_new", rules.sell_rate_new)
 	rules.sell_rate_used = rules._read_rate(data, "sell_rate_used", rules.sell_rate_used)
 	rules.deposit_rate = rules._read_rate(data, "deposit_rate", rules.deposit_rate)

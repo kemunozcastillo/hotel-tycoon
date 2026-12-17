@@ -84,6 +84,13 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKind
 				quote.bought += 1
 				running -= price
 				lowest = mini(lowest, running)
+		if op.extra_cost > 0:
+			quote.cost += op.extra_cost
+			running -= op.extra_cost
+			lowest = mini(lowest, running)
+		if op.extra_income > 0:
+			quote.income += op.extra_income
+			running += op.extra_income
 	quote.required_balance = -lowest
 	quote.affordable = balance >= quote.required_balance
 	return quote

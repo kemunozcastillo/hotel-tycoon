@@ -163,7 +163,7 @@ func plan_remove_floor(cell: Vector2i, level: int) -> Array[BuildOp]:
 	if op != null:
 		cells.append(cell)
 		floor_ops.append(op)
-	return _with_furniture_removals(cells, floor_ops, level)
+	return _with_dependents(cells, floor_ops, level)
 
 
 func plan_place_wall(edge: Edge, level: int) -> Array[BuildOp]:
@@ -205,7 +205,7 @@ func plan_clear_rect_floor(rect: Rect2i, level: int) -> Array[BuildOp]:
 		if op != null:
 			cells.append(cell)
 			floor_ops.append(op)
-	return _with_furniture_removals(cells, floor_ops, level)
+	return _with_dependents(cells, floor_ops, level)
 
 
 func plan_outline_rect_walls(rect: Rect2i, level: int) -> Array[BuildOp]:
@@ -260,6 +260,8 @@ func execute(ops: Array[BuildOp]) -> int:
 	var bought: PackedInt32Array = _zero_counts()
 	var sold: PackedInt32Array = _zero_counts()
 	var done: int = 0
+	var extra_spent: Dictionary = {} # etiqueta -> true (lo que se pagó o cobró fuera del inventario)
+	var extra_earned: Dictionary = {}
 	# La capacidad se fija al empezar, como en el presupuesto: si la orden estropea un almacén (por
 	# ejemplo, al derribarlo), lo que se previó guardar se guarda igualmente.
 	var capacity: int = _inventory.get_capacity()
@@ -290,16 +292,23 @@ func execute(ops: Array[BuildOp]) -> int:
 				bought[needed] += 1
 			else:
 				occupied -= 1
-		# 3. Se cambia el mapa.
+		# 3. El dinero que no pasa por el inventario (excavar el sótano, plantas de ascensor).
+		if op.extra_cost > 0:
+			spent += op.extra_cost
+			extra_spent[op.extra_label] = true
+		if op.extra_income > 0:
+			earned += op.extra_income
+			extra_earned[op.extra_label] = true
+		# 4. Se cambia el mapa.
 		if not _apply_to_grid(op):
 			continue
 		done += 1
-		# 4. Una pieza de segunda mano sigue siéndolo.
+		# 5. Una pieza de segunda mano sigue siéndolo.
 		if taken == BuildItem.Condition.USED:
 			_mark_used(op)
 
-	_ledger.record(Ledger.Category.BUILD, -spent, "Construcción: %s" % _describe(bought))
-	_ledger.record(Ledger.Category.SALE, earned, "Venta de piezas: %s" % _describe(sold))
+	_ledger.record(Ledger.Category.BUILD, -spent, "Construcción: %s" % _describe(bought, extra_spent))
+	_ledger.record(Ledger.Category.SALE, earned, "Venta de piezas: %s" % _describe(sold, extra_earned))
 	return done
 
 
@@ -312,7 +321,9 @@ func _floor_op(cell: Vector2i, level: int, type: CellTypes.FloorType) -> BuildOp
 	if old == type:
 		return null
 	if type != CellTypes.FloorType.NONE and not _grid.is_buildable_cell(cell, level):
-		return null # calle, acera...: no se construye (quitar lo que hubiera sí se puede)
+		return null # calle, acera, sin apoyo...: no se construye (quitar lo que hubiera sí se puede)
+	if type == CellTypes.FloorType.NONE and _grid.supports_above(cell, level):
+		return null # sostiene el suelo de la planta de encima
 	var op := BuildOp.new()
 	op.level = level
 	op.is_floor = true
@@ -323,6 +334,9 @@ func _floor_op(cell: Vector2i, level: int, type: CellTypes.FloorType) -> BuildOp
 		op.freed_condition = _pieces.floor_condition(cell, level)
 	if type != CellTypes.FloorType.NONE:
 		op.needed_kind = BuildItem.Kind.FLOOR
+		if level < 0:
+			op.extra_cost = maxi(_rules.basement_floor_price - _inventory.kinds.price_of(BuildItem.Kind.FLOOR), 0)
+			op.extra_label = "excavación"
 	return op
 
 
@@ -373,9 +387,10 @@ func _furniture_removal_op(item: PlacedFurniture) -> BuildOp:
 	return op
 
 
-## Las operaciones de quitar suelo precedidas de la retirada de cada mueble que ocupa alguna de
-## `cells` (una sola vez por mueble).
-func _with_furniture_removals(cells: Array[Vector2i], floor_ops: Array[BuildOp], level: int) -> Array[BuildOp]:
+## Las operaciones de quitar el suelo de `cells` precedidas de lo que se cae con él: cada mueble que
+## ocupa alguna de esas celdas (una sola vez por mueble) y las paredes y puertas de la planta de encima
+## que se quedan sin apoyo (ninguna de sus dos celdas tendría suelo debajo).
+func _with_dependents(cells: Array[Vector2i], floor_ops: Array[BuildOp], level: int) -> Array[BuildOp]:
 	var ops: Array[BuildOp] = []
 	var seen: Dictionary = {}
 	for cell: Vector2i in cells:
@@ -383,7 +398,36 @@ func _with_furniture_removals(cells: Array[Vector2i], floor_ops: Array[BuildOp],
 		if item != null and not seen.has(item.id):
 			seen[item.id] = true
 			_append(ops, _furniture_removal_op(item))
+	ops.append_array(_unsupported_edge_ops(cells, level))
 	ops.append_array(floor_ops)
+	return ops
+
+
+## Las paredes y puertas de la planta `level + 1` que se quedarían sin apoyo al quitar el suelo de
+## `removed` en `level` (en orden de celda y eje, una vez cada una). Solo aplica de la planta baja hacia
+## arriba: el sótano no sostiene nada.
+func _unsupported_edge_ops(removed: Array[Vector2i], level: int) -> Array[BuildOp]:
+	var ops: Array[BuildOp] = []
+	var above: int = level + 1
+	if level < 0 or not _grid.has_level(above):
+		return ops
+	var gone: Dictionary = {}
+	for cell: Vector2i in removed:
+		gone[cell] = true
+	var seen: Dictionary = {}
+	for cell: Vector2i in removed:
+		for side: Edge.Side in [Edge.Side.NORTH, Edge.Side.WEST, Edge.Side.SOUTH, Edge.Side.EAST]:
+			var edge: Edge = Edge.from_side(cell, side)
+			var key := Vector3i(edge.cell.x, edge.cell.y, edge.axis)
+			if seen.has(key) or _grid.get_edge_type(edge, above) == CellTypes.EdgeType.NONE:
+				continue
+			seen[key] = true
+			var supported: bool = false
+			for side_cell: Vector2i in edge.cells():
+				if not gone.has(side_cell) and _grid.get_floor_type(side_cell, level) != CellTypes.FloorType.NONE:
+					supported = true
+			if not supported:
+				_append(ops, _edge_op(edge, above, CellTypes.EdgeType.NONE))
 	return ops
 
 
@@ -491,10 +535,14 @@ func _zero_counts() -> PackedInt32Array:
 	return counts
 
 
-## "6 suelos, 10 paredes" (solo los tipos con alguna pieza).
-func _describe(counts: PackedInt32Array) -> String:
+## "6 suelos, 10 paredes" (solo los tipos con alguna pieza), más las etiquetas de lo que se pagó o
+## cobró fuera del inventario («excavación»).
+func _describe(counts: PackedInt32Array, extras: Dictionary = {}) -> String:
 	var parts: Array[String] = []
 	for kind in range(_inventory.kinds.count()):
 		if counts[kind] > 0:
 			parts.append(_inventory.kinds.describe_count(kind, counts[kind]))
+	for label: String in extras.keys():
+		if not label.is_empty():
+			parts.append(label)
 	return ", ".join(parts)

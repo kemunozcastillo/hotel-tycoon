@@ -99,8 +99,8 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 		inventory.capacity_provider = storage.get_capacity
 
 
-## Una partida nueva del juego real: mapa de tamaño normal con el exterior trazado (calle, acera y
-## césped) y los puntos de llegada de los huéspedes en los extremos de la acera. Por defecto usa las
+## Una partida nueva del juego real: mapa de tamaño normal con todas las plantas del hotel (vacías),
+## el exterior trazado en la planta baja (calle, acera y césped) y los puntos de llegada de los huéspedes en los extremos de la acera. Por defecto usa las
 ## reglas de economía, de personal y de huéspedes de data/.
 static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: StaffRules = null,
 		p_guest_rules: GuestRules = null) -> GameState:
@@ -108,6 +108,8 @@ static func new_hotel_game(economy_rules: EconomyRules = null, p_staff_rules: St
 			economy_rules if economy_rules != null else EconomyRules.load_default(), null,
 			p_staff_rules if p_staff_rules != null else StaffRules.load_default(), null,
 			p_guest_rules if p_guest_rules != null else GuestRules.load_default())
+	for level in range(GridMap2D.MIN_HOTEL_LEVEL, GridMap2D.MAX_HOTEL_LEVEL + 1):
+		state.grid.add_level(level)
 	TerrainGenerator.apply_default_layout(state.grid, 0)
 	for cell: Vector2i in TerrainGenerator.arrival_cells(state.grid.size):
 		state.entrances.add(cell, 0)

@@ -74,6 +74,7 @@ const SUITES: Array[String] = [
 	"res://tests/test_wall_visibility.gd",
 	"res://tests/test_level_view_walls.gd",
 	"res://tests/test_level_view_floors.gd",
+	"res://tests/test_level_stack.gd",
 	"res://tests/test_iso_camera.gd",
 	"res://tests/test_game_clock.gd",
 	"res://tests/test_staff_rules.gd",

@@ -18,6 +18,9 @@ extends RefCounted
 const GROUND_SOURCE_ID: int = 0
 const WALL_SOURCE_ID: int = 1
 const TERRAIN_SOURCE_ID: int = 2
+## Fuente con un solo rombo: la tierra del sótano que se puede excavar.
+const DIRT_SOURCE_ID: int = 3
+const DIRT_COORDS: Vector2i = Vector2i(0, 0)
 
 ## El acabado por defecto (suelo sin habitación con tipo).
 const GROUND_BASIC_COORDS: Vector2i = Vector2i(0, 0)
@@ -52,7 +55,20 @@ static func build(terrain: TerrainCatalog = null) -> TileSet:
 	tile_set.add_source(_build_wall_source(style), WALL_SOURCE_ID)
 	if terrain != null and terrain.count() > 1:
 		tile_set.add_source(_build_terrain_source(terrain, style), TERRAIN_SOURCE_ID)
+	tile_set.add_source(_build_dirt_source(style), DIRT_SOURCE_ID)
 	return tile_set
+
+
+## El rombo de tierra del sótano (un terreno de mentira, solo para dibujarlo).
+static func _build_dirt_source(style: ArtStyle) -> TileSetAtlasSource:
+	var dirt := TerrainType.new()
+	dirt.id = &"basement_dirt"
+	dirt.color = style.basement_dirt
+	var image: Image = Image.create_empty(IsoProjection.TILE_SIZE.x, IsoProjection.TILE_SIZE.y, false, Image.FORMAT_RGBA8)
+	GroundPainter.blit_terrain(image, 0, dirt, style)
+	var source: TileSetAtlasSource = _make_source(image, IsoProjection.TILE_SIZE)
+	source.create_tile(DIRT_COORDS)
+	return source
 
 
 ## Coordenadas de atlas del tile de un acabado de suelo (su índice en `ArtStyle.floor_finishes`).

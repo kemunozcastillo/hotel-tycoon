@@ -60,6 +60,19 @@ func setup(state: GameState, cursor: CellCursor, preview: ShapePreview, level: i
 	state.agents.agent_removed.connect(_on_agent_removed)
 
 
+## La planta en la que se construye (la que se ve). Cancela el arrastre en curso.
+func set_level(level: int) -> void:
+	if level == _level:
+		return
+	_level = level
+	_cancel_stroke()
+	_refresh_furniture_preview()
+
+
+func get_level() -> int:
+	return _level
+
+
 func set_tool(new_tool: Tool) -> void:
 	if new_tool == current_tool:
 		return

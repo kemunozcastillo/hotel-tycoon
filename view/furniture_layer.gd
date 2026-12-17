@@ -4,6 +4,7 @@ extends Node2D
 ## dibuja los trozos de la receta del mueble (`ArtStyle.furniture_recipe`, ver FurnitureRecipe) que
 ## caen en su celda. Los nodos cuelgan del nodo con ordenación por Y (`LevelView.get_entities_root()`),
 ## así que se ordenan con paredes y agentes. Solo lee los muebles y se rehace con `furniture_changed`.
+## En su planta dibuja también el hueco de las escaleras que suben a ella desde la de debajo.
 
 ## El nodo queda un poco por detrás del centro de la celda: un agente sobre la misma celda se
 ## ordena delante del mueble.
@@ -62,6 +63,16 @@ func _reload() -> void:
 			var pieces: Array[FurnitureRecipe.Piece] = recipe.pieces_for_cell(item.origin, item.rotation, item.type.size, cell)
 			var local_cell: Vector2i = FurnitureRecipe.unrotated_offset(cell - item.origin, item.type.size, item.rotation)
 			node.draw.connect(_draw_piece.bind(node, pieces, recipe, local_cell, item.rotation, style.outline))
+			_entities_root.add_child(node)
+			_nodes[cell] = node
+	var well: FurnitureRecipe = ClassicWarmFurniture.stairwell_recipe(style)
+	for item: PlacedFurniture in _grid.get_upper_parts(_level):
+		for cell: Vector2i in item.cells():
+			var node := Node2D.new()
+			node.position = _node_position(cell)
+			var pieces: Array[FurnitureRecipe.Piece] = well.pieces_for_cell(item.origin, item.rotation, item.type.size, cell)
+			var local_cell: Vector2i = FurnitureRecipe.unrotated_offset(cell - item.origin, item.type.size, item.rotation)
+			node.draw.connect(_draw_piece.bind(node, pieces, well, local_cell, item.rotation, style.outline))
 			_entities_root.add_child(node)
 			_nodes[cell] = node
 

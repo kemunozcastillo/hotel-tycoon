@@ -191,6 +191,14 @@ func has_operational_reception(level: int) -> bool:
 	return false
 
 
+## true si hay alguna recepción operativa en cualquier planta.
+func has_operational_reception_anywhere() -> bool:
+	for level: int in _grid.get_levels():
+		if has_operational_reception(level):
+			return true
+	return false
+
+
 ## true si algún huésped que llegue por una entrada válida podría llegar a una recepción operativa
 ## (es decir, hay camino de la calle a la recepción, por una puerta). Se guarda el resultado hasta
 ## que cambie el mapa, las habitaciones o las entradas.

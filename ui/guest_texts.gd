@@ -60,6 +60,13 @@ static func travel_text(agent: Agent) -> String:
 	return ""
 
 
+## Aviso de huéspedes que llevan rato esperando el ascensor, o "".
+static func elevator_warning(count: int) -> String:
+	if count <= 0:
+		return ""
+	return "%d esperando el ascensor" % count
+
+
 ## Por qué está parado o esperando el huésped, o "" si no hay nada que explicar. Sin camino, yendo a
 ## su dormitorio o saliendo dice cuánto lleva bloqueado frente a lo que aguanta.
 static func wait_reason_text(guest: Guest, reason: GuestRegistry.WaitReason) -> String:

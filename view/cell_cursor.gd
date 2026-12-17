@@ -40,6 +40,18 @@ func setup(grid: GridMap2D, level: int) -> void:
 	_mouse_screen = get_viewport().get_mouse_position()
 
 
+## Cambia la planta sobre la que se señala (las aristas válidas dependen de ella).
+func set_level(level: int) -> void:
+	_level = level
+	has_hover_edge = false
+	is_hovering = false
+	queue_redraw()
+
+
+func get_level() -> int:
+	return _level
+
+
 func _input(event: InputEvent) -> void:
 	if event is InputEventMouse:
 		_mouse_screen = (event as InputEventMouse).position

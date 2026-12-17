@@ -2,6 +2,7 @@ class_name HotelGame
 extends Node2D
 ## Escena principal: crea la simulación y la conecta con la vista. Se construye por código.
 
+## La planta de las entradas (la calle); también la que se ve al empezar.
 const LEVEL: int = 0
 const BACKGROUND_COLOR: Color = Color(0.09, 0.10, 0.12)
 const CAMERA_MARGIN: float = 200.0 # cuánto puede salirse la cámara del mapa
@@ -12,6 +13,9 @@ const MONEY_ROW_HEIGHT: float = 30.0 # la fila del saldo, entre el reloj y el re
 const MONEY_ROW_SEPARATION: int = 8
 
 var state: GameState
+## Todas las plantas (la actual en color, la de debajo atenuada).
+var level_stack: LevelStack
+## La LevelView de la planta que se ve (cambia con la planta).
 var level_view: LevelView
 var camera: IsoCamera
 var room_overlay: RoomOverlay
@@ -30,6 +34,7 @@ var room_info_panel: RoomInfoPanel
 var clock_label: ClockLabel
 var hotel_status_label: HotelStatusLabel
 var wall_mode_bar: WallModeBar
+var floor_bar: FloorBar
 var money_button: MoneyButton
 var reputation_button: ReputationButton
 var reputation_panel: ReputationPanel
@@ -63,33 +68,16 @@ func _ready() -> void:
 ## Crea todo lo visual (y sus conexiones) a partir de `state`. Se llama al empezar y al cargar una
 ## partida, que sustituye a `state` y lo reconstruye todo (la vista no guarda estado de juego).
 func _build() -> void:
-	level_view = LevelView.new()
-	add_child(level_view)
-	level_view.setup(state.grid, LEVEL, state.rooms)
-
-	room_overlay = RoomOverlay.new()
-	level_view.add_ground_overlay(room_overlay)
-	room_overlay.setup(state.rooms, LEVEL)
+	level_stack = LevelStack.new()
+	add_child(level_stack)
+	level_stack.setup(state)
+	entrance_layer = level_stack.get_entrance_layer()
+	agents_layer = level_stack.get_agents_layer()
+	_sync_level_layers()
 
 	cursor = CellCursor.new()
 	add_child(cursor)
-	cursor.setup(state.grid, LEVEL)
-
-	entrance_layer = EntranceLayer.new()
-	add_child(entrance_layer)
-	entrance_layer.setup(state.entrances, state.grid, LEVEL)
-
-	agents_layer = AgentsLayer.new()
-	add_child(agents_layer)
-	agents_layer.setup(state.agents, state.guests, state.staff, level_view.get_entities_root(), state.grid, LEVEL)
-
-	piles_layer = PilesLayer.new()
-	add_child(piles_layer)
-	piles_layer.setup(state.piles, level_view.get_entities_root(), LEVEL)
-
-	furniture_layer = FurnitureLayer.new()
-	add_child(furniture_layer)
-	furniture_layer.setup(state.grid, level_view.get_entities_root(), LEVEL)
+	cursor.setup(state.grid, level_stack.current_level)
 
 	shape_preview = ShapePreview.new()
 	add_child(shape_preview)
@@ -99,7 +87,7 @@ func _build() -> void:
 
 	build_controller = BuildController.new()
 	add_child(build_controller)
-	build_controller.setup(state, cursor, shape_preview, LEVEL, furniture_preview)
+	build_controller.setup(state, cursor, shape_preview, level_stack.current_level, furniture_preview)
 
 	camera = IsoCamera.new()
 	camera.position = IsoProjection.grid_to_world(Vector2(state.grid.size) * 0.5)
@@ -188,9 +176,15 @@ func _build() -> void:
 
 	wall_mode_bar = WallModeBar.new()
 	hud.add_child(wall_mode_bar)
-	wall_mode_bar.setup(level_view.get_wall_mode())
-	wall_mode_bar.mode_selected.connect(level_view.set_wall_mode)
-	level_view.wall_mode_changed.connect(wall_mode_bar.set_mode)
+	wall_mode_bar.setup(level_stack.get_wall_mode())
+	wall_mode_bar.mode_selected.connect(level_stack.set_wall_mode)
+	level_stack.wall_mode_changed.connect(wall_mode_bar.set_mode)
+
+	floor_bar = FloorBar.new()
+	hud.add_child(floor_bar)
+	floor_bar.setup(level_stack.get_levels(), level_stack.current_level)
+	floor_bar.level_selected.connect(set_level)
+	level_stack.level_changed.connect(_on_level_changed)
 	_autosave_day = state.clock.get_day()
 
 	removal_mode_bar = RemovalModeBar.new()
@@ -255,7 +249,8 @@ func load_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
 		return false
 	var camera_position: Vector2 = camera.position
 	var camera_zoom: Vector2 = camera.zoom
-	var wall_mode: WallViewMode.Mode = level_view.get_wall_mode()
+	var wall_mode: WallViewMode.Mode = level_stack.get_wall_mode()
+	var level: int = level_stack.current_level
 	for child in get_children():
 		remove_child(child)
 		child.queue_free()
@@ -263,7 +258,8 @@ func load_game(slot: StringName = SaveGame.MANUAL_SLOT) -> bool:
 	_build()
 	camera.position = camera_position
 	camera.zoom = camera_zoom
-	level_view.set_wall_mode(wall_mode)
+	level_stack.set_wall_mode(wall_mode)
+	set_level(level)
 	var message: String = "Partida cargada" if slot == SaveGame.MANUAL_SLOT else "Autoguardado cargado"
 	if not result.warnings.is_empty():
 		message += " (%s)" % result.warnings[0]
@@ -307,16 +303,45 @@ func _on_room_event(_room: Room) -> void:
 	_refresh_hovered_room()
 
 
+## Muestra otra planta (si existe): la vista, el cursor y la construcción pasan a ella.
+func set_level(level: int) -> void:
+	level_stack.set_current_level(level)
+
+
+## La planta de encima (`step` 1) o de debajo (−1) de la actual que exista, o la actual.
+func _neighbour_level(step: int) -> int:
+	var levels: Array[int] = level_stack.get_levels()
+	var index: int = levels.find(level_stack.current_level) + step
+	return levels[clampi(index, 0, levels.size() - 1)]
+
+
+func _on_level_changed(level: int) -> void:
+	_sync_level_layers()
+	cursor.set_level(level)
+	build_controller.set_level(level)
+	floor_bar.set_current(level)
+	_refresh_hovered_room()
+
+
+## Las capas de la planta actual (las que usan los paneles y las comprobaciones).
+func _sync_level_layers() -> void:
+	var level: int = level_stack.current_level
+	level_view = level_stack.get_level_view(level)
+	room_overlay = level_stack.get_room_overlay()
+	piles_layer = level_stack.get_piles_layer(level)
+	furniture_layer = level_stack.get_furniture_layer(level)
+
+
 func _refresh_hovered_room() -> void:
 	var room: Room = null
 	if cursor.is_hovering:
-		room = state.rooms.get_room_at(cursor.hover_cell, LEVEL)
+		room = state.rooms.get_room_at(cursor.hover_cell, level_stack.current_level)
 	room_overlay.set_hovered_room(room)
 	room_info_panel.show_room(room)
 
 
 ## Atajos: Espacio pausa/reanuda el reloj; 1, 2 y 3 eligen la velocidad; C cambia el modo de
-## visualización de las paredes; F abre y cierra las finanzas; I el inventario; P el personal; O las
+## visualización de las paredes; RePág y AvPág suben y bajan de planta; F abre y cierra las finanzas; I el inventario; P el personal; O las
 ## opiniones de los huéspedes;
 ## V alterna entre vender y guardar lo que se quita; F5 guarda la partida en su ranura, F9 la carga
 ## y Mayús+F9 carga el autoguardado. Esc (cuando no cancela nada de la construcción) lo atiende
@@ -348,7 +373,11 @@ func _unhandled_key_input(event: InputEvent) -> void:
 						else Inventory.RemovalMode.SELL)
 		KEY_C:
 			if not key.ctrl_pressed:
-				level_view.set_wall_mode(WallViewMode.next(level_view.get_wall_mode()))
+				level_stack.set_wall_mode(WallViewMode.next(level_stack.get_wall_mode()))
+		KEY_PAGEUP:
+			set_level(_neighbour_level(1))
+		KEY_PAGEDOWN:
+			set_level(_neighbour_level(-1))
 		KEY_SPACE:
 			state.clock.toggle_pause()
 		KEY_1:

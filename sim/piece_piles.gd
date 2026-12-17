@@ -90,6 +90,28 @@ func take(cell: Vector2i, level: int, max_amount: int) -> PackedInt32Array:
 	return taken
 
 
+## Saca del montón una pieza del tipo `kind` (primero una usada). Devuelve su estado
+## (BuildItem.Condition) o -1 si el montón no tiene ninguna de ese tipo.
+func take_kind(cell: Vector2i, level: int, kind: int) -> int:
+	var pile_key: int = key(cell, level)
+	if not _piles.has(pile_key):
+		return -1
+	var counts: PackedInt32Array = _piles[pile_key]
+	for condition: BuildItem.Condition in [BuildItem.Condition.USED, BuildItem.Condition.NEW]:
+		var slot: int = Inventory.stock_index(kind, condition)
+		if counts[slot] > 0:
+			counts[slot] -= 1
+			_total -= 1
+			_count_on(level, -1)
+			if _sum(counts) == 0:
+				_piles.erase(pile_key)
+			else:
+				_piles[pile_key] = counts
+			piles_changed.emit()
+			return condition
+	return -1
+
+
 ## Las piezas del montón de esa celda por casilla de `Inventory.stock_index` (todo a cero si no hay).
 func contents(cell: Vector2i, level: int) -> PackedInt32Array:
 	var counts: PackedInt32Array = _piles.get(key(cell, level), _empty_counts())

@@ -366,7 +366,7 @@ func plan_demolish_room(rect: Rect2i, level: int) -> Array[BuildOp]:
 ## la única llamada a `BuildQuote.evaluate`: la vista previa y `execute` usan este mismo cálculo.
 func quote(ops: Array[BuildOp]) -> BuildQuote:
 	_plan_piles(ops)
-	return BuildQuote.evaluate(ops, _inventory, _inventory.kinds, _ledger.balance, pile_sink == null)
+	return BuildQuote.evaluate(ops, _inventory, _inventory.kinds, _ledger.balance, pile_sink == null, piles)
 
 
 ## Ejecuta una lista entera o nada. Devuelve cuántas operaciones se hicieron (0 si no había nada que
@@ -394,9 +394,18 @@ func execute(ops: Array[BuildOp]) -> int:
 	for op in ops:
 		# 1. Se retira la pieza antigua: se guarda (en el inventario o, con personal, en un montón)
 		# o se vende.
-		if op.freed_kind >= 0:
+		if op.freed_kind >= 0 and op.disposal == BuildOp.Disposal.RESTOCK:
+			# Deshacer: vuelve directa al inventario de donde salió (sin montón), o se vende si no cabe.
+			if capacity > occupied:
+				occupied += 1
+				_inventory.add(op.freed_kind, op.freed_condition)
+			else:
+				earned += _inventory.kinds.sale_value(op.freed_kind, op.freed_condition)
+				sold[op.freed_kind] += 1
+		elif op.freed_kind >= 0:
 			var freed: int = op.freed_kind
-			if _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied \
+			if op.disposal == BuildOp.Disposal.BY_MODE \
+					and _inventory.removal_mode == Inventory.RemovalMode.STORE and capacity > occupied \
 					and (pile_sink == null or op.can_pile):
 				occupied += 1
 				if pile_sink != null:
@@ -406,11 +415,15 @@ func execute(ops: Array[BuildOp]) -> int:
 			else:
 				earned += _inventory.kinds.sale_value(freed, op.freed_condition)
 				sold[freed] += 1
-		# 2. Se toma la pieza nueva: del inventario si queda, si no se compra.
+		# 2. Se toma la pieza nueva: del montón indicado (deshacer), del inventario si queda, si no se
+		# compra.
 		var taken: int = -1
 		if op.needed_kind >= 0:
 			var needed: int = op.needed_kind
-			taken = _inventory.take_for_building(needed)
+			if op.take_pile and piles != null:
+				taken = piles.take_kind(op.take_pile_cell, op.level, needed)
+			if taken < 0:
+				taken = _inventory.take_for_building(needed)
 			if taken < 0:
 				spent += _inventory.kinds.price_of(needed)
 				bought[needed] += 1

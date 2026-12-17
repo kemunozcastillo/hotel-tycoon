@@ -22,6 +22,8 @@ var sold: int = 0
 var no_room: int = 0
 ## Piezas que hay que comprar.
 var bought: int = 0
+## Piezas que se toman de un montón (`BuildOp.take_pile`; salen gratis).
+var from_piles: int = 0
 ## Saldo mínimo con el que se puede hacer toda la lista sin quedar en negativo en ningún paso.
 var required_balance: int = 0
 ## true si el saldo actual alcanza.
@@ -41,8 +43,10 @@ func is_empty() -> bool:
 ## operaciones siguientes (sin personal). Con personal exigido es false: lo guardado queda en un
 ## montón, que ocupa sitio pero no se puede usar para construir hasta que llega al almacén, y lo que
 ## no tiene dónde dejar su montón (`BuildOp.can_pile` false) se vende.
+## `piles` son los montones de los que una operación con `take_pile` puede tomar su pieza (null = no
+## se mira ninguno).
 static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKinds, balance: int,
-		reuse_stored: bool = true) -> BuildQuote:
+		reuse_stored: bool = true, piles: PiecePiles = null) -> BuildQuote:
 	var quote := BuildQuote.new()
 	quote.ops_count = ops.size()
 	var stock: Array[int] = []
@@ -56,11 +60,24 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKind
 
 	var running: int = 0 # dinero acumulado por la lista, sin contar el saldo inicial
 	var lowest: int = 0
+	var taken_from_piles: Dictionary = {} # Vector4i(x, y, nivel, tipo) -> piezas ya tomadas
 	for op in ops:
-		if op.freed_kind >= 0:
+		if op.freed_kind >= 0 and op.disposal == BuildOp.Disposal.RESTOCK:
+			var restocked: int = op.freed_kind
+			if capacity > stored_total:
+				stored_total += 1
+				stock[restocked] += 1
+				quote.stored += 1
+			else:
+				var restock_value: int = kinds.sale_value(restocked, op.freed_condition)
+				quote.income += restock_value
+				quote.sold += 1
+				quote.no_room += 1
+				running += restock_value
+		elif op.freed_kind >= 0:
 			var freed: int = op.freed_kind
 			var pileable: bool = reuse_stored or op.can_pile
-			if storing and pileable and capacity > stored_total:
+			if op.disposal == BuildOp.Disposal.BY_MODE and storing and pileable and capacity > stored_total:
 				stored_total += 1
 				if reuse_stored:
 					stock[freed] += 1
@@ -69,12 +86,18 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKind
 				var value: int = kinds.sale_value(freed, op.freed_condition)
 				quote.income += value
 				quote.sold += 1
-				if storing and pileable:
+				if op.disposal == BuildOp.Disposal.BY_MODE and storing and pileable:
 					quote.no_room += 1
 				running += value
 		if op.needed_kind >= 0:
 			var needed: int = op.needed_kind
-			if stock[needed] > 0:
+			var pile_key := Vector4i(op.take_pile_cell.x, op.take_pile_cell.y, op.level, needed)
+			if op.take_pile and piles != null \
+					and pile_count(piles, op.take_pile_cell, op.level, needed) > int(taken_from_piles.get(pile_key, 0)):
+				taken_from_piles[pile_key] = int(taken_from_piles.get(pile_key, 0)) + 1
+				stored_total -= 1 # el montón ya ocupaba sitio
+				quote.from_piles += 1
+			elif stock[needed] > 0:
 				stock[needed] -= 1
 				stored_total -= 1
 				quote.from_stock += 1
@@ -94,3 +117,10 @@ static func evaluate(ops: Array[BuildOp], inventory: Inventory, kinds: PieceKind
 	quote.required_balance = -lowest
 	quote.affordable = balance >= quote.required_balance
 	return quote
+
+
+## Cuántas piezas del tipo `kind` (nuevas y usadas) tiene el montón de esa celda.
+static func pile_count(piles: PiecePiles, cell: Vector2i, level: int, kind: int) -> int:
+	var counts: PackedInt32Array = piles.contents(cell, level)
+	return counts[Inventory.stock_index(kind, BuildItem.Condition.NEW)] \
+			+ counts[Inventory.stock_index(kind, BuildItem.Condition.USED)]

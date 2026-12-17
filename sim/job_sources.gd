@@ -58,6 +58,15 @@ func is_dirty() -> bool:
 	return _dirty or _seen_revision != _grid.revision
 
 
+## `sync` de todos los niveles a la vez.
+func sync_all() -> void:
+	_rooms.refresh()
+	_dirty = false
+	_seen_revision = _grid.revision
+	for level: int in _grid.get_levels():
+		_sync_level(level)
+
+
 ## Deja en el tablón exactamente una tarea `DESK` por recepción operativa del nivel (en su
 ## mostrador y con la prioridad según su cola), una `CLEAN` por dormitorio operativo sucio (en su
 ## cama) y una `HAUL` por montón (en su celda). Quita las que ya no corresponden.
@@ -65,6 +74,10 @@ func sync(level: int) -> void:
 	_rooms.refresh() # antes de limpiar la marca: el recálculo puede emitir señales
 	_dirty = false
 	_seen_revision = _grid.revision
+	_sync_level(level)
+
+
+func _sync_level(level: int) -> void:
 	var receptions: Dictionary = {} # id -> Room
 	var dirty_bedrooms: Dictionary = {} # id -> Room
 	for room: Room in _rooms.get_rooms(level): # ordenadas por id

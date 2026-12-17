@@ -489,7 +489,8 @@ Referencias de género: Project Hospital y Prison Architect.
   Rehacer usa el modo «Al quitar» normal. Nunca se gana dinero (un test mide saldo + inventario +
   montones + lo construido en 200 pasos al azar). `GameState.undo_build()` / `redo_build()` (lo que
   llama la UI) además devuelven el tipo a las habitaciones que tocaba la orden si lo perdieron
-  (`RoomRegistry.typed_rooms_snapshot`, sin refrescar, se toma al abrir el registro). Solo se
+  (`RoomRegistry.typed_rooms_snapshot`, sin refrescar, se toma al abrir el registro) y, si eran
+  dormitorios sucios, vuelven sucios (si no, quitar una pared y deshacerlo limpiaría gratis). Solo se
   deshace lo que pasa por `BuildCommands` (no los tipos asignados a mano, el personal ni las ventas).
 - **Guardar y cargar** (`SaveGame`, `SaveReader`, `sim/`): un JSON legible en `user://saves/` con
   `version` (hoy 7; la 1 no tenía terreno y se carga sin él, y hasta la 2 no había personal:

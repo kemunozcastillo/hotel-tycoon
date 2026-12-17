@@ -529,3 +529,33 @@ func test_recording_does_not_refresh_rooms_early() -> void:
 	assert_eq(created[0], 0, "las habitaciones siguen recalculándose solo al refrescar")
 	state.rooms.refresh()
 	assert_eq(created[0], 1)
+
+
+func test_undo_does_not_clean_a_dirty_bedroom() -> void:
+	# Quitar una pared de un dormitorio sucio y deshacerlo no lo deja limpio gratis: la habitación vuelve
+	# con su tipo y sucia.
+	var state := _state(100000, true)
+	var rect := Rect2i(Vector2i(4, 4), Vector2i(4, 4))
+	var room: Room = _bedroom(state, rect)
+	state.guests.cleanliness.mark_dirty(room.id)
+	state.build.demolish_room(rect, 0)
+	state.rooms.refresh() # el siguiente fotograma: la habitación desaparece (y se olvida su suciedad)
+	assert_true(state.undo_build().done)
+	var back: Room = state.rooms.get_room_at(Vector2i(5, 5), 0)
+	assert_eq(back.type_id, &"bedroom")
+	assert_true(state.guests.cleanliness.is_dirty(back.id), "sigue sucio")
+	state.redo_build()
+	state.rooms.refresh()
+	state.undo_build()
+	assert_true(state.guests.cleanliness.is_dirty(state.rooms.get_room_at(Vector2i(5, 5), 0).id),
+			"también tras rehacer y deshacer otra vez")
+
+
+func test_undo_keeps_a_clean_bedroom_clean() -> void:
+	var state := _state(100000, true)
+	var rect := Rect2i(Vector2i(4, 4), Vector2i(4, 4))
+	_bedroom(state, rect)
+	state.build.demolish_room(rect, 0)
+	state.rooms.refresh()
+	state.undo_build()
+	assert_false(state.guests.cleanliness.is_dirty(state.rooms.get_room_at(Vector2i(5, 5), 0).id))

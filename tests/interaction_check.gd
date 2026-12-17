@@ -591,7 +591,7 @@ func _check_furniture() -> void:
 	_check(toggle != null and bed_button != null and not bed_button.is_visible_in_tree(), "la fila de muebles empieza cerrada")
 	await _click_button(toggle)
 	_check(bed_button.is_visible_in_tree() and toggle.button_pressed and controller.current_tool == BuildController.Tool.NONE, "«Muebles» abre la fila sin elegir mueble")
-	_check(bed_button.text == "Cama (60 €)", "el botón de la cama lleva su precio: '%s'" % bed_button.text)
+	_check(bed_button.text == "Cama (120 €)", "el botón de la cama lleva su precio: '%s'" % bed_button.text)
 	await _click_button(bed_button)
 	_check(controller.current_tool == BuildController.Tool.FURNITURE and controller.selected_furniture_id == GuestRegistry.BED_FURNITURE and bed_button.button_pressed, "«Cama» elige la herramienta de muebles")
 
@@ -608,14 +608,14 @@ func _check_furniture() -> void:
 		if controller.furniture_rotation == 2:
 			break
 		await _press_key(KEY_R)
-	_check(preview.is_active() and preview.is_ok() and preview.get_text().contains("60 €"), "girada 2 cabe junto a la pared del este y la vista previa muestra el coste: '%s'" % preview.get_text())
+	_check(preview.is_active() and preview.is_ok() and preview.get_text().contains("120 €"), "girada 2 cabe junto a la pared del este y la vista previa muestra el coste: '%s'" % preview.get_text())
 
 	# Clic izquierdo la coloca: se cobra y la vista tiene un trozo por celda.
 	var balance: int = state.ledger.balance
 	await _click_grid(_center(bed_origin), MOUSE_BUTTON_LEFT)
 	var bed: PlacedFurniture = state.grid.get_furniture_at(bed_origin, 0)
 	_check(bed != null and bed.rotation == 2 and bed.cells().has(bed_front), "clic izquierdo coloca la cama girada")
-	_check(state.ledger.balance == balance - 60, "se cobran 60 € (%d -> %d)" % [balance, state.ledger.balance])
+	_check(state.ledger.balance == balance - 120, "se cobran 120 € (%d -> %d)" % [balance, state.ledger.balance])
 	_check(layer.get_piece_count() == 2, "la vista dibuja la cama en sus dos celdas (%d)" % layer.get_piece_count())
 	text = panel.get_plain_text()
 	_check(text.contains("Cama: 1/1") and text.contains("Operativa") and not text.contains("No operativa"), "con la cama el dormitorio pasa a operativo: '%s'" % text)
@@ -637,11 +637,11 @@ func _check_furniture() -> void:
 	var bed_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(FurnitureLayer.top_point(bed_foot, bed_type))))
 	_check(_close(bed_pixel, bed_type.color), "la cama se ve de su color (%s)" % str(bed_pixel))
 
-	# Clic derecho la quita (en modo Vender, nueva: se recuperan los 60 €).
+	# Clic derecho la quita (en modo Vender, nueva: se recuperan los 120 €).
 	balance = state.ledger.balance
 	await _click_grid(_center(bed_front), MOUSE_BUTTON_RIGHT)
 	_check(state.grid.get_furniture_list(0).is_empty() and layer.get_piece_count() == 0, "clic derecho quita la cama")
-	_check(state.ledger.balance == balance + 60, "y se vende por lo que costó (%d -> %d)" % [balance, state.ledger.balance])
+	_check(state.ledger.balance == balance + 120, "y se vende por lo que costó (%d -> %d)" % [balance, state.ledger.balance])
 	_check(not state.rooms.get_status(state.rooms.get_room_at(bedroom_rect.position, 0)).is_operational(), "el dormitorio vuelve a no ser operativo")
 
 	# La fila: pulsar otra vez el mueble elegido lo suelta pero deja la fila abierta; «Muebles», Esc u
@@ -715,7 +715,7 @@ func _check_reviews() -> void:
 	camera.position = IsoProjection.grid_to_world(Vector2(6, 9))
 	await _frames(3)
 	await _move_mouse_to_grid(_center(Vector2i(4, 10)))
-	_check(room_panel.visible and room_panel.get_plain_text().contains("Baño propio: sí (+15 €)"), "el panel del dormitorio: '%s'" % room_panel.get_plain_text())
+	_check(room_panel.visible and room_panel.get_plain_text().contains("Baño propio: sí (+10 €)"), "el panel del dormitorio: '%s'" % room_panel.get_plain_text())
 
 	# Un huésped hasta alojarse (sin recepcionista: aquí el mostrador cuenta como atendido).
 	state.guests.desk_staffed = func(_reception_id: int) -> bool: return true
@@ -988,18 +988,18 @@ func _check_staff() -> void:
 
 	# Sin dinero no se contrata y sale un aviso.
 	var hire_button: Button = panel.get_hire_button(&"receptionist")
-	_check(hire_button != null and hire_button.text == "Contratar (50 €, 6 €/h)", "fila para contratar recepcionista: '%s'" % (hire_button.text if hire_button != null else ""))
+	_check(hire_button != null and hire_button.text == "Contratar (80 €, 8 €/h)", "fila para contratar recepcionista: '%s'" % (hire_button.text if hire_button != null else ""))
 	var funds: int = state.ledger.balance
 	state.ledger.record(Ledger.Category.UPKEEP, -(funds - 10), "ajuste de la prueba")
 	await _click_button(hire_button)
 	_check(state.staff.get_members().is_empty(), "con 10 € no se contrata")
-	_check(notice.visible and notice.text == "No se puede contratar: hacen falta 50 €", "y avisa: '%s'" % notice.text)
+	_check(notice.visible and notice.text == "No se puede contratar: hacen falta 80 €", "y avisa: '%s'" % notice.text)
 	state.ledger.record(Ledger.Category.SALE, funds - 10, "fondos de prueba")
 
-	# Contratar con un clic real: el saldo baja 50.
+	# Contratar con un clic real: el saldo baja 80.
 	await _click_button(hire_button)
 	_check(state.staff.get_members().size() == 1, "un clic en Contratar contrata a un recepcionista")
-	_check(state.ledger.balance == funds - 50, "el saldo baja 50 (%d -> %d)" % [funds, state.ledger.balance])
+	_check(state.ledger.balance == funds - 80, "el saldo baja 80 (%d -> %d)" % [funds, state.ledger.balance])
 	var member: StaffMember = state.staff.get_members()[0]
 	await _frames(2)
 	_check(panel.get_plain_text().contains("%s · Recepcionista" % member.name) and panel.get_plain_text().contains("40 h/sem") and panel.get_plain_text().contains("Fuera de turno"), "aparece en la lista: '%s'" % panel.get_plain_text())
@@ -1153,7 +1153,7 @@ func _check_cleaning() -> void:
 	await _press_key(KEY_P)
 	_check(panel.is_open(), "P abre el panel de personal")
 	var hire_button: Button = panel.get_hire_button(&"cleaner")
-	_check(hire_button != null and hire_button.text == "Contratar (40 €, 5 €/h)", "fila de la limpiadora: '%s'" % (hire_button.text if hire_button != null else ""))
+	_check(hire_button != null and hire_button.text == "Contratar (60 €, 7 €/h)", "fila de la limpiadora: '%s'" % (hire_button.text if hire_button != null else ""))
 	await _click_button(hire_button)
 	var cleaners: Array[StaffMember] = []
 	for member: StaffMember in state.staff.get_members():
@@ -1318,22 +1318,22 @@ func _check_economy() -> void:
 	# Construir con fondos: el saldo baja y el botón lo refleja.
 	await _click_button(toolbar.get_tool_button(BuildController.Tool.FLOOR))
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_LEFT)
-	_check(state.ledger.balance == 290 and state.grid.get_floor_type(Vector2i(20, 20), 0) == CellTypes.FloorType.BASIC, "un suelo cuesta 10")
+	_check(state.ledger.balance == 285 and state.grid.get_floor_type(Vector2i(20, 20), 0) == CellTypes.FloorType.BASIC, "un suelo cuesta 15")
 	await _frames(2)
-	_check(money.text.contains("Dinero 290 €"), "el saldo en pantalla baja: '%s'" % money.text)
+	_check(money.text.contains("Dinero 285 €"), "el saldo en pantalla baja: '%s'" % money.text)
 
 	# La vista previa de una habitación enseña lo que cuesta, y se cobra al soltar.
 	controller.set_tool(BuildController.Tool.ROOM)
 	var room_cells: Array[Vector2] = [_center(Vector2i(22, 22)), _center(Vector2i(23, 23))]
 	await _begin_drag_grid(room_cells, MOUSE_BUTTON_LEFT)
-	_check(preview.get_cost_text() == "-104 €" and preview.is_affordable(), "la vista previa muestra el coste: '%s'" % preview.get_cost_text())
+	_check(preview.get_cost_text() == "-156 €" and preview.is_affordable(), "la vista previa muestra el coste: '%s'" % preview.get_cost_text())
 	_save_args(17)
 	await _end_drag_grid(room_cells[1], MOUSE_BUTTON_LEFT)
-	_check(state.ledger.balance == 290 - 104, "se cobra al soltar")
+	_check(state.ledger.balance == 285 - 156, "se cobra al soltar")
 	_check(state.grid.get_floor_type(Vector2i(22, 22), 0) == CellTypes.FloorType.BASIC, "y la habitación se construye")
 
 	# Sin dinero suficiente: la forma sale en rojo, no se construye nada y avisa.
-	var big_cells: Array[Vector2] = [_center(Vector2i(18, 24)), _center(Vector2i(21, 27))] # 4x4: 288
+	var big_cells: Array[Vector2] = [_center(Vector2i(18, 24)), _center(Vector2i(21, 27))] # 4x4: 432
 	await _begin_drag_grid(big_cells, MOUSE_BUTTON_LEFT)
 	_check(not preview.is_affordable() and preview.get_cost_text().contains("sin fondos"), "sin fondos, la vista previa lo dice: '%s'" % preview.get_cost_text())
 	_save_args(18)
@@ -1351,7 +1351,7 @@ func _check_economy() -> void:
 	state.ledger.record(Ledger.Category.UPKEEP, -(state.ledger.balance - 5), "ajuste de la prueba")
 	await _click_button(toolbar.get_tool_button(BuildController.Tool.FLOOR))
 	await _click_grid(_center(Vector2i(20, 21)), MOUSE_BUTTON_LEFT)
-	_check(state.grid.get_floor_type(Vector2i(20, 21), 0) == CellTypes.FloorType.NONE and state.ledger.balance == 5, "con 5 de saldo no se compra un suelo de 10")
+	_check(state.grid.get_floor_type(Vector2i(20, 21), 0) == CellTypes.FloorType.NONE and state.ledger.balance == 5, "con 5 de saldo no se compra un suelo de 15")
 	_check(notice.visible, "y también avisa")
 	_check(money.get_theme_color("font_color") == Color(1, 1, 1), "con saldo positivo el texto es normal")
 	state.ledger.record(Ledger.Category.UPKEEP, -50, "se deja en negativo")
@@ -1363,9 +1363,9 @@ func _check_economy() -> void:
 	controller.set_tool(BuildController.Tool.ROOM)
 	var room_before: int = state.ledger.balance
 	await _begin_drag_grid(room_cells, MOUSE_BUTTON_RIGHT)
-	_check(preview.get_cost_text() == "+104 €", "demoler muestra lo que devuelve: '%s'" % preview.get_cost_text())
+	_check(preview.get_cost_text() == "+156 €", "demoler muestra lo que devuelve: '%s'" % preview.get_cost_text())
 	await _end_drag_grid(room_cells[1], MOUSE_BUTTON_RIGHT)
-	_check(state.ledger.balance == room_before + 104, "se recupera todo lo de las piezas nuevas")
+	_check(state.ledger.balance == room_before + 156, "se recupera todo lo de las piezas nuevas")
 	_check(state.grid.get_floor_type(Vector2i(22, 22), 0) == CellTypes.FloorType.NONE, "y la habitación desaparece")
 
 	# Limpieza.
@@ -1406,7 +1406,7 @@ func _check_inventory() -> void:
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_LEFT)
 	var balance_before_sale: int = state.ledger.balance
 	await _click_grid(_center(Vector2i(20, 20)), MOUSE_BUTTON_RIGHT)
-	_check(inventory.total_items() == 0 and state.ledger.balance == balance_before_sale + 10, "sin almacén, Guardar vende la pieza")
+	_check(inventory.total_items() == 0 and state.ledger.balance == balance_before_sale + 15, "sin almacén, Guardar vende la pieza")
 	await _press_key(KEY_I)
 	_check(panel.get_plain_text().contains("Sin almacén"), "el inventario avisa de que falta el almacén: '%s'" % panel.get_plain_text())
 	await _press_key(KEY_I)
@@ -1545,7 +1545,7 @@ func _check_hauling() -> void:
 	# Se contrata a un operario desde el panel de personal.
 	await _press_key(KEY_P)
 	var hire_button: Button = staff_panel.get_hire_button(&"handyman")
-	_check(hire_button != null and hire_button.text == "Contratar (50 €, 6 €/h)", "fila del operario: '%s'" % (hire_button.text if hire_button != null else ""))
+	_check(hire_button != null and hire_button.text == "Contratar (80 €, 8 €/h)", "fila del operario: '%s'" % (hire_button.text if hire_button != null else ""))
 	var hired: Array[StaffMember] = []
 	if hire_button != null:
 		await _click_button(hire_button)

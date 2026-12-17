@@ -74,8 +74,8 @@ Referencias de género: Project Hospital y Prison Architect.
   desde las que se usa, relativas al origen sin girar y fuera de la huella), `staff_spot` opcional
   (solo el mostrador) y `required_stars` (0..5, por defecto 0: las estrellas que pide para colocarse;
   ver «Objetivos y estrellas»)); `FurnitureCatalog` lo carga como los demás catálogos (descarta lo mal
-  formado con un aviso) y da a cada tipo un `index` (orden del archivo). Hoy: cama 1x2 (60 €,
-  confort 1, se usa por un lado largo), mostrador 2x1 (80 €, el cliente delante y el empleado
+  formado con un aviso) y da a cada tipo un `index` (orden del archivo). Hoy: cama 1x2 (120 €,
+  confort 1, se usa por un lado largo), mostrador 2x1 (150 €, el cliente delante y el empleado
   detrás), inodoro y lavabo (se usan por delante), mesilla, armario, sofá, planta y alfombra (la
   única que no bloquea), y la escalera (ver «Plantas, escaleras y ascensores»). Precios y confort son
   provisionales. Desde el principio: cama, mostrador, inodoro, lavabo, planta y escalera; mesilla y
@@ -117,7 +117,7 @@ Referencias de género: Project Hospital y Prison Architect.
   (`required_furniture`: `{"bed": 1}` el dormitorio, `{"desk": 1}` la recepción,
   `{"toilet": 1, "sink": 1}` el baño; el almacén nada; un id que no está en el catálogo se ignora
   con un aviso, `RoomTypeCatalog.check_furniture`) y definir `comfort_levels` (`name`,
-  `min_comfort`, `stay_bonus`; el dormitorio: Cómoda con 6, +10 €, y Lujosa con 13, +25 €; sin
+  `min_comfort`, `stay_bonus`; el dormitorio: Cómoda con 6, +6 €, y Lujosa con 13, +15 €; sin
   alcanzar ninguno es «Básica»). `RoomValidator` añade, tras los demás, un `RoomCheck`
   `REQUIRED_FURNITURE` por mueble exigido (ordenados por id): cumple si hay tantos
   **utilizables**, es decir, con un punto de uso (y el del empleado, si tiene) pisable al que se
@@ -139,7 +139,7 @@ Referencias de género: Project Hospital y Prison Architect.
   (dormitorio: 5) y (3) el baño propio: +`private_bath_comfort` (dormitorio: 2) si tiene baño privado,
   **solo con las necesidades activas** (como su plus de precio). Los dos campos son de
   `room_types.json` (enteros >= 0, por defecto 0). Lo usan el precio, la nota, el panel («Confort 7
-  (muebles 5 · tamaño 1 · baño propio 1) · Cómoda (+10 €) · Lujosa con 13») y las metas de
+  (muebles 5 · tamaño 1 · baño propio 1) · Cómoda (+6 €) · Lujosa con 13») y las metas de
   estrellas. Así Cómoda llega con lo de la 2.ª estrella y Lujosa necesita el sofá (4.ª) y además un
   dormitorio grande o con baño propio. `Economy.stay_price_of` suma el `stay_bonus` del nivel más alto alcanzado y el precio queda
   fijado al asignar el dormitorio. `RoomRegistry` escucha `furniture_changed` y emite `room_changed`
@@ -184,9 +184,9 @@ Referencias de género: Project Hospital y Prison Architect.
     se quita un suelo que sostiene otro (`GridMap2D.supports_above`); quitar suelo retira antes, en
     cascada, las paredes y puertas de la planta de encima que se quedan sin apoyo
     (`BuildCommands._with_dependents`). El suelo del sótano cuesta `build_prices.basement_floor`
-    (25): la diferencia con el suelo normal es un suplemento (`BuildOp.extra_cost`, «excavación»)
+    (40): la diferencia con el suelo normal es un suplemento (`BuildOp.extra_cost`, «excavación»)
     que se paga aunque la pieza salga del inventario.
-  - **Escalera**: un mueble más (`stairs` en `furniture_types.json`, 1x2, 120 €) con
+  - **Escalera**: un mueble más (`stairs` en `furniture_types.json`, 1x2, 240 €) con
     `"climb": {"exit": [0, -1]}`: se entra por su punto de uso en la planta n y se sale por la salida
     en la n + 1, donde ocupa la misma huella (el hueco: `get_furniture_at` la devuelve en las dos
     plantas; `get_upper_parts(nivel)`, `get_stairs_exiting_at`). Colocación: problemas
@@ -261,8 +261,16 @@ Referencias de género: Project Hospital y Prison Architect.
   (derribada, sin tipo, no operativa) la pierde, recupera la paciencia y busca otra. Sin camino al
   irse (o sin entrada válida) desaparece en el sitio. Los ids `bedroom` y `reception` están en
   `GuestRegistry` y deben existir en `data/room_types.json`. `GuestSpawner` hace llegar un huésped
-  cada 15-45 min de juego mientras haya entrada válida y recepción operativa y haya menos de 4
-  esperando. Todos estos tiempos son constantes provisionales con comentario.
+  cada `arrival_interval_min`-`_max` min de juego (`guest_rules.json`: 20-60; por el factor de la
+  reputación) mientras haya entrada válida y recepción operativa y haya menos de 4 esperando, y,
+  **con personal exigido, solo si alguien atiende el mostrador** de la recepción a la que iría
+  (`GuestRegistry.arrive(nivel, only_if_open = true)`; si no, el hotel está «cerrado» y esa llegada
+  se pierde: antes esperaban 60 min y se iban con mala nota, lo que hundía a quien no cubre las 24 h;
+  `arrive` a mano no lo mira). La estancia dura `stay_min_minutes`-`stay_max_minutes` (120-360).
+  `GuestRules.disabled()` usa siempre 15-45 y 120-360 (las constantes `GuestSpawner.MIN/MAX_INTERVAL_
+  MINUTES` y `GuestRegistry.STAY_MIN/MAX_MINUTES`), así las pruebas de otras fases no dependen del
+  equilibrio. Los demás tiempos (paciencia 60, check-in 3, cola de 4, limpieza 20) siguen siendo
+  constantes provisionales en el código (la interfaz lee las de paciencia y limpieza).
   `GuestRegistry.wait_reason(huésped)` dice por qué está parado o esperando (`WaitReason`: sin
   camino, nadie en el mostrador, ningún dormitorio operativo, todos ocupados, los libres sucios o
   ninguno libre alcanzable, y alojado con ganas de ir al baño: sin baño al que llegar o todos
@@ -301,11 +309,11 @@ Referencias de género: Project Hospital y Prison Architect.
   sueltan la reserva y olvidan las ganas (`needs.release`). `bath_user(baño)` y
   `GuestRegistry.count_bath_waiting(nivel)` (sin baño / ocupados) para la interfaz; `waiting_reason`
   lo averigua sin reservar nada si aún no lo sabe (recién cargada la partida). Con necesidades,
-  un dormitorio con baño privado suma `private_bath_bonus` (15 €, `room_types.json`) al precio.
+  un dormitorio con baño privado suma `private_bath_bonus` (10 €, `room_types.json`) al precio.
 - **Notas y reputación** (`GuestReview`, `Reputation`, `sim/`): al irse (`_start_leaving`, **antes**
   de pagar y de soltar la habitación) cada huésped deja una nota de 0 a 10 (`GuestReview.evaluate`,
   función pura) en `guest.review`, y `GuestRegistry` emite `guest_reviewed`. Quien se va enfadado sin
-  habitación pone 1; los demás parten de 7 y suman o restan, en este orden: confort del dormitorio
+  habitación pone `left_no_room_score` (3); los demás parten de 7 y suman o restan, en este orden: confort del dormitorio
   (+1 por nivel: Cómoda +1, Lujosa +2), baño propio +1, espera hasta tener habitación (más de 15
   min −1, más de 30 −2; `guest.wait_total_minutes` suma desde que llega hasta su primer dormitorio),
   tuvo que esperar al baño −1, baño lejos −1, no pudo ir −3 y −2 por cada habitación perdida
@@ -313,11 +321,11 @@ Referencias de género: Project Hospital y Prison Architect.
   Cada motivo es un `GuestReview.Item` (motivo, puntos y el nombre del nivel de confort);
   `GuestRegistry.preview_review` da la nota prevista sin guardarla. Limpieza y precio no son motivos
   (un dormitorio sucio nunca se asigna; el precio sale de la habitación). `Reputation`
-  (`GameState.reputation`) guarda las últimas 20 notas: su valor es la media **con los huecos a la
+  (`GameState.reputation`) guarda las últimas `reputation_window` (50) notas: su valor es la media **con los huecos a la
   reputación inicial (5)**, así que una nota sola no la dispara; `motive_summary()` agrupa los motivos
-  (lo que más resta primero; «se fue sin habitación» cuenta 1 − 7 = −6). La reputación multiplica el
+  (lo que más resta primero; «se fue sin habitación» cuenta 3 − 7 = −4). La reputación multiplica el
   intervalo entre llegadas (`GuestSpawner.interval_factor` = `Reputation.arrival_factor`:
-  interpolación de 0 → ×3, 5 → ×1, 10 → ×0,6; con la inicial llegan igual que antes, con la misma
+  interpolación de 0 → ×3, 5 → ×1, 10 → ×0,8; con la inicial llegan igual que antes, con la misma
   secuencia del azar). **Queja**: con nota de 4 o menos el huésped paga la mitad de lo que le quedaba
   (`Economy._on_stay_completed`, «Liquidación del huésped N (queja: −X €)»).
 - **Objetivos y estrellas** (`StarGoal`, `StarLevel`, `StarLevels`, `StarProgress`, `sim/`): el hotel
@@ -334,7 +342,7 @@ Referencias de género: Project Hospital y Prison Architect.
   dormitorio que no existen. Tipos de meta (`StarGoal.Kind`; las habitaciones cuentan en todas las plantas):
   `operational_rooms` (habitaciones operativas de un `room_type`), `reception_reachable`
   (`GuestRegistry.is_reception_reachable`), `staff_count` (contratados de un `staff_type`, en turno o
-  no), `guests_served` (`total_left_happy`), `reputation` (`Reputation.get_value()`; 5,5 / 6 / 7 / 8
+  no), `guests_served` (`total_left_happy`), `reputation` (`Reputation.get_value()`; 5,5 / 6 / 7 / 8,5
   porque la inicial ya es 5), `day_income` (el mejor día de **anticipos + liquidaciones**: ni ventas ni
   devoluciones) y `comfort_rooms` (dormitorios operativos con ese nivel de confort o uno mayor, con
   `RoomComfort`). `StarProgress.update()` (al final de `GameState.tick`, en **cada** tick para que
@@ -427,7 +435,7 @@ Referencias de género: Project Hospital y Prison Architect.
   <= 256). **Vender montones** (`Economy.sell_piles`, botón del inventario) los vende al valor de su
   estado; es la salida si no hay operario.
 - **Economía** (`sim/`, todo enteros en €): reglas en `data/economy.json` (`EconomyRules`: dinero
-  inicial 2000, precio de construir suelo 10 / pared 8 / puerta 25 (los muebles, el de
+  inicial 4000, precio de construir suelo 15 / pared 12 / puerta 35 (los muebles, el de
   `data/furniture_types.json`), venta 100% si la pieza es
   **nueva** y 85% si es **usada**, ventana de "nueva" 60 min, anticipo 50%; `load_default` cae a
   valores por defecto con avisos en `warnings` si el JSON está mal). Los precios de estancia y el
@@ -995,9 +1003,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   `data/room_types.json`) activan la herramienta Tipo; clic izquierdo dentro de una habitación le
   asigna el tipo, clic derecho se lo quita. Al pasar el cursor sobre una habitación se resalta y
   el panel (abajo a la izquierda) muestra sus requisitos con OK / NO (también los muebles exigidos,
-  «Cama: 0/1») y una línea de confort («Confort 5 · Cómoda (+10 €) · Lujosa con 9»).
+  «Cama: 0/1») y una línea de confort («Confort 5 · Cómoda (+6 €) · Lujosa con 9»).
 - Muebles: el botón «Muebles» abre una segunda fila con un botón por mueble del catálogo
-  («Cama (60 €)»); al abrirla no hay ninguno elegido. Elegir uno activa la herramienta: la vista previa pinta
+  («Cama (120 €)»); al abrirla no hay ninguno elegido. Elegir uno activa la herramienta: la vista previa pinta
   la huella (el origen bajo el cursor) y los puntos de uso en verde con el coste, o en rojo con el
   motivo («Hace falta suelo», «Ocupado», «Tapa el acceso de otro mueble»...); `R` gira 90°; clic
   izquierdo coloca y clic derecho quita el mueble bajo el cursor (de cualquier tipo; se vende o se
@@ -1028,7 +1036,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   entre césped y acera). Los huéspedes aparecen en los extremos de la acera.
 - Hotel: para que lleguen huéspedes hacen falta una habitación de tipo **Recepción** operativa (con
   un **Mostrador**) a la que se llegue desde la acera **por una puerta al exterior** y dormitorios
-  (tipo **Dormitorio**, cada uno con una **Cama**; un Baño necesita Inodoro y Lavabo).
+  (tipo **Dormitorio**, cada uno con una **Cama**; un Baño necesita Inodoro y Lavabo), y un
+  recepcionista en turno: con el mostrador vacío el hotel está cerrado y no llega nadie (el horario
+  por defecto es de 08 a 16 de lunes a viernes; cubrir las 24 h pide unos cuatro recepcionistas).
   Arriba a la derecha, debajo del reloj, un resumen indica qué
   falta o cuántos huéspedes, cuántos esperan y cuántos dormitorios hay libres. Con la herramienta
   Agente se puede seleccionar a un huésped y ver su estado y, si está parado o esperando, por qué
@@ -1037,8 +1047,8 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   en la cama.
 - Baños y opiniones: los huéspedes alojados van al baño cada 2-3 h de estancia (se levantan de la
   cama, usan inodoro y lavabo y vuelven); un baño al que solo se entra desde un dormitorio es su
-  **baño propio** (+15 € al precio y +1 a la nota). El panel de un dormitorio dice «Baño propio: sí
-  (+15 €)» o «no»; el de un baño, si es privado, compartido o entre dormitorios y quién lo usa. El
+  **baño propio** (+10 € al precio y +1 a la nota). El panel de un dormitorio dice «Baño propio: sí
+  (+10 €)» o «no»; el de un baño, si es privado, compartido o entre dormitorios y quién lo usa. El
   resumen avisa de «Sin baños: los huéspedes alojados necesitarán uno» (hay dormitorios y ningún baño
   operativo), «Faltan baños: N huéspedes sin poder ir» y «Baños ocupados: N esperando». Junto al
   saldo, «Reputación 7,4 [O]» (rojo por debajo de 4, verde desde 7; «(inicial)» sin notas): al

@@ -1,4 +1,7 @@
-# Diagnóstico y propuesta de cifras (pendiente de acuerdo)
+# Diagnóstico y propuesta de cifras
+
+> Acordada el 17-12-2026 y aplicada junto con los dos arreglos de diseño y unos retoques (llegadas
+> cada 20-60 min, nota 3 sin habitación, 3.500 € para la 5★): el resultado está en `README.md`.
 
 Partidas de 30 días con `tests/tools/sim_playthrough.gd`, 3 semillas por estrategia. Informe completo
 de las cifras actuales en `docs/balance/antes/`.

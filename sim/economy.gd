@@ -67,7 +67,7 @@ func stay_price_of(room: Room) -> int:
 	return price
 
 
-## Lo que cuesta ahora mismo un día de mantenimiento de todas las habitaciones.
+## Lo que cuesta ahora mismo un día de mantenimiento de todas las habitaciones y ascensores.
 func daily_upkeep() -> int:
 	var total: int = 0
 	for level: int in _grid.get_levels():
@@ -75,6 +75,8 @@ func daily_upkeep() -> int:
 			var type: RoomType = _catalog.get_type(room.type_id)
 			if type != null:
 				total += type.daily_upkeep
+	for elevator: Elevator in _grid.get_elevators():
+		total += elevator.type.daily_upkeep * elevator.level_count()
 	return total
 
 

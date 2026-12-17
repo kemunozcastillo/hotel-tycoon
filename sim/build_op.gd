@@ -22,6 +22,15 @@ var origin: Vector2i = Vector2i.ZERO
 var rotation: int = 0
 var furniture_id: int = 0
 
+## Variante ascensor (`is_floor` e `is_furniture` false, sin `edge`): construye en `cell`, `level` una
+## planta de un ascensor `elevator_type` con la puerta hacia `elevator_rotation` (o, con
+## `removes_elevator`, quita esa planta del ascensor que tenga allí su hueco). No pasa por el
+## inventario: el precio va en `extra_cost` y lo que se cobra al quitarla en `extra_income`.
+var is_elevator: bool = false
+var elevator_type: ElevatorType = null
+var elevator_rotation: int = 0
+var removes_elevator: bool = false
+
 ## La pieza que se retira (BuildItem.Kind, o -1 si no había) y en qué estado está.
 var freed_kind: int = -1
 var freed_condition: BuildItem.Condition = BuildItem.Condition.USED

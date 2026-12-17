@@ -14,6 +14,11 @@ signal level_added(level: int)
 signal terrain_changed(cell: Vector2i, level: int)
 ## Se añadió o se quitó un mueble.
 signal furniture_changed(item: PlacedFurniture, level: int)
+## Un ascensor apareció, cambió de plantas o desapareció (se emite con su id).
+signal elevator_changed(elevator_id: int)
+## Una celda de una planta ganó o perdió un hueco de ascensor (no se emite si sigue siéndolo al
+## ampliar, unir o partir un ascensor).
+signal shaft_changed(cell: Vector2i, level: int)
 
 ## Las plantas que puede tener el hotel de una partida real (sótano y cuatro sobre la baja). El mapa
 ## de `GameState.new(...)` solo tiene el nivel 0; `GameState.new_hotel_game()` las crea todas.
@@ -28,6 +33,10 @@ var terrain: TerrainCatalog
 var furniture: FurnitureCatalog
 ## Id que recibirá el próximo mueble (nunca se reutilizan).
 var next_furniture_id: int = 1
+## Los modelos de ascensor que existen.
+var elevator_types: ElevatorCatalog
+## Id que recibirá el próximo ascensor (nunca se reutilizan).
+var next_elevator_id: int = 1
 
 ## Contador que sube con cada cambio del mapa (suelo, paredes, puertas o niveles). Permite a
 ## quien guarda un resultado derivado (como una ruta) saber si sigue siendo válido.
@@ -35,11 +44,15 @@ var revision: int = 0
 
 var _levels: Dictionary = {} # int -> LevelLayer
 var _furniture_items: Dictionary = {} # int (id) -> PlacedFurniture
+var _elevators: Dictionary = {} # int (id) -> Elevator
+var _shafts: Dictionary = {} # Vector3i (x, y, nivel) -> id del ascensor
 
 
 ## El nivel 0 siempre existe.
-func _init(p_size: Vector2i, p_terrain: TerrainCatalog = null, p_furniture: FurnitureCatalog = null) -> void:
+func _init(p_size: Vector2i, p_terrain: TerrainCatalog = null, p_furniture: FurnitureCatalog = null,
+		p_elevators: ElevatorCatalog = null) -> void:
 	size = p_size
+	elevator_types = p_elevators if p_elevators != null else ElevatorCatalog.load_default()
 	furniture = p_furniture if p_furniture != null else FurnitureCatalog.load_default()
 	terrain = p_terrain if p_terrain != null else TerrainCatalog.new()
 	add_level(0)
@@ -159,6 +172,8 @@ func is_walkable(cell: Vector2i, level: int) -> bool:
 	var item: PlacedFurniture = get_furniture_at(cell, level)
 	if item != null and item.blocks():
 		return false
+	if not _shafts.is_empty() and _shafts.has(Vector3i(cell.x, cell.y, level)):
+		return false
 	return get_floor_type(cell, level) != CellTypes.FloorType.NONE or get_terrain_type(cell, level).walkable
 
 
@@ -249,6 +264,112 @@ func remove_furniture(id: int) -> bool:
 	revision += 1
 	furniture_changed.emit(item, item.level)
 	return true
+
+
+# --- Ascensores ---------------------------------------------------------------------------------
+
+## El ascensor cuyo hueco está en esa celda de esa planta, o null.
+func get_elevator_at(cell: Vector2i, level: int) -> Elevator:
+	if _shafts.is_empty():
+		return null
+	return _elevators.get(_shafts.get(Vector3i(cell.x, cell.y, level), 0)) as Elevator
+
+
+func get_elevator_by_id(id: int) -> Elevator:
+	return _elevators.get(id) as Elevator
+
+
+## Todos los ascensores, ordenados por id.
+func get_elevators() -> Array[Elevator]:
+	var result: Array[Elevator] = []
+	var ids: Array = _elevators.keys()
+	ids.sort()
+	for id: int in ids:
+		result.append(_elevators[id] as Elevator)
+	return result
+
+
+## Añade un ascensor (con `id` 0 recibe uno nuevo). Devuelve null si alguna de sus plantas no existe,
+## la celda está fuera del mapa o ya tiene un hueco. Solo valida eso: las reglas de juego son de
+## BuildCommands (ElevatorPlacement).
+func add_elevator(type: ElevatorType, cell: Vector2i, rotation: int, min_level: int, max_level: int,
+		id: int = 0) -> Elevator:
+	var added: Array[Elevator] = reshape_elevators([], [Elevator.new(id, type, cell, rotation, min_level, max_level)])
+	return added[0] if not added.is_empty() else null
+
+
+## Quita un ascensor. Devuelve false si no existe.
+func remove_elevator(id: int) -> bool:
+	if not _elevators.has(id):
+		return false
+	reshape_elevators([id], [])
+	return true
+
+
+## Sustituye de una vez unos ascensores por otros (ampliar, unir, recortar o partir): quita los de
+## `old_ids` y añade `new_ones` (los de id 0 reciben uno nuevo; los demás conservan el suyo). Si alguno
+## nuevo no cabe (planta inexistente, fuera del mapa, hueco ocupado), no cambia nada y devuelve una
+## lista vacía. Emite `shaft_changed` solo de las celdas que ganan o pierden hueco y `elevator_changed`
+## de cada id afectado.
+func reshape_elevators(old_ids: Array[int], new_ones: Array[Elevator]) -> Array[Elevator]:
+	var removed: Dictionary = {} # Vector3i -> true
+	var old_ones: Array[Elevator] = []
+	for id: int in old_ids:
+		var old: Elevator = _elevators.get(id) as Elevator
+		if old != null:
+			old_ones.append(old)
+			for key: Vector3i in _shaft_keys(old):
+				removed[key] = true
+	var added: Dictionary = {}
+	for elevator: Elevator in new_ones:
+		if elevator.type == null or not in_bounds(elevator.cell):
+			return [] as Array[Elevator]
+		for key: Vector3i in _shaft_keys(elevator):
+			if not has_level(key.z) or added.has(key) or (_shafts.has(key) and not removed.has(key)):
+				return [] as Array[Elevator]
+			added[key] = true
+	for old: Elevator in old_ones:
+		_elevators.erase(old.id)
+		for key: Vector3i in _shaft_keys(old):
+			_shafts.erase(key)
+	var result: Array[Elevator] = []
+	var touched: Dictionary = {}
+	for old: Elevator in old_ones:
+		touched[old.id] = true
+	for elevator: Elevator in new_ones:
+		var placed: Elevator = elevator
+		if elevator.id == 0:
+			placed = Elevator.new(next_elevator_id, elevator.type, elevator.cell, elevator.rotation,
+					elevator.min_level, elevator.max_level)
+		next_elevator_id = maxi(next_elevator_id, placed.id + 1)
+		_elevators[placed.id] = placed
+		for key: Vector3i in _shaft_keys(placed):
+			_shafts[key] = placed.id
+		touched[placed.id] = true
+		result.append(placed)
+	revision += 1
+	var changed: Array = []
+	for key: Vector3i in removed.keys():
+		if not added.has(key):
+			changed.append(key)
+	for key: Vector3i in added.keys():
+		if not removed.has(key):
+			changed.append(key)
+	changed.sort_custom(func(a: Vector3i, b: Vector3i) -> bool: return [a.z, a.y, a.x] < [b.z, b.y, b.x])
+	for key: Vector3i in changed:
+		shaft_changed.emit(Vector2i(key.x, key.y), key.z)
+	var ids: Array = touched.keys()
+	ids.sort()
+	for id: int in ids:
+		elevator_changed.emit(id)
+	return result
+
+
+static func _shaft_keys(elevator: Elevator) -> Array[Vector3i]:
+	var keys: Array[Vector3i] = []
+	for level: int in elevator.levels():
+		keys.append(Vector3i(elevator.cell.x, elevator.cell.y, level))
+	return keys
 
 
 ## Las capas que ocupa un mueble: la suya y, una escalera, también la de encima (con la misma huella).

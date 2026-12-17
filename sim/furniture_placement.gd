@@ -7,7 +7,8 @@ extends RefCounted
 ##  3. Cada punto de uso y el del empleado tiene suelo, no está bajo un mueble que bloquee y no hay
 ##     pared ni puerta entre él y la celda de la huella con la que linda.
 ##  4. Si el mueble bloquea, no tapa un punto de uso o de empleado de otro mueble ya colocado (ni la
-##     salida de una escalera que llega a esa planta).
+##     salida de una escalera que llega a esa planta, ni el rellano de un ascensor). No va en el hueco
+##     de un ascensor (regla 1: ocupado).
 ##  5. Una escalera necesita la planta de encima; allí su huella tiene suelo y está libre, su salida
 ##     tiene suelo, no está bajo un mueble que bloquee ni la separa pared ni puerta de la huella, y la
 ##     huella no tapa ningún punto de uso de esa planta.
@@ -32,7 +33,7 @@ static func check(grid: GridMap2D, piles: PiecePiles, type: FurnitureType, origi
 			return Problem.OUT_OF_BOUNDS
 		if grid.get_floor_type(cell, level) == CellTypes.FloorType.NONE:
 			return Problem.NO_FLOOR
-		if grid.get_furniture_at(cell, level) != null:
+		if grid.get_furniture_at(cell, level) != null or grid.get_elevator_at(cell, level) != null:
 			return Problem.OCCUPIED
 		if piles != null and piles.count_at(cell, level) > 0:
 			return Problem.PILE
@@ -73,7 +74,7 @@ static func _check_upper(grid: GridMap2D, piles: PiecePiles, type: FurnitureType
 	for cell: Vector2i in footprint:
 		if grid.get_floor_type(cell, upper) == CellTypes.FloorType.NONE:
 			return Problem.NO_UPPER_FLOOR
-		if grid.get_furniture_at(cell, upper) != null:
+		if grid.get_furniture_at(cell, upper) != null or grid.get_elevator_at(cell, upper) != null:
 			return Problem.OCCUPIED
 		if piles != null and piles.count_at(cell, upper) > 0:
 			return Problem.PILE
@@ -92,8 +93,8 @@ static func _check_upper(grid: GridMap2D, piles: PiecePiles, type: FurnitureType
 	return Problem.NONE
 
 
-## true si alguna celda de `footprint` es un punto de uso o de empleado de un mueble de ese nivel, o la
-## salida de una escalera que llega a él.
+## true si alguna celda de `footprint` es un punto de uso o de empleado de un mueble de ese nivel, la
+## salida de una escalera que llega a él o el rellano de un ascensor que lo sirve.
 static func _covers_spot(grid: GridMap2D, footprint: Array[Vector2i], level: int) -> bool:
 	for item: PlacedFurniture in grid.get_furniture_list(level):
 		for cell: Vector2i in footprint:
@@ -101,5 +102,8 @@ static func _covers_spot(grid: GridMap2D, footprint: Array[Vector2i], level: int
 				return true
 	for stairs: PlacedFurniture in grid.get_upper_parts(level):
 		if footprint.has(stairs.exit_cell()):
+			return true
+	for elevator: Elevator in grid.get_elevators():
+		if elevator.serves(level) and footprint.has(elevator.landing_cell()):
 			return true
 	return false

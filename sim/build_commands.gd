@@ -23,6 +23,10 @@ signal funds_insufficient(required_balance: int, balance: int)
 var pile_sink: PiecePiles = null
 ## Los montones del mapa (los pone GameState siempre): un mueble no se coloca sobre un montón.
 var piles: PiecePiles = null
+## Único punto que decide si un modelo de ascensor está desbloqueado: `Callable(required_stars: int)
+## -> bool`. Vacío = todos desbloqueados (hoy nadie lo conecta; al juntar con la progresión del hotel
+## se conectará a las estrellas). Lo ya construido no se toca.
+var elevator_unlocked: Callable
 
 var _grid: GridMap2D
 var _rules: EconomyRules
@@ -95,6 +99,118 @@ func remove_furniture(id: int) -> bool:
 ## El motivo por el que no se puede colocar (NONE si se puede).
 func placement_problem(type: FurnitureType, origin: Vector2i, rotation: int, level: int) -> FurniturePlacement.Problem:
 	return FurniturePlacement.check(_grid, piles, type, origin, rotation, level)
+
+
+# --- Ascensores -------------------------------------------------------------------------------
+
+## Construye una planta de ascensor del modelo `type_id` en `cell`: amplía el ascensor del mismo modelo
+## y giro que haya justo encima o debajo (o une los dos) o, si no, crea uno nuevo de una planta.
+func place_elevator(type_id: StringName, cell: Vector2i, rotation: int, level: int) -> bool:
+	var type: ElevatorType = _grid.elevator_types.get_type(type_id)
+	if type == null:
+		return false
+	return execute(plan_place_elevator(type, cell, rotation, level)) > 0
+
+
+## Quita la planta `level` del ascensor cuyo hueco está en `cell` (en un extremo lo recorta; en medio
+## lo parte en dos). Se vende siempre: un ascensor no va al almacén.
+func remove_elevator_at(cell: Vector2i, level: int) -> bool:
+	return execute(plan_remove_elevator(cell, level)) > 0
+
+
+## El motivo por el que no se puede construir ahí una planta de ese modelo (NONE si se puede).
+func elevator_problem(type: ElevatorType, cell: Vector2i, rotation: int, level: int) -> ElevatorPlacement.Problem:
+	return ElevatorPlacement.check(_grid, piles, type, cell, rotation, level, is_elevator_unlocked(type))
+
+
+## true si el modelo está desbloqueado (ver `elevator_unlocked`).
+func is_elevator_unlocked(type: ElevatorType) -> bool:
+	return elevator_unlocked.is_null() or bool(elevator_unlocked.call(type.required_stars))
+
+
+func plan_place_elevator(type: ElevatorType, cell: Vector2i, rotation: int, level: int) -> Array[BuildOp]:
+	if elevator_problem(type, cell, rotation, level) != ElevatorPlacement.Problem.NONE:
+		return []
+	var op := _elevator_op(cell, level)
+	op.elevator_type = type
+	op.elevator_rotation = posmod(rotation, 4)
+	op.extra_cost = 0 if _rules.furniture_free else type.price_per_level
+	return _single(op)
+
+
+func plan_remove_elevator(cell: Vector2i, level: int) -> Array[BuildOp]:
+	return _single(_elevator_removal_op(cell, level))
+
+
+func _elevator_op(cell: Vector2i, level: int) -> BuildOp:
+	var op := BuildOp.new()
+	op.level = level
+	op.is_floor = false
+	op.is_elevator = true
+	op.cell = cell
+	op.extra_label = "ascensor"
+	return op
+
+
+func _elevator_removal_op(cell: Vector2i, level: int) -> BuildOp:
+	var elevator: Elevator = _grid.get_elevator_at(cell, level)
+	if elevator == null:
+		return null
+	var op := _elevator_op(cell, level)
+	op.removes_elevator = true
+	op.elevator_type = elevator.type
+	op.elevator_rotation = elevator.rotation
+	if not _rules.furniture_free:
+		op.extra_income = _rules.sale_value_of_price(elevator.type.price_per_level, _pieces.elevator_condition(cell, level))
+	return op
+
+
+## Aplica una op de ascensor al mapa: ampliar, unir, recortar o partir conservando los ids (el de
+## abajo manda al unir; al partir, la parte de abajo conserva el id).
+func _apply_elevator(op: BuildOp) -> bool:
+	var cell: Vector2i = op.cell
+	var level: int = op.level
+	if op.removes_elevator:
+		var current: Elevator = _grid.get_elevator_at(cell, level)
+		if current == null:
+			return false
+		var parts: Array[Elevator] = []
+		if level > current.min_level:
+			parts.append(Elevator.new(current.id, current.type, cell, current.rotation, current.min_level, level - 1))
+		if level < current.max_level:
+			var upper_id: int = 0 if level > current.min_level else current.id
+			parts.append(Elevator.new(upper_id, current.type, cell, current.rotation, level + 1, current.max_level))
+		var old: Array[int] = [current.id]
+		return not _grid.reshape_elevators(old, parts).is_empty() or parts.is_empty()
+	var below: Elevator = _matching_elevator(op, level - 1, true)
+	var above: Elevator = _matching_elevator(op, level + 1, false)
+	var old_ids: Array[int] = []
+	var low: int = level
+	var high: int = level
+	var id: int = 0
+	if above != null:
+		old_ids.append(above.id)
+		high = above.max_level
+		id = above.id
+	if below != null:
+		old_ids.append(below.id)
+		low = below.min_level
+		id = below.id
+	var merged := Elevator.new(id, op.elevator_type, cell, op.elevator_rotation, low, high)
+	return not _grid.reshape_elevators(old_ids, [merged] as Array[Elevator]).is_empty()
+
+
+## El ascensor del mismo modelo y giro que acaba justo en `level` (por arriba si `ends_at_top`, por
+## abajo si no) en la celda de la op, o null.
+func _matching_elevator(op: BuildOp, level: int, ends_at_top: bool) -> Elevator:
+	var other: Elevator = _grid.get_elevator_at(op.cell, level)
+	if other == null or other.type != op.elevator_type or other.rotation != op.elevator_rotation:
+		return null
+	if ends_at_top and other.max_level != level:
+		return null
+	if not ends_at_top and other.min_level != level:
+		return null
+	return other
 
 
 # --- Comandos de forma (rectángulos) ----------------------------------------------------
@@ -398,6 +514,9 @@ func _with_dependents(cells: Array[Vector2i], floor_ops: Array[BuildOp], level: 
 		if item != null and not seen.has(item.id):
 			seen[item.id] = true
 			_append(ops, _furniture_removal_op(item))
+		# Un hueco de ascensor pierde esta planta.
+		if _grid.get_elevator_at(cell, level) != null:
+			_append(ops, _elevator_removal_op(cell, level))
 		# Una escalera que sale en esta celda se queda sin salida.
 		var stairs: PlacedFurniture = _grid.get_stairs_exiting_at(cell, level)
 		if stairs != null and not seen.has(stairs.id):
@@ -502,6 +621,8 @@ static func _cell_key(cell: Vector2i, level: int) -> Vector3i:
 
 
 func _apply_to_grid(op: BuildOp) -> bool:
+	if op.is_elevator:
+		return _apply_elevator(op)
 	if op.is_furniture:
 		if op.furniture_id > 0:
 			return _grid.remove_furniture(op.furniture_id)

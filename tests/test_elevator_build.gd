@@ -174,7 +174,9 @@ func test_furniture_cannot_cover_a_landing() -> void:
 
 
 func test_daily_upkeep_counts_elevators() -> void:
-	var state := _tower(EconomyRules.new())
+	var rules := EconomyRules.new()
+	rules.start_money = 100000
+	var state := _tower(rules)
 	var before: int = state.economy.daily_upkeep()
 	for level in range(0, 3):
 		state.build.place_elevator(&"basic", CELL, 0, level)

@@ -17,6 +17,8 @@ var pieces: PlacedPieces
 var room_types: RoomTypeCatalog
 var rooms: RoomRegistry
 var agents: AgentRegistry
+## Las cabinas de los ascensores (quién espera, quién va dentro y dónde están).
+var elevators: ElevatorSystem
 var wander: WanderBehavior
 var entrances: EntrancePoints
 var guests: GuestRegistry
@@ -63,6 +65,9 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	room_types.check_furniture(furniture)
 	rooms = RoomRegistry.new(grid, room_types)
 	agents = AgentRegistry.new(grid)
+	elevators = ElevatorSystem.new(grid, agents)
+	agents.ride_requested = elevators.request
+	agents.ride_cancelled = elevators.cancel
 	wander = WanderBehavior.new(grid, agents)
 	entrances = EntrancePoints.new(grid)
 	guest_rules = p_guest_rules if p_guest_rules != null else GuestRules.disabled()
@@ -129,5 +134,6 @@ func tick(real_delta: float) -> void:
 	guests.tick(game_minutes)
 	wander.tick(game_minutes)
 	agents.tick(game_minutes)
+	elevators.tick(game_minutes)
 	rooms.refresh()
 	economy.update()

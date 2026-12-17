@@ -120,3 +120,29 @@ func test_max_expansions_grow_with_levels() -> void:
 	for level in range(1, 6):
 		state.grid.add_level(level)
 	assert_eq(Pathfinder.max_expansions_for(state.grid), 32 * 32 * 6)
+
+
+## La caché de pasos de cada planta (lo que usa el buscador) dice lo mismo que las reglas de siempre.
+func test_step_data_matches_the_movement_rules() -> void:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = 99
+	var steps: Array[Vector2i] = []
+	steps.append_array(Pathfinder.ORTHOGONAL_STEPS)
+	steps.append_array(Pathfinder.DIAGONAL_STEPS)
+	for map_index in range(6):
+		var state: GameState = GridTestHelpers.random_state(rng, Vector2i(10, 9))
+		state.build.place_furniture(&"wardrobe", Vector2i(rng.randi_range(0, 9), rng.randi_range(0, 8)), 0, 0)
+		var data: GridMap2D.StepData = state.grid.step_data(0)
+		for y in range(9):
+			for x in range(10):
+				var cell := Vector2i(x, y)
+				var index: int = y * 10 + x
+				for bit in range(8):
+					var expected: bool = Pathfinder.is_step_legal(state.grid, 0, cell, cell + steps[bit])
+					assert_eq((data.masks[index] >> bit) & 1 == 1, expected, "mapa %d, %s, paso %s" % [map_index, str(cell), str(steps[bit])])
+				assert_near(data.costs[index], state.grid.get_walk_cost(cell, 0))
+	var grid := GameState.new(Vector2i(4, 4)).grid
+	var first: GridMap2D.StepData = grid.step_data(0)
+	assert_true(grid.step_data(0) == first, "se guarda mientras no cambie el mapa")
+	grid.set_floor_type(Vector2i(1, 1), 0, CellTypes.FloorType.BASIC)
+	assert_true(grid.step_data(0) != first, "y se rehace al cambiar")

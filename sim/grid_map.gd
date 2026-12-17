@@ -51,6 +51,18 @@ var _shafts: Dictionary = {} # Vector3i (x, y, nivel) -> id del ascensor
 var _links: Dictionary = {} # Vector3i -> Array[FloorLink]
 var _links_revision: int = -1
 var _no_links: Array[FloorLink] = []
+# Pasos y costes de cada nivel calculados para `_steps_revision` (caché del buscador de rutas).
+var _steps: Dictionary = {} # nivel -> StepData
+var _steps_revision: int = -1
+
+
+## Lo que el buscador de rutas necesita de un nivel, calculado de una vez: para cada celda (índice
+## y × ancho + x), qué pasos se pueden dar desde ella (`masks`: bits 0..3 en el orden de
+## Pathfinder.ORTHOGONAL_STEPS y 4..7 en el de DIAGONAL_STEPS, con las mismas reglas que
+## Pathfinder.is_step_legal) y su coste de pisarla (`costs`, el de get_walk_cost).
+class StepData extends RefCounted:
+	var masks: PackedByteArray
+	var costs: PackedFloat64Array
 
 
 ## El nivel 0 siempre existe.
@@ -269,6 +281,80 @@ func remove_furniture(id: int) -> bool:
 	revision += 1
 	furniture_changed.emit(item, item.level)
 	return true
+
+
+# --- Caché de pasos -----------------------------------------------------------------------------
+
+## Los pasos y costes del nivel (ver StepData). Se calculan una vez por revisión del mapa; no
+## modificar lo devuelto.
+func step_data(level: int) -> StepData:
+	if _steps_revision != revision:
+		_steps.clear()
+		_steps_revision = revision
+	var data: StepData = _steps.get(level) as StepData
+	if data == null:
+		data = _compute_steps(level)
+		_steps[level] = data
+	return data
+
+
+func _compute_steps(level: int) -> StepData:
+	var data := StepData.new()
+	var count: int = size.x * size.y
+	data.masks.resize(count)
+	data.costs.resize(count)
+	if not has_level(level):
+		data.costs.fill(1.0)
+		return data
+	var layer: LevelLayer = _layer(level)
+	var edges_x: PackedByteArray = layer.edges_x_bytes()
+	var edges_y: PackedByteArray = layer.edges_y_bytes()
+	var wall: int = CellTypes.EdgeType.WALL
+	# Qué celdas se pisan y cuánto cuestan: se pregunta a is_walkable y get_walk_cost (las únicas que lo
+	# deciden), una vez por celda.
+	var walk := PackedByteArray()
+	walk.resize(count)
+	for y in range(size.y):
+		for x in range(size.x):
+			var cell := Vector2i(x, y)
+			walk[y * size.x + x] = 1 if is_walkable(cell, level) else 0
+			data.costs[y * size.x + x] = get_walk_cost(cell, level)
+	# Pasos ortogonales: arriba (y−1), abajo (y+1), izquierda (x−1), derecha (x+1); las paredes de cada
+	# lado están en la arista norte u oeste de la celda o de su vecina.
+	var row: int = size.x + 1
+	var ortho := PackedByteArray()
+	ortho.resize(count)
+	for y in range(size.y):
+		for x in range(size.x):
+			var bits: int = 0
+			if y > 0 and walk[(y - 1) * size.x + x] == 1 and edges_x[y * row + x] != wall:
+				bits |= 1
+			if y < size.y - 1 and walk[(y + 1) * size.x + x] == 1 and edges_x[(y + 1) * row + x] != wall:
+				bits |= 2
+			if x > 0 and walk[y * size.x + x - 1] == 1 and edges_y[y * row + x] != wall:
+				bits |= 4
+			if x < size.x - 1 and walk[y * size.x + x + 1] == 1 and edges_y[y * row + x + 1] != wall:
+				bits |= 8
+			ortho[y * size.x + x] = bits
+	# Diagonales: los dos pasos ortogonales desde la celda y los dos desde las celdas de los lados.
+	for y in range(size.y):
+		for x in range(size.x):
+			var i: int = y * size.x + x
+			var bits: int = ortho[i]
+			# (1, 1): derecha y abajo; desde la de la derecha, abajo; desde la de abajo, derecha.
+			if bits & 8 and bits & 2 and ortho[i + 1] & 2 and ortho[i + size.x] & 8:
+				bits |= 16
+			# (1, −1): derecha y arriba.
+			if bits & 8 and bits & 1 and ortho[i + 1] & 1 and ortho[i - size.x] & 8:
+				bits |= 32
+			# (−1, 1): izquierda y abajo.
+			if bits & 4 and bits & 2 and ortho[i - 1] & 2 and ortho[i + size.x] & 4:
+				bits |= 64
+			# (−1, −1): izquierda y arriba.
+			if bits & 4 and bits & 1 and ortho[i - 1] & 1 and ortho[i - size.x] & 4:
+				bits |= 128
+			data.masks[i] = bits
+	return data
 
 
 # --- Enlaces entre plantas -------------------------------------------------------------------------

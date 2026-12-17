@@ -25,6 +25,11 @@ const STAIRS_LENGTH: float = 3.0
 const DIAGONAL_COST: float = 1.41421356
 const ORTHOGONAL_STEPS: Array[Vector2i] = [Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT]
 const DIAGONAL_STEPS: Array[Vector2i] = [Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1)]
+## Los ocho, en el orden de los bits de GridMap2D.StepData.
+const ALL_STEPS: Array[Vector2i] = [
+	Vector2i.UP, Vector2i.DOWN, Vector2i.LEFT, Vector2i.RIGHT,
+	Vector2i(1, 1), Vector2i(1, -1), Vector2i(-1, 1), Vector2i(-1, -1),
+]
 
 
 ## Ruta de `from` a `to`, ambas incluidas (si son la misma celda, solo esa). Devuelve un array
@@ -98,6 +103,7 @@ static func _search(grid: GridMap2D, from: Vector3i, to: Vector3i, profile: Trav
 	open.push(from, _heuristic(Vector2i(from.x, from.y), to_cell))
 
 	var expansions: int = 0
+	var width: int = grid.size.x
 	while not open.is_empty():
 		var current: Vector3i = open.pop()
 		if closed.has(current):
@@ -111,12 +117,14 @@ static func _search(grid: GridMap2D, from: Vector3i, to: Vector3i, profile: Trav
 		var current_cost: float = best_cost[current]
 		var level: int = current.z
 		var cell := Vector2i(current.x, current.y)
-		for step: Vector2i in ORTHOGONAL_STEPS:
-			if can_step(grid, level, cell, step):
-				_relax(grid, current, _node(cell + step, level), 1.0, current_cost, to_cell, open, best_cost, came_from, closed)
-		for step: Vector2i in DIAGONAL_STEPS:
-			if _diagonal_is_open(grid, level, cell, step):
-				_relax(grid, current, _node(cell + step, level), DIAGONAL_COST, current_cost, to_cell, open, best_cost, came_from, closed)
+		var data: GridMap2D.StepData = grid.step_data(level)
+		var mask: int = data.masks[cell.y * width + cell.x]
+		for bit in range(8):
+			if mask & (1 << bit):
+				var next: Vector2i = cell + ALL_STEPS[bit]
+				var length: float = 1.0 if bit < 4 else DIAGONAL_COST
+				_relax(current, Vector3i(next.x, next.y, level), length * maxf(1.0, data.costs[next.y * width + next.x]),
+						current_cost, to_cell, open, best_cost, came_from, closed)
 		if use_links:
 			for link: FloorLink in grid.get_links(cell, level):
 				var cost: float = link_cost(link, profile)
@@ -150,6 +158,7 @@ static func _all_costs(grid: GridMap2D, from: Vector3i, profile: TravelProfile, 
 	var best_cost: Dictionary = {from: 0.0}
 	var open := MinHeap.new()
 	open.push(from, 0.0)
+	var width: int = grid.size.x
 	while not open.is_empty():
 		var current: Vector3i = open.pop()
 		if costs.has(current):
@@ -158,12 +167,14 @@ static func _all_costs(grid: GridMap2D, from: Vector3i, profile: TravelProfile, 
 		costs[current] = current_cost
 		var level: int = current.z
 		var cell := Vector2i(current.x, current.y)
-		for step: Vector2i in ORTHOGONAL_STEPS:
-			if can_step(grid, level, cell, step):
-				_relax_cost(grid, _node(cell + step, level), 1.0, current_cost, max_cost, open, best_cost, costs)
-		for step: Vector2i in DIAGONAL_STEPS:
-			if _diagonal_is_open(grid, level, cell, step):
-				_relax_cost(grid, _node(cell + step, level), DIAGONAL_COST, current_cost, max_cost, open, best_cost, costs)
+		var data: GridMap2D.StepData = grid.step_data(level)
+		var mask: int = data.masks[cell.y * width + cell.x]
+		for bit in range(8):
+			if mask & (1 << bit):
+				var next: Vector2i = cell + ALL_STEPS[bit]
+				var length: float = 1.0 if bit < 4 else DIAGONAL_COST
+				_relax_cost(Vector3i(next.x, next.y, level), length * maxf(1.0, data.costs[next.y * width + next.x]),
+						current_cost, max_cost, open, best_cost, costs)
 		if use_links:
 			for link: FloorLink in grid.get_links(cell, level):
 				var cost: float = link_cost(link, profile)
@@ -177,15 +188,12 @@ static func _all_costs(grid: GridMap2D, from: Vector3i, profile: TravelProfile, 
 	return costs
 
 
-static func _node(cell: Vector2i, level: int) -> Vector3i:
-	return Vector3i(cell.x, cell.y, level)
-
-
-static func _relax_cost(grid: GridMap2D, next: Vector3i, length: float, current_cost: float, max_cost: float,
+## Registra el paso a `next` con su coste (longitud × coste de la celda) si mejora lo conocido.
+static func _relax_cost(next: Vector3i, step_cost: float, current_cost: float, max_cost: float,
 		open: MinHeap, best_cost: Dictionary, done: Dictionary) -> void:
 	if done.has(next):
 		return
-	var new_cost: float = current_cost + length * maxf(1.0, grid.get_walk_cost(Vector2i(next.x, next.y), next.z))
+	var new_cost: float = current_cost + step_cost
 	if new_cost > max_cost:
 		return
 	if best_cost.has(next) and new_cost >= float(best_cost[next]):
@@ -241,15 +249,13 @@ static func _diagonal_is_open(grid: GridMap2D, level: int, from: Vector2i, step:
 			and can_step(grid, level, from + vertical, horizontal)
 
 
-## Registra el paso `current -> next` (contiguo, en la misma planta) si mejora lo conocido. El llamador
-## ya comprobó que el paso es válido (ortogonal o diagonal).
-static func _relax(grid: GridMap2D, current: Vector3i, next: Vector3i, length: float, current_cost: float,
+## Registra el paso `current -> next` (contiguo, en la misma planta; `step_cost` = longitud × coste de
+## la celda) si mejora lo conocido. El llamador ya comprobó que el paso es válido.
+static func _relax(current: Vector3i, next: Vector3i, step_cost: float, current_cost: float,
 		to: Vector2i, open: MinHeap, best_cost: Dictionary, came_from: Dictionary, closed: Dictionary) -> void:
 	if closed.has(next):
 		return
-	var next_cell := Vector2i(next.x, next.y)
-	var new_cost: float = current_cost + length * maxf(1.0, grid.get_walk_cost(next_cell, next.z))
-	_improve(current, next, new_cost, to, open, best_cost, came_from)
+	_improve(current, next, current_cost + step_cost, to, open, best_cost, came_from)
 
 
 ## Registra el enlace `current -> next` (a otra planta) con su coste si mejora lo conocido.

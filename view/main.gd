@@ -99,7 +99,8 @@ func _build() -> void:
 	toolbar = BuildToolbar.new()
 	toolbar.position = Vector2(HUD_MARGIN, HUD_MARGIN)
 	hud.add_child(toolbar)
-	toolbar.setup(build_controller, state.room_types, state.furniture)
+	toolbar.setup(build_controller, state.room_types, state.furniture, state.grid.elevator_types,
+			state.build.is_elevator_unlocked)
 
 	room_info_panel = RoomInfoPanel.new()
 	hud.add_child(room_info_panel)
@@ -334,10 +335,14 @@ func _sync_level_layers() -> void:
 
 func _refresh_hovered_room() -> void:
 	var room: Room = null
+	var elevator_text: String = ""
 	if cursor.is_hovering:
 		room = state.rooms.get_room_at(cursor.hover_cell, level_stack.current_level)
+		var elevator: Elevator = state.grid.get_elevator_at(cursor.hover_cell, level_stack.current_level)
+		if elevator != null:
+			elevator_text = ElevatorTexts.describe(elevator, state.elevators)
 	room_overlay.set_hovered_room(room)
-	room_info_panel.show_room(room)
+	room_info_panel.show_room(room, elevator_text)
 
 
 ## Atajos: Espacio pausa/reanuda el reloj; 1, 2 y 3 eligen la velocidad; C cambia el modo de

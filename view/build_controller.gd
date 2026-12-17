@@ -12,9 +12,12 @@ extends Node
 ## la celda está libre; clic derecho lo manda a la celda pulsada y Supr lo elimina.
 ## La herramienta Muebles coloca el mueble elegido con clic izquierdo (la celda bajo el cursor es su
 ## origen), quita el mueble bajo el cursor con clic derecho y gira con R.
+## La herramienta Ascensores construye una planta del modelo elegido en la planta que se ve (amplía el
+## de encima o debajo si es del mismo modelo y giro), quita con clic derecho esa planta del ascensor
+## bajo el cursor y gira la puerta con R.
 ## Esc cancela el arrastre en curso o, si no hay, deselecciona la herramienta.
 
-enum Tool { NONE, FLOOR, WALL, DOOR, ROOM, TYPE, AGENT, FURNITURE }
+enum Tool { NONE, FLOOR, WALL, DOOR, ROOM, TYPE, AGENT, FURNITURE, ELEVATOR }
 
 signal tool_changed(new_tool: Tool)
 ## Se eligió otro tipo de habitación para la herramienta Tipo.
@@ -23,6 +26,8 @@ signal room_type_selected(type_id: StringName)
 signal agent_selected(agent_id: int)
 ## Se eligió otro mueble para la herramienta Muebles.
 signal furniture_selected(type_id: StringName)
+## Se eligió otro modelo para la herramienta Ascensores.
+signal elevator_selected(type_id: StringName)
 
 var current_tool: Tool = Tool.NONE
 ## Tipo que asigna la herramienta Tipo.
@@ -32,6 +37,9 @@ var selected_agent_id: int = 0
 ## Mueble que coloca la herramienta Muebles y su giro (cuartos de vuelta, 0..3).
 var selected_furniture_id: StringName = &""
 var furniture_rotation: int = 0
+## Modelo de ascensor que construye la herramienta Ascensores y hacia dónde da su puerta (0..3).
+var selected_elevator_id: StringName = &""
+var elevator_rotation: int = 0
 
 var _state: GameState
 var _cursor: CellCursor
@@ -122,6 +130,25 @@ func select_furniture(type_id: StringName) -> void:
 		furniture_selected.emit(type_id)
 
 
+## Activa la herramienta Ascensores con el modelo indicado.
+func select_elevator(type_id: StringName) -> void:
+	var changed: bool = type_id != selected_elevator_id
+	selected_elevator_id = type_id
+	if current_tool == Tool.ELEVATOR:
+		_refresh_furniture_preview()
+		if changed:
+			elevator_selected.emit(type_id)
+	else:
+		set_tool(Tool.ELEVATOR)
+		elevator_selected.emit(type_id)
+
+
+## Gira la puerta del ascensor un cuarto de vuelta.
+func rotate_elevator() -> void:
+	elevator_rotation = (elevator_rotation + 1) % 4
+	_refresh_furniture_preview()
+
+
 ## Gira el mueble un cuarto de vuelta (solo con la herramienta Muebles).
 func rotate_furniture() -> void:
 	furniture_rotation = (furniture_rotation + 1) % 4
@@ -156,8 +183,12 @@ func _unhandled_input(event: InputEvent) -> void:
 			set_tool(Tool.NONE)
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and (event as InputEventKey).pressed and not (event as InputEventKey).echo \
-			and (event as InputEventKey).keycode == KEY_R and current_tool == Tool.FURNITURE:
-		rotate_furniture()
+			and (event as InputEventKey).keycode == KEY_R \
+			and (current_tool == Tool.FURNITURE or current_tool == Tool.ELEVATOR):
+		if current_tool == Tool.FURNITURE:
+			rotate_furniture()
+		else:
+			rotate_elevator()
 		get_viewport().set_input_as_handled()
 	elif event is InputEventKey and (event as InputEventKey).pressed and (event as InputEventKey).keycode == KEY_DELETE:
 		if current_tool == Tool.AGENT and selected_agent_id != 0 and not _state.staff.is_staff_agent(selected_agent_id):
@@ -260,6 +291,14 @@ func _apply_brush() -> void:
 			elif selected_furniture_id != &"":
 				_state.build.place_furniture(selected_furniture_id, _cursor.hover_cell, furniture_rotation, _level)
 			_refresh_furniture_preview()
+		Tool.ELEVATOR:
+			if not _stroke_fresh or not _cursor.is_hovering:
+				return
+			if removing:
+				_state.build.remove_elevator_at(_cursor.hover_cell, _level)
+			elif selected_elevator_id != &"":
+				_state.build.place_elevator(selected_elevator_id, _cursor.hover_cell, elevator_rotation, _level)
+			_refresh_furniture_preview()
 		Tool.AGENT:
 			if not _stroke_fresh or not _cursor.is_hovering:
 				return
@@ -267,7 +306,7 @@ func _apply_brush() -> void:
 				# Clic derecho: enviar al agente seleccionado a esta celda.
 				# El personal lo mueve su registro, no el jugador.
 				if selected_agent_id != 0 and not _state.staff.is_staff_agent(selected_agent_id):
-					_state.agents.set_destination(selected_agent_id, _cursor.hover_cell)
+					_state.agents.set_destination(selected_agent_id, _cursor.hover_cell, _level)
 			else:
 				# Clic izquierdo: seleccionar al agente de la celda o, si no hay, crear uno.
 				var agent: Agent = _state.agents.get_agent_at(_cursor.hover_cell, _level)
@@ -316,9 +355,12 @@ func _update_preview() -> void:
 	_preview.show_shape(rect, kind, removing, MoneyTexts.quote_text(quote), quote.affordable)
 
 
-## Vista previa del mueble elegido bajo el cursor: coste si se puede colocar, motivo si no.
+## Vista previa del mueble (o del ascensor) elegido bajo el cursor: coste si se puede, motivo si no.
 func _refresh_furniture_preview() -> void:
 	if _furniture_preview == null:
+		return
+	if current_tool == Tool.ELEVATOR:
+		_refresh_elevator_preview()
 		return
 	if current_tool != Tool.FURNITURE or not _cursor.is_hovering or selected_furniture_id == &"":
 		_furniture_preview.clear()
@@ -335,6 +377,23 @@ func _refresh_furniture_preview() -> void:
 		return
 	var quote: BuildQuote = _state.build.quote(_state.build.plan_place_furniture(type, origin, furniture_rotation, _level))
 	_furniture_preview.show_furniture(type, origin, furniture_rotation, quote.affordable, MoneyTexts.quote_text(quote))
+
+
+## Vista previa de una planta de ascensor: el hueco y el rellano, con el coste o el motivo.
+func _refresh_elevator_preview() -> void:
+	var type: ElevatorType = _state.grid.elevator_types.get_type(selected_elevator_id)
+	if not _cursor.is_hovering or type == null:
+		_furniture_preview.clear()
+		return
+	var cell: Vector2i = _cursor.hover_cell
+	var landing: Vector2i = Elevator.landing_of(cell, elevator_rotation)
+	var problem: ElevatorPlacement.Problem = _state.build.elevator_problem(type, cell, elevator_rotation, _level)
+	if problem != ElevatorPlacement.Problem.NONE:
+		_furniture_preview.show_cells([cell], [landing], false, ElevatorTexts.problem_text(problem, type),
+				ElevatorLayer.SHAFT_HEIGHT)
+		return
+	var quote: BuildQuote = _state.build.quote(_state.build.plan_place_elevator(type, cell, elevator_rotation, _level))
+	_furniture_preview.show_cells([cell], [landing], quote.affordable, MoneyTexts.quote_text(quote), ElevatorLayer.SHAFT_HEIGHT)
 
 
 ## La arista se resalta con Puerta y con Pared en modo pincel; cuando se va a dibujar un

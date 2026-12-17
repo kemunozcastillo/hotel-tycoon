@@ -50,6 +50,9 @@ func setup(game: HotelGame) -> void:
 	_menu_button.pressed.connect(go_to_main_menu)
 	_main_box.add_child(_menu_button)
 	_main_box.add_child(MenuStyle.label("Lo que no esté guardado se pierde al salir al menú."))
+	var sound_box := SoundSettingsBox.new()
+	_main_box.add_child(sound_box)
+	sound_box.setup(AudioSettings.current())
 
 	_picker = SlotPicker.new()
 	_picker.visible = false

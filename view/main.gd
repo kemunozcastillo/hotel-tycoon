@@ -51,6 +51,8 @@ var current_slot: StringName = SaveGame.MANUAL_SLOT
 ## Estado con el que empezar (lo pone la pantalla de inicio al cargar una partida); null = nueva.
 var initial_state: GameState = null
 var pause_menu: PauseMenu
+## Los sonidos de la partida (los reproduce HotelAudio, que vive aparte, en la raíz).
+var game_audio: GameAudio
 
 
 func _ready() -> void:
@@ -222,6 +224,10 @@ func _build() -> void:
 	pause_menu = PauseMenu.new()
 	add_child(pause_menu)
 	pause_menu.setup(self)
+
+	game_audio = GameAudio.new()
+	add_child(game_audio)
+	game_audio.setup(state, LEVEL, HotelAudio.ensure(get_tree()).play_effect)
 
 
 func _process(delta: float) -> void:

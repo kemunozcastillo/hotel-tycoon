@@ -776,7 +776,8 @@ timeout 1800 "$GODOT" --headless --path . --script res://tests/tools/sim_playthr
 "$GODOT" --path . --script res://tests/art_showcase.gd -- carpeta_de_capturas
 ```
 
-Mientras corre `interaction_check.gd` conviene no mover el ratón sobre su ventana: los eventos
+Mientras corre `interaction_check.gd` conviene no mover el ratón sobre su ventana ni pulsar teclas
+(la ventana toma el foco al abrirse y WASD o las flechas mueven la cámara de verdad): los eventos
 reales se mezclan con los inyectados y pueden dar fallos falsos (si pasa, repetir).
 
 Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCursor` guarda la

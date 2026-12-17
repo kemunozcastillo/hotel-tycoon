@@ -2037,7 +2037,11 @@ func _check_floors() -> void:
 	var body: Vector2 = _screen_of_world(layer.get_view(guest.agent_id).lying_body_point())
 	var body_pixel: Color = root.get_texture().get_image().get_pixelv(Vector2i(body))
 	_save_args(36)
-	_check(_close(body_pixel, AgentView.body_color_of(guest_agent)), "se le ve tumbado en la cama de la planta 1 (%s)" % str(body_pixel))
+	# Si falla, el mensaje dice dónde estaban la cámara y el huésped: un fallo intermitente aquí fue
+	# casi seguro la cámara movida por una tecla real (WASD/flechas) con la ventana de la prueba activa.
+	_check(_close(body_pixel, AgentView.body_color_of(guest_agent)), "se le ve tumbado en la cama de la planta 1 (%s; cámara %s, esperada %s; huésped en %s, planta %d, tumbado %s)" % [
+			str(body_pixel), str(camera.position), str(IsoProjection.grid_to_world(guest_agent.position)),
+			str(guest_agent.position), guest_agent.level, str(layer.get_view(guest.agent_id).is_lying())])
 	_check(agent_panel.get_plain_text().contains("Alojado"), "el panel del huésped: '%s'" % agent_panel.get_plain_text())
 
 	# Limpieza.

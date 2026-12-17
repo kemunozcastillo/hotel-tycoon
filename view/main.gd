@@ -37,6 +37,7 @@ var reputation_button: ReputationButton
 var reputation_panel: ReputationPanel
 var stars_button: StarsButton
 var stars_panel: StarsPanel
+var victory_panel: VictoryPanel
 var staff_button: Button
 var staff_panel: StaffPanel
 var schedule_editor: ScheduleEditor
@@ -119,7 +120,7 @@ func _build() -> void:
 	toolbar = BuildToolbar.new()
 	toolbar.position = Vector2(HUD_MARGIN, HUD_MARGIN)
 	hud.add_child(toolbar)
-	toolbar.setup(build_controller, state.room_types, state.furniture)
+	toolbar.setup(build_controller, state.room_types, state.furniture, state.stars)
 
 	room_info_panel = RoomInfoPanel.new()
 	hud.add_child(room_info_panel)
@@ -197,6 +198,11 @@ func _build() -> void:
 	stars_panel.setup(state.stars, state.furniture, state.room_types, state.staff_rules)
 	stars_panel.set_top_anchor(toolbar)
 	stars_button.pressed.connect(stars_panel.toggle)
+
+	# La pantalla de final, encima de los paneles (se añade después): sale al ganar la última estrella.
+	victory_panel = VictoryPanel.new()
+	hud.add_child(victory_panel)
+	victory_panel.setup(state)
 
 	notice_label = NoticeLabel.new()
 	hud.add_child(notice_label)
@@ -330,6 +336,8 @@ func _on_star_earned(stars: int) -> void:
 	var reward: int = level.reward if level != null else 0
 	notice_label.show_notice(StarTexts.star_earned_notice(stars, StarTexts.unlocked_by(stars, state.furniture),
 			reward, state.stars.max_stars()), STAR_NOTICE_SECONDS)
+	if state.stars.is_complete():
+		victory_panel.open()
 
 
 func _on_agent_selected(agent_id: int) -> void:

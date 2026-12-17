@@ -19,11 +19,18 @@ var _furniture_open: bool = false
 var _keep_row: bool = false
 # Los botones de mueble tienen su propio grupo: así «Muebles» sigue pulsado mientras se elige uno.
 var _furniture_group: ButtonGroup
+## Progreso por estrellas (null = nada bloqueado): un mueble que pide más estrellas de las que tiene
+## el hotel sale desactivado, con las estrellas que pide en vez del precio.
+var _stars: StarProgress = null
+var _furniture: FurnitureCatalog = null
 var _hint: Label
 
 
-func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: FurnitureCatalog = null) -> void:
+func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: FurnitureCatalog = null,
+		stars: StarProgress = null) -> void:
 	_controller = controller
+	_stars = stars
+	_furniture = furniture
 	# Dos filas: los botones y, debajo, la ayuda.
 	var rows := VBoxContainer.new()
 	add_child(rows)
@@ -56,6 +63,9 @@ func setup(controller: BuildController, catalog: RoomTypeCatalog, furniture: Fur
 		rows.add_child(_furniture_row)
 		for type: FurnitureType in furniture.get_types():
 			_add_furniture_button(_furniture_row, _furniture_group, type)
+		_refresh_locks()
+		if stars != null:
+			stars.star_earned.connect(_on_star_earned)
 
 	# Herramienta de desarrollo para crear, seleccionar y mandar agentes.
 	box.add_child(VSeparator.new())
@@ -92,6 +102,28 @@ func _add_furniture_button(parent: Control, group: ButtonGroup, type: FurnitureT
 	button.tooltip_text = "Colocar: %s" % type.display_name
 	button.toggled.connect(_on_furniture_button_toggled.bind(type.id))
 	_furniture_buttons[type.id] = button
+
+
+func _on_star_earned(_stars_now: int) -> void:
+	_refresh_locks()
+
+
+## Desactiva los muebles bloqueados («Sofá ★★★★») y deja los demás con su precio.
+func _refresh_locks() -> void:
+	if _furniture == null:
+		return
+	for type: FurnitureType in _furniture.get_types():
+		var button: Button = _furniture_buttons.get(type.id) as Button
+		if button == null:
+			continue
+		var locked: bool = _stars != null and not _stars.is_unlocked(type.required_stars)
+		button.disabled = locked
+		if locked:
+			button.text = "%s %s" % [type.display_name, FurnitureTexts.stars_text(type.required_stars)]
+			button.tooltip_text = "Se desbloquea con %d estrellas" % type.required_stars
+		else:
+			button.text = FurnitureTexts.button_text(type)
+			button.tooltip_text = "Colocar: %s" % type.display_name
 
 
 ## «Muebles» abre o cierra la fila. Al abrirla no hay mueble elegido; al cerrarla se suelta la herramienta.

@@ -322,3 +322,99 @@ func _on_elevator_changed(elevator_id: int) -> void:
 		cabin.door_minutes_left = 0.0
 		cabin.direction = 0
 	cabin_changed.emit(elevator_id)
+
+
+# --- Guardado -----------------------------------------------------------------------------------
+
+## Cada cabina con su posición, sentido, puertas, pasajeros ([agente, planta de destino]) y llamadas
+## ([agente, planta, destino, orden]), más el contador de orden de las llamadas.
+func serialize() -> Dictionary:
+	var rows: Array = []
+	var ids: Array = _cabins.keys()
+	ids.sort()
+	for id: int in ids:
+		var cabin: ElevatorCabin = _cabins[id]
+		var riders: Array = []
+		for rider: Dictionary in cabin.riders:
+			riders.append([rider["agent_id"], rider["to_level"]])
+		var calls: Array = []
+		for call: Dictionary in cabin.calls:
+			calls.append([call["agent_id"], call["from_level"], call["to_level"], call["order"]])
+		rows.append({
+			"elevator_id": id, "position": SaveReader.float_data(cabin.position), "direction": cabin.direction,
+			"door": SaveReader.float_data(cabin.door_minutes_left), "riders": riders, "calls": calls,
+		})
+	return {"next_order": _next_order, "cabins": rows}
+
+
+## Sustituye las cabinas por las guardadas (el mapa y los agentes ya deben estar restaurados). Es un
+## error un pasajero o una llamada de un agente que no existe, que no está en ese estado
+## (RIDING / WAITING_ELEVATOR) o que está dos veces, una planta que el ascensor no sirve y un agente
+## RIDING o WAITING_ELEVATOR que no está en ninguna cabina. La cabina de un ascensor que ya no existe
+## (su modelo desapareció) se descarta; un ascensor sin cabina guardada la recibe nueva.
+func restore(data: Dictionary, reader: SaveReader) -> void:
+	_cabins.clear()
+	_by_agent.clear()
+	_next_order = reader.read_int(data, "next_order", "ascensores", 1)
+	var rows: Array = reader.read_array(data, "cabins", "ascensores")
+	for i in range(rows.size()):
+		var where: String = "ascensores.cabins[%d]" % i
+		var row: Dictionary = reader.as_dict(rows[i], where)
+		if row.is_empty():
+			continue
+		var id: int = reader.read_int(row, "elevator_id", where, 1)
+		var elevator: Elevator = _grid.get_elevator_by_id(id)
+		if elevator == null or _cabins.has(id):
+			if _cabins.has(id):
+				reader.fail("%s: cabina repetida" % where)
+			continue
+		var cabin := ElevatorCabin.new(id, reader.read_float(row, "position", where, float(elevator.min_level), float(elevator.max_level)))
+		cabin.direction = reader.read_int(row, "direction", where, -1, 1)
+		cabin.door_minutes_left = reader.read_float(row, "door", where, 0.0, 1000.0)
+		for j in range(reader.read_array(row, "riders", where).size()):
+			var raw: Variant = (row["riders"] as Array)[j]
+			var item: String = "%s.riders[%d]" % [where, j]
+			if typeof(raw) != TYPE_ARRAY or (raw as Array).size() != 2:
+				reader.fail("%s: debe ser [agente, planta]" % item)
+				continue
+			var agent_id: int = reader.as_int(raw[0], item + "[0]", 1)
+			var to_level: int = reader.as_int(raw[1], item + "[1]", -64, 64)
+			if _check_agent(agent_id, Agent.State.RIDING, item, reader) and _check_level(elevator, to_level, item, reader):
+				cabin.riders.append({"agent_id": agent_id, "to_level": to_level})
+				_by_agent[agent_id] = id
+		for j in range(reader.read_array(row, "calls", where).size()):
+			var raw: Variant = (row["calls"] as Array)[j]
+			var item: String = "%s.calls[%d]" % [where, j]
+			if typeof(raw) != TYPE_ARRAY or (raw as Array).size() != 4:
+				reader.fail("%s: debe ser [agente, planta, destino, orden]" % item)
+				continue
+			var agent_id: int = reader.as_int(raw[0], item + "[0]", 1)
+			var from_level: int = reader.as_int(raw[1], item + "[1]", -64, 64)
+			var to_level: int = reader.as_int(raw[2], item + "[2]", -64, 64)
+			var order: int = reader.as_int(raw[3], item + "[3]", 0, _next_order - 1)
+			if _check_agent(agent_id, Agent.State.WAITING_ELEVATOR, item, reader) \
+					and _check_level(elevator, from_level, item, reader) and _check_level(elevator, to_level, item, reader):
+				cabin.calls.append({"agent_id": agent_id, "from_level": from_level, "to_level": to_level, "order": order})
+				_by_agent[agent_id] = id
+		_cabins[id] = cabin
+	for elevator: Elevator in _grid.get_elevators():
+		_cabin_for(elevator)
+	for agent: Agent in _agents.get_agents():
+		if (agent.state == Agent.State.RIDING or agent.state == Agent.State.WAITING_ELEVATOR) and not _by_agent.has(agent.id):
+			reader.fail("ascensores: el agente %d está en un ascensor o esperándolo pero no figura en ninguna cabina" % agent.id)
+
+
+func _check_agent(agent_id: int, expected: Agent.State, where: String, reader: SaveReader) -> bool:
+	var agent: Agent = _agents.get_agent(agent_id)
+	if agent == null or agent.state != expected or _by_agent.has(agent_id):
+		reader.fail("%s: el agente %d no existe, no está %s o figura dos veces" % [where, agent_id,
+				"dentro" if expected == Agent.State.RIDING else "esperando"])
+		return false
+	return true
+
+
+func _check_level(elevator: Elevator, level: int, where: String, reader: SaveReader) -> bool:
+	if not elevator.serves(level):
+		reader.fail("%s: el ascensor %d no sirve la planta %d" % [where, elevator.id, level])
+		return false
+	return true

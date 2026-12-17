@@ -628,9 +628,13 @@ func serialize() -> Dictionary:
 	var palette: Array = [str(TerrainCatalog.NONE_ID)]
 	for type: TerrainType in terrain.get_types():
 		palette.append(str(type.id))
+	var elevator_rows: Array = []
+	for elevator: Elevator in get_elevators():
+		elevator_rows.append([elevator.id, str(elevator.type.id), elevator.cell.x, elevator.cell.y,
+				elevator.rotation, elevator.min_level, elevator.max_level])
 	return {
 		"size": SaveReader.vec2i_data(size), "revision": revision, "levels": levels, "terrain_palette": palette,
-		"next_furniture_id": next_furniture_id,
+		"next_furniture_id": next_furniture_id, "elevators": elevator_rows, "next_elevator_id": next_elevator_id,
 	}
 
 
@@ -676,7 +680,48 @@ func restore(data: Dictionary, reader: SaveReader, has_terrain: bool = true) -> 
 		if id >= saved_next:
 			reader.fail("mapa: el mueble %d no es menor que next_furniture_id (%d)" % [id, saved_next])
 	next_furniture_id = saved_next
+	_restore_elevators(data, reader)
 	revision = saved_revision
+
+
+## Coloca los ascensores guardados sin emitir señales. Un modelo que ya no existe se quita con un
+## aviso; un ascensor con plantas que no existen, fuera del mapa, encima de otro hueco o de un mueble,
+## con id repetido o giro inválido es un error.
+func _restore_elevators(data: Dictionary, reader: SaveReader) -> void:
+	var rows: Array = reader.read_array(data, "elevators", "mapa")
+	for i in range(rows.size()):
+		var where: String = "mapa.elevators[%d]" % i
+		if typeof(rows[i]) != TYPE_ARRAY or (rows[i] as Array).size() != 7 or typeof(rows[i][1]) != TYPE_STRING:
+			reader.fail("%s: debe ser [id, tipo, x, y, giro, planta mínima, planta máxima]" % where)
+			continue
+		var row: Array = rows[i]
+		var id: int = reader.as_int(row[0], where + ".id", 1)
+		var cell := Vector2i(reader.as_int(row[2], where + ".x"), reader.as_int(row[3], where + ".y"))
+		var rotation: int = reader.as_int(row[4], where + ".giro", 0, 3)
+		var low: int = reader.as_int(row[5], where + ".mín", -64, 64)
+		var high: int = reader.as_int(row[6], where + ".máx", low, 64)
+		var type: ElevatorType = elevator_types.get_type(StringName(row[1] as String))
+		if type == null:
+			reader.warn("el ascensor '%s' ya no existe: se quita del mapa" % (row[1] as String))
+			continue
+		if _elevators.has(id):
+			reader.fail("%s: el id %d está repetido" % [where, id])
+			continue
+		var elevator := Elevator.new(id, type, cell, rotation, low, high)
+		var fits: bool = in_bounds(cell)
+		for key: Vector3i in _shaft_keys(elevator):
+			if not has_level(key.z) or _shafts.has(key) or (fits and _layer(key.z).get_furniture_id(cell) != 0):
+				fits = false
+		if not fits:
+			reader.fail("%s: fuera del mapa, en una planta que no existe o encima de otra cosa" % where)
+			continue
+		_elevators[id] = elevator
+		for key: Vector3i in _shaft_keys(elevator):
+			_shafts[key] = id
+	next_elevator_id = reader.read_int(data, "next_elevator_id", "mapa", 1)
+	for id: int in _elevators.keys():
+		if id >= next_elevator_id:
+			reader.fail("mapa: el ascensor %d no es menor que next_elevator_id (%d)" % [id, next_elevator_id])
 
 
 ## Coloca los muebles guardados de un nivel con su id, sin emitir señales. Un tipo que ya no existe

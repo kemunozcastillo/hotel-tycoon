@@ -922,7 +922,8 @@ func serialize() -> Dictionary:
 			"schedule": member.schedule.serialize(), "state": member.state, "level": member.level,
 			"agent_id": member.agent_id, "job_kind": member.job_kind, "job_ref": member.job_ref,
 			"entrance_cell": SaveReader.vec2i_data(member.entrance_cell),
-			"target_cell": SaveReader.vec2i_data(member.target_cell), "has_target": member.has_target,
+			"target_cell": SaveReader.vec2i_data(member.target_cell), "target_level": member.target_level,
+			"has_target": member.has_target,
 			"work_minutes": SaveReader.float_data(member.work_minutes),
 			"blocked_minutes": SaveReader.float_data(member.blocked_minutes),
 			"accrued_wages": member.accrued_wages, "carrying": carrying,
@@ -1022,6 +1023,7 @@ func _restore_member(row: Dictionary, reader: SaveReader, where: String) -> Staf
 	member.job_ref = reader.read_int(row, "job_ref", where, 0)
 	member.entrance_cell = reader.read_vec2i(row, "entrance_cell", where)
 	member.target_cell = reader.read_vec2i(row, "target_cell", where)
+	member.target_level = reader.read_int(row, "target_level", where, -64, 64)
 	member.has_target = reader.read_bool(row, "has_target", where)
 	member.work_minutes = reader.read_float(row, "work_minutes", where, 0.0)
 	member.blocked_minutes = reader.read_float(row, "blocked_minutes", where, 0.0)

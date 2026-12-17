@@ -412,10 +412,20 @@ func serialize() -> Dictionary:
 			"id": agent.id, "level": agent.level,
 			"position": [SaveReader.float_data(agent.position.x), SaveReader.float_data(agent.position.y)],
 			"speed": SaveReader.float_data(agent.speed), "state": agent.state, "has_destination": agent.has_destination,
-			"destination": SaveReader.vec2i_data(agent.destination), "path": SaveReader.vec2i_list_data(agent.path),
-			"planned_revision": agent.planned_revision, "wanders": agent.wanders,
+			"destination": SaveReader.vec2i_data(agent.destination), "destination_level": agent.destination_level,
+			"path": _route_data(agent), "planned_revision": agent.planned_revision, "wanders": agent.wanders,
+			"profile": TravelProfile.id_of(agent.profile), "climb": SaveReader.float_data(agent.climb),
+			"on_stairs": agent.on_stairs, "stairs_from": SaveReader.vec3i_data(agent.stairs_from),
 		})
 	return {"next_id": _next_id, "agents": rows}
+
+
+## La ruta como una lista de tríos [x, y, planta].
+static func _route_data(agent: Agent) -> Array:
+	var rows: Array = []
+	for i in range(agent.path.size()):
+		rows.append([agent.path[i].x, agent.path[i].y, agent.path_levels[i]])
+	return rows
 
 
 ## Sustituye a los agentes por los guardados. No emite `agent_added` (se usa sobre un estado recién
@@ -450,12 +460,21 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 		agent.state = reader.read_enum(row, "state", where, Agent.State.size()) as Agent.State
 		agent.has_destination = reader.read_bool(row, "has_destination", where)
 		agent.destination = reader.read_vec2i(row, "destination", where)
+		agent.destination_level = reader.read_int(row, "destination_level", where, -64, 64)
 		agent.planned_revision = reader.read_int(row, "planned_revision", where, -1)
 		agent.wanders = reader.read_bool(row, "wanders", where)
+		var profile: int = TravelProfile.kind_from_id(reader.read_string(row, "profile", where))
+		if profile < 0:
+			reader.fail("%s: perfil de viaje desconocido" % where)
+			continue
+		agent.profile = profile
+		agent.climb = reader.read_float(row, "climb", where, -0.5, 0.5)
+		agent.on_stairs = reader.read_bool(row, "on_stairs", where)
+		agent.stairs_from = reader.read_vec3i(row, "stairs_from", where)
 		var path_raw: Array = reader.read_array(row, "path", where)
 		for j in range(path_raw.size()):
-			agent.path.append(reader.as_vec2i(path_raw[j], "%s.path[%d]" % [where, j]))
-			agent.path_levels.append(level)
-		agent.destination_level = level
+			var node: Vector3i = reader.as_vec3i(path_raw[j], "%s.path[%d]" % [where, j])
+			agent.path.append(Vector2i(node.x, node.y))
+			agent.path_levels.append(node.z)
 		_agents[id] = agent
 		_next_id = maxi(_next_id, id + 1)

@@ -175,6 +175,26 @@ func as_float(raw: Variant, where: String, minimum: float = -1.0e15, maximum: fl
 	return value
 
 
+## Un trío [x, y, z] de enteros (celda y planta).
+static func vec3i_data(value: Vector3i) -> Array:
+	return [value.x, value.y, value.z]
+
+
+func read_vec3i(data: Dictionary, key: String, where: String) -> Vector3i:
+	if not data.has(key):
+		fail("%s: falta '%s'" % [where, key])
+		return Vector3i.ZERO
+	return as_vec3i(data[key], "%s.%s" % [where, key])
+
+
+func as_vec3i(raw: Variant, where: String) -> Vector3i:
+	if typeof(raw) != TYPE_ARRAY or (raw as Array).size() != 3:
+		fail("%s: debe ser un trío [x, y, z]" % where)
+		return Vector3i.ZERO
+	var values: Array = raw
+	return Vector3i(as_int(values[0], where + "[0]"), as_int(values[1], where + "[1]"), as_int(values[2], where + "[2]", -64, 64))
+
+
 func as_vec2i(raw: Variant, where: String) -> Vector2i:
 	if typeof(raw) != TYPE_ARRAY or (raw as Array).size() != 2:
 		fail("%s debe ser una pareja [x, y]" % where)

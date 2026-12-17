@@ -17,7 +17,7 @@ extends RefCounted
 ##
 ## Para cambiar el formato: sube `VERSION` y añade en `migrate` el paso de la versión anterior.
 
-const VERSION: int = 5
+const VERSION: int = 7
 const GAME_ID: String = "hotel-tycoon"
 const SAVE_DIR: String = "user://saves"
 const MANUAL_SLOT: StringName = &"manual"
@@ -61,6 +61,7 @@ static func serialize(state: GameState) -> Dictionary:
 		"inventory": state.inventory.serialize(),
 		"entrances": state.entrances.serialize(),
 		"agents": state.agents.serialize(),
+		"elevators": state.elevators.serialize(),
 		"guests": state.guests.serialize(),
 		"spawner": state.spawner.serialize(),
 		"wander": state.wander.serialize(),
@@ -130,7 +131,98 @@ static func migrate(data: Dictionary, from_version: int) -> Dictionary:
 	if from_version < 5:
 		_add_guest_needs(migrated)
 		migrated["reputation"] = {"notes": [], "total_reviews": 0}
+	if from_version < 7:
+		_add_floors(migrated)
 	return migrated
+
+
+## Paso a la versión 7 (plantas, escaleras y ascensores). Es autocontenido: solo mira lo que ya había
+## en la versión 5 (no depende de lo que añada la 6), así que se puede encadenar detrás de otros
+## pasos. Deja la partida con solo la planta baja construida y las demás disponibles:
+## - mapa: añade los niveles de GridMap2D.MIN_HOTEL_LEVEL a MAX_HOTEL_LEVEL que falten, vacíos (capas a
+##   cero del tamaño del mapa y sin muebles), sin ascensores y con `next_elevator_id` = 1;
+## - agentes: la ruta pasa a tríos [x, y, su planta], `destination_level` = su planta, sin escalera
+##   (`climb` 0, `on_stairs` false) y el perfil según de quién es el cuerpo: «guest» si es de un
+##   huésped, «staff» si es de un empleado (o de un despedido que sale) y «default» si no;
+## - huéspedes y empleados: `target_level` = su planta; los huéspedes, sin espera de ascensor ni extra;
+## - cabinas: ninguna (`elevators` vacía).
+static func _add_floors(data: Dictionary) -> void:
+	var grid: Variant = data.get("grid")
+	if typeof(grid) == TYPE_DICTIONARY:
+		(grid as Dictionary)["elevators"] = []
+		(grid as Dictionary)["next_elevator_id"] = 1
+		var levels: Variant = (grid as Dictionary).get("levels")
+		var size: Vector2i = _map_size_of(data)
+		if typeof(levels) == TYPE_DICTIONARY and size.x > 0 and size.y > 0:
+			for level in range(GridMap2D.MIN_HOTEL_LEVEL, GridMap2D.MAX_HOTEL_LEVEL + 1):
+				if not (levels as Dictionary).has(str(level)):
+					(levels as Dictionary)[str(level)] = _empty_level_data(size)
+	data["elevators"] = {"next_order": 1, "cabins": []}
+	var guest_agents: Dictionary = {}
+	var guests: Variant = data.get("guests")
+	if typeof(guests) == TYPE_DICTIONARY and typeof((guests as Dictionary).get("guests")) == TYPE_ARRAY:
+		for row: Variant in (guests as Dictionary)["guests"]:
+			if typeof(row) == TYPE_DICTIONARY:
+				(row as Dictionary)["target_level"] = (row as Dictionary).get("level", 0)
+				(row as Dictionary)["elevator_wait_minutes"] = SaveReader.float_data(0.0)
+				(row as Dictionary)["elevator_bonus"] = 0
+				guest_agents[str((row as Dictionary).get("agent_id"))] = true
+	var staff_agents: Dictionary = {}
+	var staff: Variant = data.get("staff")
+	if typeof(staff) == TYPE_DICTIONARY:
+		if typeof((staff as Dictionary).get("members")) == TYPE_ARRAY:
+			for row: Variant in (staff as Dictionary)["members"]:
+				if typeof(row) == TYPE_DICTIONARY:
+					(row as Dictionary)["target_level"] = (row as Dictionary).get("level", 0)
+					staff_agents[str((row as Dictionary).get("agent_id"))] = true
+		if typeof((staff as Dictionary).get("departing")) == TYPE_ARRAY:
+			for row: Variant in (staff as Dictionary)["departing"]:
+				if typeof(row) == TYPE_ARRAY and not (row as Array).is_empty():
+					staff_agents[str((row as Array)[0])] = true
+				elif typeof(row) == TYPE_DICTIONARY:
+					staff_agents[str((row as Dictionary).get("agent_id"))] = true
+	var agents: Variant = data.get("agents")
+	if typeof(agents) != TYPE_DICTIONARY or typeof((agents as Dictionary).get("agents")) != TYPE_ARRAY:
+		return
+	for row: Variant in (agents as Dictionary)["agents"]:
+		if typeof(row) != TYPE_DICTIONARY:
+			continue
+		var agent: Dictionary = row
+		var level: Variant = agent.get("level", 0)
+		var path: Array = []
+		if typeof(agent.get("path")) == TYPE_ARRAY:
+			for node: Variant in agent["path"]:
+				if typeof(node) == TYPE_ARRAY and (node as Array).size() == 2:
+					path.append([(node as Array)[0], (node as Array)[1], level])
+				else:
+					path.append(node) # que restore lo rechace como antes
+		agent["path"] = path
+		agent["destination_level"] = level
+		agent["climb"] = SaveReader.float_data(0.0)
+		agent["on_stairs"] = false
+		agent["stairs_from"] = [0, 0, 0]
+		var key: String = str(agent.get("id"))
+		agent["profile"] = "guest" if guest_agents.has(key) else ("staff" if staff_agents.has(key) else "default")
+
+
+## Un nivel vacío (sin suelo, terreno, paredes ni muebles) de un mapa de ese tamaño, como lo guarda
+## LevelLayer.
+static func _empty_level_data(size: Vector2i) -> Dictionary:
+	var cells := PackedByteArray()
+	cells.resize(size.x * size.y)
+	var edges := PackedByteArray()
+	edges.resize((size.x + 1) * (size.y + 1))
+	return {
+		"floor": Marshalls.raw_to_base64(cells), "terrain": Marshalls.raw_to_base64(cells),
+		"edges_x": Marshalls.raw_to_base64(edges), "edges_y": Marshalls.raw_to_base64(edges), "furniture": [],
+	}
+
+
+## El tamaño del mapa guardado, o (0, 0) si no se puede leer (entonces `restore` ya lo rechazará).
+static func _map_size_of(data: Dictionary) -> Vector2i:
+	var probe := SaveReader.new()
+	var size: Vector2i = probe.read_vec2i(data, "map_size", "partida")
+	return size if probe.is_ok() else Vector2i.ZERO
 
 
 ## Completa los huéspedes de una partida de antes de las necesidades (versión 4 y anteriores).
@@ -240,6 +332,8 @@ static func restore(data: Dictionary, rules: EconomyRules, catalog: RoomTypeCata
 	state.inventory.restore(reader.read_dict(data, "inventory", "partida"), reader)
 	state.entrances.restore(reader.read_dict(data, "entrances", "partida"), reader)
 	state.agents.restore(reader.read_dict(data, "agents", "partida"), reader)
+	# Las cabinas, después de los agentes (sus pasajeros y llamadas son agentes).
+	state.elevators.restore(reader.read_dict(data, "elevators", "partida"), reader)
 	state.guests.restore(reader.read_dict(data, "guests", "partida"), reader)
 	# Los dormitorios sucios, después de las habitaciones (comprueba que existen) y antes del
 	# personal, que rehace con ellos las tareas de limpieza.

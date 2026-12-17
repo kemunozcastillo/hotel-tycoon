@@ -937,7 +937,10 @@ func serialize() -> Dictionary:
 			"id": guest.id, "agent_id": guest.agent_id, "level": guest.level, "state": guest.state,
 			"ticket": guest.ticket, "entrance_cell": SaveReader.vec2i_data(guest.entrance_cell),
 			"reception_room_id": guest.reception_room_id, "room_id": guest.room_id,
-			"target_cell": SaveReader.vec2i_data(guest.target_cell), "has_target": guest.has_target,
+			"target_cell": SaveReader.vec2i_data(guest.target_cell), "target_level": guest.target_level,
+			"has_target": guest.has_target,
+			"elevator_wait_minutes": SaveReader.float_data(guest.elevator_wait_minutes),
+			"elevator_bonus": guest.elevator_bonus,
 			"waited_minutes": SaveReader.float_data(guest.waited_minutes),
 			"blocked_minutes": SaveReader.float_data(guest.blocked_minutes),
 			"timer_minutes": SaveReader.float_data(guest.timer_minutes), "left_unhappy": guest.left_unhappy,
@@ -996,6 +999,9 @@ func restore(data: Dictionary, reader: SaveReader) -> void:
 		guest.reception_room_id = reader.read_int(row, "reception_room_id", where, 0)
 		guest.room_id = reader.read_int(row, "room_id", where, 0)
 		guest.target_cell = reader.read_vec2i(row, "target_cell", where)
+		guest.target_level = reader.read_int(row, "target_level", where, -64, 64)
+		guest.elevator_wait_minutes = reader.read_float(row, "elevator_wait_minutes", where, 0.0)
+		guest.elevator_bonus = reader.read_int(row, "elevator_bonus", where, 0, 10)
 		guest.has_target = reader.read_bool(row, "has_target", where)
 		guest.waited_minutes = reader.read_float(row, "waited_minutes", where, 0.0)
 		guest.blocked_minutes = reader.read_float(row, "blocked_minutes", where, 0.0)

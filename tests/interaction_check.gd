@@ -12,6 +12,8 @@ var _failures: int = 0
 
 func _initialize() -> void:
 	var args: PackedStringArray = OS.get_cmdline_user_args()
+	# En silencio (Master; los ajustes del jugador van en Music y Effects y no se tocan).
+	AudioServer.set_bus_mute(0, true)
 	_main = load("res://view/main.tscn").instantiate()
 	_main.save_directory = TEST_SAVE_DIR # las pruebas no tocan las partidas del jugador
 	root.add_child(_main)
@@ -37,6 +39,7 @@ func _initialize() -> void:
 	await _check_hauling()
 	await _check_exterior()
 	await _check_saves()
+	await _check_audio()
 	await _check_clock()
 
 	# Capturas del resaltado: modo celda (args[0]) y modo arista (args[1]).
@@ -1678,6 +1681,51 @@ func _click_button(button: Button) -> void:
 	await _send_mouse_motion(position)
 	await _send_mouse_button(MOUSE_BUTTON_LEFT, true, position)
 	await _send_mouse_button(MOUSE_BUTTON_LEFT, false, position)
+
+
+func _check_audio() -> void:
+	print("== sonido")
+	var audios: Array[Node] = []
+	audios.assign(root.get_children().filter(func(node: Node) -> bool: return node is HotelAudio))
+	_check(audios.size() == 1, "hay un solo HotelAudio en la raíz, también tras cargar (%d)" % audios.size())
+	var audio: HotelAudio = HotelAudio.ensure(self)
+	_check(audios.has(audio), "ensure devuelve el que ya está")
+	var game_audios: Array[Node] = []
+	game_audios.assign(_main.get_children().filter(func(node: Node) -> bool: return node is GameAudio))
+	_check(game_audios.size() == 1 and game_audios[0] == _main.game_audio, "la partida cargada tiene un solo GameAudio (%d)" % game_audios.size())
+	_check(audio.get_music().is_playing(), "suena la música: %s" % audio.get_music().get_current_track())
+	_check(AudioServer.is_bus_mute(0), "la comprobación va en silencio (Master)")
+	var state: GameState = _main.state
+	state.clock.set_speed(GameClock.Speed.PAUSED)
+
+	# Un derribo grande suena una sola vez, con su sonido grave.
+	var rect := Rect2i(24, 2, 6, 6)
+	state.build.build_room(rect, 0)
+	_check(state.grid.get_floor_type(Vector2i(26, 4), 0) == CellTypes.FloorType.BASIC, "se construye una habitación de 6x6")
+	await _frames(3)
+	var frame: int = Engine.get_process_frames()
+	state.build.demolish_room(rect, 0)
+	await _frames(3)
+	var demolished: Array[StringName] = audio.get_effects().played_since(frame)
+	_check(demolished.count(SoundStyle.REMOVE_BIG) == 1 and not demolished.has(SoundStyle.REMOVE),
+			"el derribo suena una vez, como derribo grande: %s" % [demolished])
+
+	# Un botón real de la barra hace clic.
+	frame = Engine.get_process_frames()
+	await _click_button(_main.toolbar.get_tool_button(BuildController.Tool.FLOOR))
+	await _frames(2)
+	_check(audio.get_effects().played_since(frame).has(SoundStyle.CLICK), "pulsar un botón hace clic")
+	_main.build_controller.set_tool(BuildController.Tool.NONE)
+
+	# Fondos insuficientes suenan a error.
+	var balance: int = state.ledger.balance
+	state.ledger.record(Ledger.Category.UPKEEP, -balance, "sin fondos (prueba de sonido)")
+	frame = Engine.get_process_frames()
+	state.build.place_floor(Vector2i(26, 4), 0)
+	await _frames(2)
+	_check(audio.get_effects().played_since(frame).has(SoundStyle.ERROR), "sin fondos suena el error")
+	state.ledger.record(Ledger.Category.SALE, balance, "fondos devueltos")
+	state.clock.set_speed(GameClock.Speed.X1)
 
 
 func _check_clock() -> void:

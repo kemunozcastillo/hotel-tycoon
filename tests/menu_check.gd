@@ -14,6 +14,8 @@ var _failures: int = 0
 
 func _initialize() -> void:
 	_clean_saves()
+	# En silencio (Master; los ajustes del jugador van en Music y Effects y no se tocan).
+	AudioServer.set_bus_mute(0, true)
 	var menu: StartMenu = (load(START_MENU_SCENE) as PackedScene).instantiate() as StartMenu
 	menu.save_directory = TEST_SAVE_DIR
 	root.add_child(menu)
@@ -39,6 +41,9 @@ func _check_empty_menu() -> void:
 	_check(menu != null, "la escena actual es la pantalla de inicio")
 	_check(menu.get_continue_button().disabled, "sin partidas, Continuar está desactivado")
 	_check(menu.get_load_button().disabled, "sin partidas, Cargar está desactivado")
+	_check(_sound_boxes(menu).size() == 1, "el menú de inicio tiene el volumen")
+	var audio: HotelAudio = HotelAudio.ensure(self)
+	_check(audio.is_inside_tree() and audio.get_music().is_playing(), "la música ya suena en el menú")
 	_save_args(0)
 	await _click_button(menu.get_continue_button())
 	_check(_menu() != null, "pulsar Continuar desactivado no hace nada")
@@ -85,6 +90,10 @@ func _check_pause_and_save() -> void:
 	var minutes: float = game.state.clock.total_minutes
 	await _frames(10)
 	_check(game.state.clock.total_minutes == minutes, "en pausa el reloj no avanza")
+	var boxes: Array[Node] = _sound_boxes(pause)
+	_check(boxes.size() == 1 and (boxes[0] as Control).is_visible_in_tree(), "la pausa muestra el volumen")
+	var music: MusicPlayer = HotelAudio.ensure(self).get_music()
+	_check(music.is_playing(), "la música sigue con el juego en pausa")
 	_save_args(2)
 
 	# Guardar en la ranura de esta partida: sin confirmación.
@@ -205,6 +214,12 @@ func _check_broken_save() -> void:
 
 
 # --- Utilidades -------------------------------------------------------------------------------
+
+func _sound_boxes(node: Node) -> Array[Node]:
+	var boxes: Array[Node] = []
+	boxes.assign(node.find_children("*", "", true, false).filter(func(child: Node) -> bool: return child is SoundSettingsBox))
+	return boxes
+
 
 func _menu() -> StartMenu:
 	return current_scene as StartMenu

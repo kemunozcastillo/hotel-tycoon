@@ -148,3 +148,297 @@ func test_history_changed_signal() -> void:
 	state.build.history.changed.connect(func() -> void: counter[0] += 1)
 	state.build.place_floor(CELL, 0)
 	assert_eq(counter[0], 1)
+
+
+# --- Deshacer y rehacer -------------------------------------------------------------------------
+
+## Valor de todo lo del jugador: saldo, inventario, montones y lo construido (cada pieza a su valor
+## de venta). Deshacer y rehacer nunca lo suben.
+func _wealth(state: GameState) -> int:
+	var total: int = state.ledger.balance + _map_value(state)
+	var kinds: PieceKinds = state.piece_kinds
+	for kind in range(kinds.count()):
+		for condition: BuildItem.Condition in [BuildItem.Condition.NEW, USED]:
+			total += state.inventory.count(kind, condition) * kinds.sale_value(kind, condition)
+	for level: int in state.grid.get_levels():
+		for cell: Vector2i in state.piles.get_cells(level):
+			var counts: PackedInt32Array = state.piles.contents(cell, level)
+			for kind in range(kinds.count()):
+				for condition: BuildItem.Condition in [BuildItem.Condition.NEW, USED]:
+					total += counts[Inventory.stock_index(kind, condition)] * kinds.sale_value(kind, condition)
+	return total
+
+
+func _map_value(state: GameState) -> int:
+	var kinds: PieceKinds = state.piece_kinds
+	var total: int = 0
+	for level: int in state.grid.get_levels():
+		for y in range(MAP_SIZE.y):
+			for x in range(MAP_SIZE.x):
+				var cell := Vector2i(x, y)
+				if state.grid.get_floor_type(cell, level) != CellTypes.FloorType.NONE:
+					total += kinds.sale_value(FLOOR, state.pieces.floor_condition(cell, level))
+				for side: Edge.Side in [Edge.Side.NORTH, Edge.Side.WEST]:
+					var edge: Edge = Edge.from_side(cell, side)
+					if not state.grid.is_edge_valid(edge, level):
+						continue
+					var kind: int = BuildItem.kind_of_edge(state.grid.get_edge_type(edge, level))
+					if kind >= 0:
+						total += kinds.sale_value(kind, state.pieces.edge_condition(edge, level))
+		for item: PlacedFurniture in state.grid.get_furniture_list(level):
+			if item.level == level:
+				total += kinds.sale_value(kinds.furniture_kind(item.type), state.pieces.furniture_condition(item.id))
+	return total
+
+
+func _floor_count(state: GameState, level: int = 0) -> int:
+	var count: int = 0
+	for y in range(MAP_SIZE.y):
+		for x in range(MAP_SIZE.x):
+			if state.grid.get_floor_type(Vector2i(x, y), level) != CellTypes.FloorType.NONE:
+				count += 1
+	return count
+
+
+func test_undo_place_floor_refunds_fully_while_new() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	var result: BuildCommands.UndoResult = state.build.undo()
+	assert_true(result.done)
+	assert_eq(result.net_money, 10)
+	assert_eq(result.description, "1 suelo")
+	assert_eq(state.grid.get_floor_type(CELL, 0), CellTypes.FloorType.NONE)
+	assert_eq(state.ledger.balance, 1000)
+	assert_false(state.build.history.can_undo())
+	assert_true(state.build.history.can_redo())
+
+
+func test_undo_after_it_is_used_refunds_85() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	state.clock.total_minutes += 61.0
+	state.build.undo()
+	assert_eq(state.ledger.balance, 999, "el 85 % de 10 redondea a 9")
+
+
+func test_undo_sells_even_in_store_mode() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	state.inventory.removal_mode = Inventory.RemovalMode.STORE
+	state.build.undo()
+	assert_eq(state.ledger.balance, 1000, "lo comprado se devuelve en dinero")
+	assert_eq(state.inventory.total(FLOOR), 0)
+
+
+func test_undo_piece_from_inventory_goes_back_to_inventory() -> void:
+	var state := _state()
+	state.inventory.add(FLOOR, USED)
+	state.build.place_floor(CELL, 0)
+	state.build.undo()
+	assert_eq(state.inventory.count(FLOOR, USED), 1)
+	assert_eq(state.ledger.balance, 1000)
+
+
+func test_undo_removal_rebuilds_paying() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	state.clock.total_minutes += 61.0
+	state.build.remove_floor(CELL, 0) # se vende usada: +9
+	assert_eq(state.ledger.balance, 999)
+	assert_true(state.build.undo().done)
+	assert_eq(state.grid.get_floor_type(CELL, 0), CellTypes.FloorType.BASIC)
+	assert_eq(state.ledger.balance, 989, "reconstruir cuesta lo de siempre")
+
+
+func test_redo_repeats_the_order() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	state.build.undo()
+	var result: BuildCommands.UndoResult = state.build.redo()
+	assert_true(result.done)
+	assert_eq(state.grid.get_floor_type(CELL, 0), CellTypes.FloorType.BASIC)
+	assert_eq(state.ledger.balance, 990)
+	assert_true(state.build.history.can_undo())
+	assert_false(state.build.history.can_redo())
+	state.build.undo()
+	assert_eq(state.ledger.balance, 1000, "y se puede volver a deshacer")
+
+
+func test_nothing_to_undo_or_redo() -> void:
+	var state := _state()
+	assert_false(state.build.undo().done)
+	assert_eq(state.build.undo().reason, "Nada que deshacer")
+	assert_eq(state.build.redo().reason, "Nada que rehacer")
+
+
+func test_undo_redo_wall_door_and_shapes() -> void:
+	var state := _state(100000)
+	var edge: Edge = Edge.from_side(CELL, Edge.Side.NORTH)
+	state.build.place_wall(edge, 0)
+	state.build.place_door(edge, 0)
+	state.build.undo()
+	assert_eq(state.grid.get_edge_type(edge, 0), CellTypes.EdgeType.WALL, "la puerta vuelve a ser pared")
+	var rect := Rect2i(Vector2i(6, 6), Vector2i(4, 4))
+	state.build.build_room(rect, 0)
+	assert_eq(_floor_count(state), 16)
+	state.build.undo()
+	assert_eq(_floor_count(state), 0)
+	assert_eq(GridTestHelpers.count_walls(state.grid), 1, "solo queda la pared del principio")
+	state.build.redo()
+	assert_eq(_floor_count(state), 16)
+	assert_eq(GridTestHelpers.count_walls(state.grid), 17)
+
+
+func test_undo_demolish_restores_furniture_and_upper_walls() -> void:
+	var state := _state(100000)
+	state.grid.add_level(1)
+	var rect := Rect2i(Vector2i(4, 4), Vector2i(5, 5))
+	state.build.build_room(rect, 0)
+	# Una pared de la planta 1 que solo se apoya en el suelo de la habitación: cae con el derribo.
+	var upper: Edge = Edge.from_side(Vector2i(5, 5), Edge.Side.NORTH)
+	assert_true(state.build.place_wall(upper, 1))
+	state.build.place_furniture(&"plant", Vector2i(5, 5), 0, 0)
+	state.build.demolish_room(rect, 0)
+	assert_eq(state.grid.get_furniture_list(0).size(), 0)
+	assert_eq(state.grid.get_edge_type(upper, 1), CellTypes.EdgeType.NONE, "la pared de arriba cae")
+	assert_true(state.build.undo().done)
+	assert_eq(_floor_count(state), 25)
+	assert_eq(state.grid.get_edge_type(upper, 1), CellTypes.EdgeType.WALL, "y vuelve")
+	var plant: PlacedFurniture = state.grid.get_furniture_at(Vector2i(5, 5), 0)
+	assert_true(plant != null and plant.type.id == &"plant")
+
+
+func test_undo_stairs_removal() -> void:
+	var state := _state(100000)
+	state.grid.add_level(1)
+	state.build.fill_rect_floor(Rect2i(Vector2i(1, 1), Vector2i(10, 10)), 0)
+	state.build.fill_rect_floor(Rect2i(Vector2i(1, 1), Vector2i(10, 10)), 1)
+	assert_true(state.build.place_furniture(&"stairs", Vector2i(5, 5), 0, 0))
+	var stairs: PlacedFurniture = state.grid.get_furniture_at(Vector2i(5, 5), 0)
+	state.build.remove_furniture(stairs.id)
+	assert_true(state.build.undo().done)
+	var back: PlacedFurniture = state.grid.get_furniture_at(Vector2i(5, 5), 0)
+	assert_true(back != null and back.type.id == &"stairs")
+	assert_true(state.grid.get_furniture_at(Vector2i(5, 5), 1) == back, "con su hueco arriba")
+	assert_true(state.build.undo().done, "y se puede deshacer también ponerla")
+	assert_true(state.grid.get_furniture_at(Vector2i(5, 5), 0) == null)
+
+
+func test_undo_elevator_level() -> void:
+	var state := _state(100000)
+	state.grid.add_level(1)
+	state.grid.add_level(2)
+	for level in range(3):
+		state.build.fill_rect_floor(Rect2i(Vector2i(2, 2), Vector2i(4, 4)), level)
+	for level in range(3):
+		assert_true(state.build.place_elevator(&"basic", Vector2i(3, 3), 0, level), "planta %d" % level)
+	assert_eq(state.grid.get_elevator_at(Vector2i(3, 3), 0).max_level, 2)
+	var balance: int = state.ledger.balance
+	state.build.undo()
+	assert_eq(state.grid.get_elevator_at(Vector2i(3, 3), 0).max_level, 1)
+	assert_true(state.ledger.balance > balance, "la planta se vende")
+	state.build.redo()
+	assert_eq(state.grid.get_elevator_at(Vector2i(3, 3), 0).max_level, 2)
+
+
+func test_undo_takes_back_the_pile_it_left() -> void:
+	var state := _state(100000, true, true)
+	_build_storage(state)
+	state.build.fill_rect_floor(Rect2i(Vector2i(2, 2), Vector2i(4, 4)), 0)
+	state.build.place_furniture(&"bed", Vector2i(3, 3), 0, 0)
+	state.inventory.removal_mode = Inventory.RemovalMode.STORE
+	var bed: PlacedFurniture = state.grid.get_furniture_at(Vector2i(3, 3), 0)
+	state.build.remove_furniture(bed.id)
+	assert_eq(state.piles.total_items(), 1, "la cama queda en un montón")
+	var balance: int = state.ledger.balance
+	assert_true(state.build.undo().done)
+	assert_true(state.grid.get_furniture_at(Vector2i(3, 3), 0) != null)
+	assert_eq(state.piles.total_items(), 0, "se recoge del montón")
+	assert_eq(state.ledger.balance, balance, "gratis")
+
+
+func test_foreign_pile_blocks_undo() -> void:
+	var state := _state(100000)
+	state.build.fill_rect_floor(Rect2i(Vector2i(2, 2), Vector2i(4, 4)), 0)
+	state.build.place_furniture(&"bed", Vector2i(3, 3), 0, 0)
+	var bed: PlacedFurniture = state.grid.get_furniture_at(Vector2i(3, 3), 0)
+	state.build.remove_furniture(bed.id)
+	state.piles.add(Vector2i(3, 4), 0, FLOOR, USED)
+	var result: BuildCommands.UndoResult = state.build.undo()
+	assert_false(result.done)
+	assert_eq(result.reason, "Hay un montón en medio")
+	assert_true(state.build.history.can_undo(), "el registro sigue")
+
+
+func test_changed_map_refuses_undo() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	state.grid.set_floor_type(CELL, 0, CellTypes.FloorType.NONE)
+	var result: BuildCommands.UndoResult = state.build.undo()
+	assert_false(result.done)
+	assert_eq(result.reason, "El mapa ha cambiado")
+	assert_true(state.build.history.can_undo())
+
+
+func test_redo_without_money_keeps_the_record() -> void:
+	var state := _state(10)
+	state.build.place_floor(CELL, 0)
+	state.build.undo()
+	state.ledger.record(Ledger.Category.UPKEEP, -10, "prueba")
+	var warnings: Array[int] = [0]
+	state.build.funds_insufficient.connect(func(_r: int, _b: int) -> void: warnings[0] += 1)
+	var result: BuildCommands.UndoResult = state.build.redo()
+	assert_false(result.done)
+	assert_eq(result.reason, "No hay dinero suficiente")
+	assert_eq(warnings[0], 1)
+	assert_true(state.build.history.can_redo())
+
+
+func test_undo_with_open_group_does_nothing() -> void:
+	var state := _state()
+	state.build.place_floor(CELL, 0)
+	state.build.begin_group()
+	assert_false(state.build.undo().done)
+	state.build.end_group()
+	assert_eq(state.grid.get_floor_type(CELL, 0), CellTypes.FloorType.BASIC)
+
+
+func test_preview_undo_matches_undo() -> void:
+	var state := _state(100000)
+	state.build.build_room(Rect2i(Vector2i(4, 4), Vector2i(3, 3)), 0)
+	state.clock.total_minutes += 61.0
+	var preview: BuildCommands.UndoResult = state.build.preview_undo()
+	assert_eq(_floor_count(state), 9, "la vista previa no cambia nada")
+	var result: BuildCommands.UndoResult = state.build.undo()
+	assert_eq(preview.net_money, result.net_money)
+	assert_eq(preview.description, result.description)
+
+
+func test_undo_redo_cycles_never_make_money() -> void:
+	for staffed: bool in [false, true]:
+		var state := _state(100000, staffed, true)
+		_build_storage(state)
+		var rng := RandomNumberGenerator.new()
+		rng.seed = 7
+		for step in range(200):
+			var choice: int = rng.randi_range(0, 9)
+			var rect := Rect2i(Vector2i(rng.randi_range(0, 10), rng.randi_range(5, 10)),
+					Vector2i(rng.randi_range(1, 4), rng.randi_range(1, 4)))
+			state.inventory.removal_mode = Inventory.RemovalMode.STORE if rng.randf() < 0.5 \
+					else Inventory.RemovalMode.SELL
+			if rng.randf() < 0.3:
+				state.clock.total_minutes += 30.0
+			var before: int = _wealth(state)
+			match choice:
+				0, 1:
+					state.build.build_room(rect, 0)
+				2:
+					state.build.demolish_room(rect, 0)
+				3:
+					state.build.place_furniture(&"plant", rect.position, 0, 0)
+				4, 5, 6:
+					state.build.undo()
+					assert_true(_wealth(state) <= before, "deshacer no da dinero (paso %d)" % step)
+				_:
+					state.build.redo()
+					assert_true(_wealth(state) <= before, "rehacer no da dinero (paso %d)" % step)

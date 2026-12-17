@@ -22,8 +22,14 @@ func _arrive(state: GameState) -> Guest:
 	return guest
 
 
+## Deja la cabina en la planta de arriba, para que quien llegue abajo tenga que esperarla.
+func _cabin_upstairs(state: GameState, level: int = 1) -> void:
+	state.elevators.cabin_of(state.grid.get_elevator_at(SHAFT, 0).id).position = float(level)
+
+
 func test_guest_gets_a_bedroom_upstairs() -> void:
 	var state := _upstairs_hotel()
+	_cabin_upstairs(state)
 	var guest: Guest = _arrive(state)
 	var agent: Agent = state.agents.get_agent(guest.agent_id)
 	assert_eq(agent.profile, TravelProfile.Kind.GUEST)
@@ -144,9 +150,11 @@ func test_counts_cover_every_level() -> void:
 	assert_eq(state.guests.get_waiting_count_all(), 0)
 	assert_eq(state.guests.count_bath_waiting_all(), Vector2i.ZERO)
 	assert_eq(state.guests.count_elevator_waiting(0.0), 0)
+	_cabin_upstairs(state)
 	var guest: Guest = _arrive(state)
 	var agent: Agent = state.agents.get_agent(guest.agent_id)
 	assert_true(HotelFixture.run_until(state, func() -> bool: return agent.state == Agent.State.WAITING_ELEVATOR) >= 0.0)
+	HotelFixture.run(state, 0.2)
 	assert_eq(state.guests.count_elevator_waiting(0.0), 1)
 	assert_eq(state.guests.count_elevator_waiting(1000.0), 0)
 

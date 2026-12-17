@@ -50,6 +50,11 @@ func _init(grid: GridMap2D, catalog: RoomTypeCatalog) -> void:
 		_dirty_levels[level] = true
 
 
+## Los niveles del mapa, de abajo arriba.
+func get_levels() -> Array[int]:
+	return _grid.get_levels()
+
+
 ## Habitaciones de un nivel, ordenadas por id. Recalcula antes si hace falta.
 func get_rooms(level: int) -> Array[Room]:
 	refresh()

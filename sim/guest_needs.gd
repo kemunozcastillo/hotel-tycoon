@@ -37,7 +37,8 @@ var rules: GuestRules
 var _grid: GridMap2D
 var _agents: AgentRegistry
 var _rooms: RoomRegistry
-## `Callable(guest: Guest, cell: Vector2i) -> bool`: manda al huésped a una celda (GuestRegistry._send).
+## `Callable(guest: Guest, cell: Vector2i, level: int) -> bool`: manda al huésped a una celda de una
+## planta (GuestRegistry._send).
 var _send: Callable
 var _bath_users: Dictionary = {} # id del baño -> id del huésped
 var _reasons: Dictionary = {} # id del huésped -> Waiting
@@ -207,7 +208,7 @@ func _try_start_trip(guest: Guest, agent: Agent) -> void:
 		_bath_users[best.id] = guest.id
 		guest.bath_room_id = best.id
 		bath_reservations_changed.emit()
-		if _send.call(guest, BathroomFinder.toilet_use_cell(best, _grid)):
+		if _send.call(guest, BathroomFinder.toilet_use_cell(best, _grid), best.level):
 			guest.bath_phase = Guest.BathPhase.GOING
 			guest.bath_trip_minutes = 0.0
 			_reasons.erase(guest.id)
@@ -232,18 +233,21 @@ func _probe(guest: Guest, agent: Agent) -> Probe:
 	var baths: Array[Room] = BathroomFinder.usable_baths_for(bedroom, _rooms) if bedroom != null else ([] as Array[Room])
 	if baths.is_empty():
 		return probe
-	var costs: Dictionary = Pathfinder.reachable_costs(_grid, guest.level, agent.get_cell())
+	var profile: TravelProfile = TravelProfile.of(TravelProfile.Kind.GUEST)
+	profile.elevators = not _agents.ride_requested.is_null()
+	var costs: Dictionary = Pathfinder.route_costs(_grid, agent.get_spot(), profile)
 	var best_cost: float = INF
 	for bath: Room in baths:
 		var toilet: Vector2i = BathroomFinder.toilet_use_cell(bath, _grid)
 		var sink: Vector2i = BathroomFinder.sink_use_cell(bath, _grid)
-		if not costs.has(toilet) or not costs.has(sink):
+		var toilet_key := Vector3i(toilet.x, toilet.y, bath.level)
+		if not costs.has(toilet_key) or not costs.has(Vector3i(sink.x, sink.y, bath.level)):
 			continue
 		probe.any_reachable = true
 		if bath_user(bath.id) != 0 and bath_user(bath.id) != guest.id:
 			continue
-		if float(costs[toilet]) < best_cost:
-			best_cost = costs[toilet]
+		if float(costs[toilet_key]) < best_cost:
+			best_cost = costs[toilet_key]
 			probe.best = bath
 	return probe
 
@@ -252,7 +256,7 @@ func _probe(guest: Guest, agent: Agent) -> Probe:
 func _go_to_sink(guest: Guest) -> void:
 	var bath: Room = _rooms.get_room(guest.bath_room_id)
 	var sink: Vector2i = BathroomFinder.sink_use_cell(bath, _grid) if bath != null else GuestRegistry.NO_CELL
-	if sink == GuestRegistry.NO_CELL or not _send.call(guest, sink):
+	if sink == GuestRegistry.NO_CELL or not _send.call(guest, sink, bath.level):
 		_finish(guest)
 		return
 	guest.bath_phase = Guest.BathPhase.SINK
@@ -304,13 +308,14 @@ func _keep_target(guest: Guest, agent: Agent, furniture_id: StringName) -> bool:
 	var cell: Vector2i = RoomFurniture.first_open_spot(bath, _grid, furniture_id).cell
 	if cell == GuestRegistry.NO_CELL:
 		return false
-	if cell != guest.target_cell or not guest.has_target:
-		return bool(_send.call(guest, cell))
+	if cell != guest.target_cell or guest.target_level != bath.level or not guest.has_target:
+		return bool(_send.call(guest, cell, bath.level))
 	return true
 
 
 func _is_at_target(guest: Guest, agent: Agent) -> bool:
-	return guest.has_target and agent.state == Agent.State.IDLE and agent.get_cell() == guest.target_cell
+	return guest.has_target and agent.state == Agent.State.IDLE and agent.get_cell() == guest.target_cell \
+			and agent.level == guest.target_level
 
 
 func _unreserve(guest: Guest) -> void:

@@ -29,8 +29,11 @@ static func state_text(guest: Guest) -> String:
 ## (`GuestRegistry.wait_reason`) si hay algo que explicar, otra con su visita al baño si está en ella
 ## y otra con su nota (`review`: la prevista, o la que dejó si ya la tiene en `guest.review`).
 static func describe(guest: Guest, reason: GuestRegistry.WaitReason = GuestRegistry.WaitReason.NONE,
-		review: GuestReview.Result = null) -> String:
+		review: GuestReview.Result = null, agent: Agent = null) -> String:
 	var text: String = "Huésped %d\n%s" % [guest.id, state_text(guest)]
+	var travel: String = travel_text(agent) if agent != null else ""
+	if not travel.is_empty():
+		text += "\n" + travel
 	var bath: String = ReviewTexts.bath_phase_text(guest)
 	if not bath.is_empty():
 		text += "\n" + bath
@@ -40,6 +43,21 @@ static func describe(guest: Guest, reason: GuestRegistry.WaitReason = GuestRegis
 	if review != null:
 		text += "\n" + ReviewTexts.preview_text(review, guest.review != null)
 	return text
+
+
+## Qué hace el agente entre plantas, o "" si no está cambiando de planta: esperando el ascensor (y a
+## qué planta va), dentro de él o en la escalera. Sirve para huéspedes, personal y agentes sueltos.
+static func travel_text(agent: Agent) -> String:
+	match agent.state:
+		Agent.State.WAITING_ELEVATOR:
+			var to_level: int = agent.path_levels[0] if not agent.path_levels.is_empty() else agent.destination_level
+			return "Esperando el ascensor para ir %s" % FloorTexts.to_level_text(to_level)
+		Agent.State.RIDING:
+			return "En el ascensor"
+	if agent.on_stairs:
+		var to: int = agent.path_levels[0] if not agent.path_levels.is_empty() else agent.level
+		return "Subiendo la escalera" if to > agent.stairs_from.z else "Bajando la escalera"
+	return ""
 
 
 ## Por qué está parado o esperando el huésped, o "" si no hay nada que explicar. Sin camino, yendo a

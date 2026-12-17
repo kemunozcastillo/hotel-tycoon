@@ -11,11 +11,11 @@ const DEFAULT_PATH: String = "res://data/guest_rules.json"
 ## Las claves de `motives` (puntos que suma o resta cada motivo de la nota).
 const MOTIVE_KEYS: Array[StringName] = [
 	&"comfort_level", &"private_bath", &"wait_medium", &"wait_long",
-	&"bath_queue", &"bath_far", &"bath_desperate", &"room_lost",
+	&"bath_queue", &"bath_far", &"bath_desperate", &"room_lost", &"elevator_wait",
 ]
 const DEFAULT_MOTIVE_POINTS: Dictionary = {
 	&"comfort_level": 1, &"private_bath": 1, &"wait_medium": -1, &"wait_long": -2,
-	&"bath_queue": -1, &"bath_far": -1, &"bath_desperate": -3, &"room_lost": -2,
+	&"bath_queue": -1, &"bath_far": -1, &"bath_desperate": -3, &"room_lost": -2, &"elevator_wait": -1,
 }
 const DEFAULT_ARRIVAL_POINTS: Array[Vector2] = [Vector2(0, 3.0), Vector2(5, 1.0), Vector2(10, 0.6)]
 
@@ -45,6 +45,8 @@ var base_score: int = 7
 ## Espera hasta tener habitación a partir de la cual resta (más de 15: media; más de 30: larga).
 var wait_medium_minutes: float = 15.0
 var wait_long_minutes: float = 30.0
+## Más de estos minutos esperando el ascensor (en total) es un motivo de la nota («esperó al ascensor»).
+var elevator_wait_minutes: float = 5.0
 ## Puntos de cada motivo (clave de MOTIVE_KEYS -> int).
 var motive_points: Dictionary = DEFAULT_MOTIVE_POINTS.duplicate()
 ## Nota fija de quien se va enfadado sin habitación.
@@ -130,6 +132,7 @@ static func parse(text: String) -> GuestRules:
 	rules.base_score = rules._read_score(dict, "base_score", 7)
 	rules.wait_medium_minutes = rules._read_number(dict, "wait_medium_minutes", 15.0, 0.0)
 	rules.wait_long_minutes = rules._read_number(dict, "wait_long_minutes", 30.0, 0.0)
+	rules.elevator_wait_minutes = rules._read_number(dict, "elevator_wait_minutes", 5.0, 0.0)
 	rules._read_motives(dict)
 	rules.left_no_room_score = rules._read_score(dict, "left_no_room_score", 1)
 	rules.left_no_bath_max_score = rules._read_score(dict, "left_no_bath_max_score", 3)

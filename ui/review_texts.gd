@@ -43,6 +43,10 @@ static func motive_name(motive: GuestReview.Motive, label: String = "") -> Strin
 			return "Se fue sin habitación"
 		GuestReview.Motive.LEFT_NO_BATH:
 			return "Se fue antes por no tener baño"
+		GuestReview.Motive.ELEVATOR_WAIT:
+			return "Esperó al ascensor"
+		GuestReview.Motive.ELEVATOR_BONUS:
+			return "Subió en el ascensor panorámico"
 	return ""
 
 

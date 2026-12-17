@@ -75,6 +75,7 @@ func _init(map_size: Vector2i = DEFAULT_MAP_SIZE, catalog: RoomTypeCatalog = nul
 	guests.rules = guest_rules
 	reputation = Reputation.new(guest_rules, clock)
 	guests.guest_reviewed.connect(reputation.add_review_of)
+	elevators.agent_boarded.connect(guests.note_elevator_ride)
 	spawner = GuestSpawner.new(guests)
 	spawner.interval_factor = reputation.arrival_factor
 	economy = Economy.new(rules, ledger, inventory, rooms, room_types, grid, guests, clock, piles, guest_rules)

@@ -513,7 +513,7 @@ func _check_agents() -> void:
 	var behind_pixel: Color = _pixel_at_body(screenshot, behind)
 	var front_pixel: Color = _pixel_at_body(screenshot, front)
 	_check(_close(front_pixel, AgentView.body_color_of(front)), "el agente delante de la pared se ve (%s)" % str(front_pixel))
-	_check(_close(behind_pixel, TilesetFactory.WALL_FACE_X), "el agente detrás de la pared queda tapado por ella (%s)" % str(behind_pixel))
+	_check(_close_any(behind_pixel, ArtStyle.current().wall_colors_x()), "el agente detrás de la pared queda tapado por ella (%s)" % str(behind_pixel))
 	_save_args(9)
 
 	# Y al revés, con la pared del lado oeste (eje Y): detrás es "oeste", delante es "este".
@@ -527,7 +527,7 @@ func _check_agents() -> void:
 	await _frames(4)
 	screenshot = root.get_texture().get_image()
 	_check(_close(_pixel_at_body(screenshot, front), AgentView.body_color_of(front)), "pared del eje Y: el agente delante se ve")
-	_check(_close(_pixel_at_body(screenshot, behind), TilesetFactory.WALL_FACE_Y), "pared del eje Y: el agente detrás queda tapado (%s)" % str(_pixel_at_body(screenshot, behind)))
+	_check(_close_any(_pixel_at_body(screenshot, behind), ArtStyle.current().wall_colors_y()), "pared del eje Y: el agente detrás queda tapado (%s)" % str(_pixel_at_body(screenshot, behind)))
 	_save_args(10)
 
 	# Limpieza.
@@ -618,11 +618,13 @@ func _check_furniture() -> void:
 	await _click_grid(_center(bed_front), MOUSE_BUTTON_LEFT)
 	_check(state.grid.get_furniture_list(0).size() == 1 and state.ledger.balance == balance, "y el clic no coloca otra ni cobra")
 
-	# Lo que se ve: la cara de arriba de la cama, de su color.
+	# Lo que se ve: la cara de arriba de la cama en la celda de los pies (la colcha), de su color. Girada
+	# 2, la cabecera (la celda origen sin girar) queda en (10,9) y los pies en (10,8).
 	await _send_mouse_motion(away)
 	await _frames(3)
 	var image: Image = root.get_texture().get_image()
-	var bed_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(FurnitureLayer.top_point(bed_front, bed_type))))
+	var bed_foot: Vector2i = bed_origin + FurnitureType.rotate_offset(Vector2i(0, 1), bed_type.size, 2)
+	var bed_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(FurnitureLayer.top_point(bed_foot, bed_type))))
 	_check(_close(bed_pixel, bed_type.color), "la cama se ve de su color (%s)" % str(bed_pixel))
 
 	# Clic derecho la quita (en modo Vender, nueva: se recuperan los 60 €).
@@ -890,7 +892,7 @@ func _check_guests() -> void:
 	await _send_mouse_motion(Vector2(40.0, 400.0))
 	await _frames(4)
 	var lying_image: Image = root.get_texture().get_image()
-	var lying_body: Vector2 = _screen_of_grid(guest_agent.position) + Vector2(0.0, -12.0) * camera.zoom.x
+	var lying_body: Vector2 = _screen_of_world(layer.get_view(guest.agent_id).lying_body_point())
 	var lying_pixel: Color = lying_image.get_pixelv(Vector2i(lying_body))
 	_check(_close(lying_pixel, AgentView.body_color_of(guest_agent)), "el cuerpo tumbado se ve sobre la cama (%s)" % str(lying_pixel))
 	_save_args(29)
@@ -1055,7 +1057,7 @@ func _check_staff() -> void:
 		var pixel: Color = image.get_pixelv(Vector2i(feet + Vector2(dx, -9.5) * camera.zoom.x))
 		side_pixels.append(str(pixel))
 		side_ok = side_ok or _close(pixel, type_color)
-	_check(_close(center_pixel, AgentView.VEST_COLOR), "el recepcionista lleva chaleco (%s)" % str(center_pixel))
+	_check(_close(center_pixel, ArtStyle.current().vest), "el recepcionista lleva chaleco (%s)" % str(center_pixel))
 	_check(side_ok, "y la ropa del color de su tipo (%s)" % ", ".join(side_pixels))
 	_save_args(25)
 
@@ -1170,8 +1172,8 @@ func _check_cleaning() -> void:
 	var body: Agent = state.agents.get_agent(cleaner.agent_id)
 	var image: Image = root.get_texture().get_image()
 	var feet: Vector2 = _screen_of_grid(body.position)
-	var bucket_pixel: Color = image.get_pixelv(Vector2i(feet + Vector2(8.5, -3.0) * camera.zoom.x))
-	_check(_close(bucket_pixel, AgentView.BUCKET_COLOR), "el cubo se dibuja junto a la limpiadora (%s)" % str(bucket_pixel))
+	var bucket_pixel: Color = image.get_pixelv(Vector2i(feet + AgentView.BUCKET_POINT * camera.zoom.x))
+	_check(_close(bucket_pixel, ArtStyle.current().bucket), "el cubo se dibuja junto a la limpiadora (%s)" % str(bucket_pixel))
 
 	# Pasan los 20 minutos y queda limpio.
 	state.clock.set_speed(GameClock.Speed.X3)
@@ -1247,7 +1249,7 @@ func _check_wall_modes() -> void:
 		var image: Image = root.get_texture().get_image()
 		var pixel: Color = _pixel_at_body(image, agent)
 		if mode == WallViewMode.Mode.UP:
-			_check(_close(pixel, TilesetFactory.WALL_FACE_X), "Arriba: la pared sur tapa al agente (%s)" % str(pixel))
+			_check(_close_any(pixel, ArtStyle.current().wall_colors_x()), "Arriba: la pared sur tapa al agente (%s)" % str(pixel))
 		else:
 			_check(_close(pixel, AgentView.body_color_of(agent)), "%s: se ve al agente (%s)" % [WallViewMode.label(mode), str(pixel)])
 		_save_args(screenshot_index)
@@ -1525,7 +1527,7 @@ func _check_hauling() -> void:
 	_check(status.text.contains("3 piezas esperando: no hay operario en turno"), "la etiqueta de estado lo avisa: '%s'" % status.text)
 	var image: Image = root.get_texture().get_image()
 	var pile_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(PilesLayer.top_face_point(pile_cell, 2))))
-	_check(_close(pile_pixel, PilesLayer.CRATE_TOP_COLOR), "el montón se ve en su celda (%s)" % str(pile_pixel))
+	_check(_close(pile_pixel, ArtStyle.current().crate_top), "el montón se ve en su celda (%s)" % str(pile_pixel))
 	await _press_key(KEY_I)
 	_check(inventory_panel.get_plain_text().contains("En montones: 3 piezas (esperando al operario)") and inventory_panel.get_plain_text().contains("Capacidad: 3 / 48"), "el inventario cuenta los montones: '%s'" % inventory_panel.get_plain_text())
 	await _press_key(KEY_I)
@@ -1561,7 +1563,7 @@ func _check_hauling() -> void:
 	var crate_point: Vector2 = body.position
 	var crate_top: Vector2 = AgentView.CARRIED_CRATE_BASE - Vector2(0.0, PilesLayer.CRATE_HEIGHT * AgentView.CARRIED_CRATE_SCALE)
 	var crate_pixel: Color = image.get_pixelv(Vector2i(_screen_of_world(IsoProjection.grid_to_world(crate_point) + crate_top)))
-	_check(_close(crate_pixel, PilesLayer.CRATE_TOP_COLOR), "lleva una caja en las manos (%s)" % str(crate_pixel))
+	_check(_close(crate_pixel, ArtStyle.current().crate_top), "lleva una caja en las manos (%s)" % str(crate_pixel))
 	_check(handyman.carried_items() == 3 and _main.piles_layer.get_pile_count() == 0, "junta los dos montones vecinos en un viaje y desaparecen de la vista (%d piezas, %d montones)" % [handyman.carried_items(), _main.piles_layer.get_pile_count()])
 	_save_args(28)
 
@@ -1648,12 +1650,20 @@ func _walk_until_idle(agent: Agent, max_frames: int) -> void:
 ## Color del píxel en el centro del cuerpo del agente.
 func _pixel_at_body(screenshot: Image, agent: Agent) -> Color:
 	var feet: Vector2 = _screen_of_grid(agent.position)
-	var body_center: Vector2 = feet + Vector2(0, -9.5)
+	var body_center: Vector2 = feet + AgentView.BODY_CENTER_OFFSET
 	return screenshot.get_pixelv(Vector2i(body_center))
 
 
 func _close(a: Color, b: Color) -> bool:
 	return absf(a.r - b.r) + absf(a.g - b.g) + absf(a.b - b.b) < 0.12
+
+
+## Si el color se parece a alguno de la lista (p. ej. las bandas de la cara de una pared).
+func _close_any(a: Color, colors: Array[Color]) -> bool:
+	for color: Color in colors:
+		if _close(a, color):
+			return true
+	return false
 
 
 func _click_button(button: Button) -> void:

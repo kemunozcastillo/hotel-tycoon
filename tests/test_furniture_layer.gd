@@ -90,3 +90,36 @@ func test_staying_guest_on_a_bed_is_drawn_lying() -> void:
 	agent.position = Vector2(4.5, 9.5) # celda libre del dormitorio
 	assert_false(view.is_lying(), "alojado en suelo libre, de pie")
 	view.free()
+
+
+func test_lying_guest_sorts_at_the_pillow_cell() -> void:
+	# Tumbado, se dibuja y se ordena en la celda de la almohada (la origen sin girar): lo que esté
+	# delante de esa celda (paredes, muebles) lo tapa, y la celda de los pies, si está delante, le cubre
+	# las piernas. Nunca se ordena más adelante (pasaría por encima de la pared de delante). De pie, en
+	# sus pies.
+	var state: GameState = HotelFixture.build(1)
+	var guest: Guest = state.guests.arrive(0)
+	var agent: Agent = state.agents.get_agent(guest.agent_id)
+	var view := AgentView.new()
+	view.setup(agent, state.guests, state.staff, state.grid, 0)
+	guest.state = Guest.State.STAYING
+	var bed_type: FurnitureType = state.furniture.get_type(&"bed")
+	for rotation: int in [2, 0]:
+		for item: PlacedFurniture in state.grid.get_furniture_list(0):
+			if item.type == bed_type:
+				state.grid.remove_furniture(item.id)
+		var bed: PlacedFurniture = state.grid.add_furniture(bed_type, Vector2i(5, 9), rotation, 0)
+		var pillow: Vector2i = bed.origin + FurnitureType.rotate_offset(Vector2i.ZERO, bed_type.size, rotation)
+		for rest: Vector2i in bed.cells():
+			agent.position = Vector2(rest) + Vector2(0.5, 0.5)
+			view._process(0.0)
+			var pillow_center: Vector2 = IsoProjection.grid_to_world(Vector2(pillow) + Vector2(0.5, 0.5))
+			assert_true(absf(view.position.y - pillow_center.y) <= 1.0, "giro %d, en %s: se ordena en la almohada (%.1f vs %.1f)" % [rotation, str(rest), view.position.y, pillow_center.y])
+			assert_true(view.position.y < pillow_center.y + IsoProjection.HALF_H + TilesetFactory.WALL_Y_SORT_ORIGIN, "y antes que las paredes de delante de la almohada")
+			assert_true(view.position.y > pillow_center.y - FurnitureLayer.SORT_OFFSET, "y después del trozo de cama de la almohada")
+			var body: Vector2 = view.lying_body_point()
+			assert_eq(IsoProjection.world_to_cell(body + Vector2(0.0, 12.0)), pillow, "giro %d: el cuerpo se dibuja sobre la celda de la almohada" % rotation)
+	agent.position = Vector2(4.5, 9.5)
+	view._process(0.0)
+	assert_eq(view.position, IsoProjection.grid_to_world(agent.position), "de pie, en sus pies")
+	view.free()

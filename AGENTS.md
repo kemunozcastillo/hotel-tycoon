@@ -68,7 +68,7 @@ Referencias de género: Project Hospital y Prison Architect.
   `RoomFurniture`, `PieceKinds`, todo en `sim/`): objetos que se compran, se colocan sobre el suelo,
   ocupan celdas y cortan el paso. Catálogo en `data/furniture_types.json` (`id`, `name`, `plural`,
   `feminine` (para los textos), `color`, `size` = `[ancho, alto]` sin girar (1..4), `price` en €,
-  `comfort`, `blocks` (por defecto true), `height` (px del arte provisional), `use_spots` (celdas
+  `comfort`, `blocks` (por defecto true), `height` (px: la altura con que se dibuja), `use_spots` (celdas
   desde las que se usa, relativas al origen sin girar y fuera de la huella) y `staff_spot` opcional
   (solo el mostrador)); `FurnitureCatalog` lo carga como los demás catálogos (descarta lo mal
   formado con un aviso) y da a cada tipo un `index` (orden del archivo). Hoy: cama 1x2 (60 €,
@@ -437,7 +437,10 @@ sim/     lógica pura: GridMap2D (niveles, suelo, paredes y puertas por arista),
          TerrainType / TerrainCatalog / TerrainGenerator (terreno exterior),
          GameClock, GameState (raíz de la simulación)
 view/    main.tscn/main.gd (`HotelGame`, la partida), IsoProjection (única que conoce el rombo 64x32),
-         TilesetFactory (arte provisional por código), LevelView (TileMapLayer), GridLines,
+         ArtStyle (estilo visual: paleta, acabados de suelo, recetas de muebles), FloorFinish,
+         GroundPainter (rombos de suelo y terreno), WallPainter (paredes y puertas con volumen),
+         IsoBox (cajas isométricas), FurnitureRecipe / ClassicWarmFurniture (cómo se dibuja cada
+         mueble), TilesetFactory (TileSet generado por código), LevelView (TileMapLayer), GridLines,
          IsoCamera, CellCursor, ShapePreview, RoomOverlay, EntranceLayer, PilesLayer (montones),
          AgentsLayer / AgentView (uniformes del personal, huésped tumbado),
          FurnitureLayer (muebles), FurniturePreview (vista previa de un mueble),
@@ -459,7 +462,7 @@ data/    room_types.json (tipos de habitación, requisitos, muebles exigidos, ni
          economy.json (reglas de economía), terrain_types.json (terrenos exteriores),
          staff_types.json (puestos, sueldos, horario por defecto, máximos de horas y nombres),
          guest_rules.json (ganas de ir al baño, puntos de la nota, reputación y queja)
-assets/  arte y audio (vacío; el arte provisional se genera por código)
+assets/  arte y audio (vacío; el arte se genera por código, ver «Estilo visual»)
 tests/   suites headless de sim/ y view/ más herramientas de verificación con ventana
 ```
 
@@ -542,10 +545,16 @@ termina hasta el `timeout`): mirar siempre si hay `SCRIPT ERROR`.
   acera sobre `GameState.new_hotel_game()` (con `GuestRules.disabled()`: su hotel no tiene baños).
 - `tests/capture_view.gd`: captura una escena de demostración con varias habitaciones y agentes
   paseando.
+- `tests/art_showcase.gd`: monta un hotel completo (recepción, dormitorios amueblados, baño, almacén,
+  personal, huéspedes alojados y llegando, montones y una galería con cada mueble en sus 4 giros),
+  simula un rato y guarda 8 capturas en una carpeta (vista general en Corte y en Arriba, primeros
+  planos de dormitorios, recepción, baño y almacén, galería, paredes en Arriba y en Bajas). Sirve
+  para comparar el arte antes y después de un cambio.
 
 ```bash
 "$GODOT" --path . --script res://tests/interaction_check.gd -- captura0.png captura1.png
 "$GODOT" --path . --script res://tests/capture_view.gd -- demo.png
+"$GODOT" --path . --script res://tests/art_showcase.gd -- carpeta_de_capturas
 ```
 
 Mientras corre `interaction_check.gd` conviene no mover el ratón sobre su ventana: los eventos
@@ -553,6 +562,46 @@ reales se mezclan con los inyectados y pueden dar fallos falsos (si pasa, repeti
 
 Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCursor` guarda la
 última posición recibida por `_input` en vez de consultar el ratón del viewport.
+
+## Estilo visual
+
+- Todo el arte se genera por código (no hay imágenes en `assets/`). Los colores y las recetas viven
+  en **`ArtStyle`** (`view/art_style.gd`); los dibujos (`TilesetFactory`, `GroundPainter`,
+  `WallPainter`, `FurnitureLayer`, `AgentView`, `PilesLayer`) piden todo a `ArtStyle.current()` y
+  no tienen colores propios. Hoy hay un estilo, **«clásico cálido»** (`ArtStyle.classic_warm()`:
+  tarima, moqueta, baldosa, parqué, paredes crema con zócalo de madera). Para añadir otro (moderno,
+  lujo...): una función que construya otro `ArtStyle` (y, si cambian los muebles, otro constructor
+  de recetas como `ClassicWarmFurniture.recipe_for`) y `ArtStyle.set_current`. Elegirlo desde el
+  juego o guardarlo en la partida tocaría `sim/` y el guardado: aún no se hace. Cambiar de estilo
+  exige rehacer la vista (`main.gd: _build()`), como al cargar.
+- **Suelos según el tipo de habitación**: `ArtStyle.floor_finishes` (`FloorFinish`: id, patrón
+  `PLANKS/CARPET/TILES/PARQUET/CONCRETE` y dos colores; el 0 es el de por defecto) y
+  `room_floors` (id de tipo → id de acabado: dormitorio moqueta, baño baldosa, recepción parqué,
+  almacén hormigón). `LevelView.setup(grid, nivel, rooms)` escucha las señales de `RoomRegistry`
+  y pinta cada celda con el acabado del tipo de su habitación (`floor_index_for`; sin habitación,
+  sin tipo o con un tipo que el estilo no conoce, el 0). **No pregunta al registro al pintar**
+  (lo obligaría a recalcular en mitad de una construcción): guarda por señales qué habitación tiene
+  cada celda. Sin `rooms` (tests antiguos) todo va con el acabado por defecto.
+  `LevelView.get_floor_coords(celda)` dice qué se muestra. Con suelo con textura, `RoomOverlay`
+  tiñe muy poco una habitación con tipo que funciona (`OPERATIONAL_TINT_ALPHA` = 0,06); el naranja
+  de «no cumple» y el resalte al pasar el ratón siguen igual.
+- **Rombos de suelo y terreno** (`GroundPainter`): patrones en coordenadas de la celda (0..1 en cada
+  eje) con periodos que dividen la celda, para que casen entre vecinas; juntas suaves en las
+  aristas norte y oeste. El terreno deja su centro con el color exacto del terreno (lo miran las
+  comprobaciones); la acera lleva bordillo en su lado sur (el de la calle) y la calle, una línea
+  discontinua en su arista norte. Pintar un rombo píxel a píxel cuesta unos 3 ms, así que las
+  imágenes se guardan (por acabado y por estilo + terreno), igual que el atlas de paredes.
+- **Muebles por recetas** (`FurnitureRecipe`): cajas en coordenadas del mueble sin girar (x, y en
+  celdas del marco ancho x alto; z en píxeles) más un dibujo de detalles opcional (`decorate`: las
+  hojas de la planta). Se giran con la regla de la huella (cuarto de vuelta: (u, v) → (alto − v, u))
+  y se parten por celdas; cada trozo sabe qué lados son cortes (sin contorno) y los de una celda se
+  ordenan de atrás adelante (`IsoBox` dibuja cada caja). `ClassicWarmFurniture.recipe_for` tiene
+  la receta de los 9 muebles del catálogo con su frente donde se usan (la cama por +x con la
+  almohada y el cabecero en la celda origen sin girar; el mostrador con faldón del lado del
+  cliente; inodoro y lavabo por +y); el color principal es el del catálogo. Un tipo sin receta (o
+  con un tamaño distinto del previsto) se dibuja como una caja de su tamaño, altura y color
+  (`FurnitureRecipe.default_for`): un mueble nuevo en el JSON se ve sin tocar código.
+  `ArtStyle.furniture_recipe(tipo)` las guarda.
 
 ## Detalles a tener en cuenta
 
@@ -563,8 +612,21 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   Una arista tiene 7 estados visuales (nada, o pared/puerta en cada altura de `WallStyle.Height`:
   FULL 48 px, LOW 14 px, FLAT 3 px), así que hay 7 x 7 - 1 = 48 tiles (`TilesetFactory.wall_coords`).
   Se necesita una sola capa y no una por eje porque solo así se ordena bien por Y con los agentes.
-  Los tiles se dibujan por columnas con `fill_rect` (generar el TileSet tarda unos 2 ms; dibujarlos
-  probando cada píxel contra un polígono sería unas cien veces más lento).
+  Los tiles los dibuja `WallPainter` por columnas con `fill_rect` (`fill_convex`: un tramo
+  vertical por columna; dibujarlos probando cada píxel contra un polígono sería unas cien veces más
+  lento). **Volumen**: cada pared tiene un grosor (`WallPainter.THICKNESS` = 0,12 de celda) hacia
+  dentro de la celda dueña, así que se ven su cara de delante (con base, zócalo de madera hasta
+  12 px, moldura y color de pared), su remate y el canto del extremo que mira al jugador; si la
+  otra arista del tile tiene algo, la cara empieza tras su grosor (esquina interior). La pared X se
+  alarga un grosor más allá de su vértice derecho para cerrar la esquina de delante, por eso el
+  tile mide 80 px de ancho (`WALL_MARGIN` = 8 a cada lado, el rombo sigue centrado y alineado).
+  Las puertas llevan marco, umbral en el suelo del hueco, dintel en FULL y una hoja abierta junto a
+  la jamba del principio; en FLAT, el umbral de madera marca el hueco. El canto de una pared mira
+  hacia donde miran las caras de la otra arista (en una esquina de delante queda en su mismo plano),
+  así que lleva sus bandas. Colores planos por banda (`ArtStyle.wall_colors_x/_y` lista los de la
+  cara visible, para las comprobaciones por píxeles). Dibujar el atlas cuesta unos 20 ms: se guarda
+  por estilo (`TilesetFactory._wall_images`), así que el TileSet tarda ~25 ms la primera vez y
+  menos de 1 ms después.
 - **Modo corte de paredes** (solo vista; no está en `sim/` ni se guarda): `WallViewMode` (Arriba,
   Corte, Bajas, Ocultas; por defecto Corte), `WallVisibility.height_for` (lógica pura) y
   `LevelView.set_wall_mode`. En Corte, una pared se baja si la celda de **atrás** (norte para una
@@ -577,8 +639,9 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   vistas previas de construcción y las etiquetas usan siempre la altura completa.
 - El terreno se dibuja en su propia `TileMapLayer` (la más baja de `LevelView`, bajo la rejilla y el
   suelo): `TilesetFactory.build(catalogo)` añade una fuente `TERRAIN_SOURCE_ID` con un rombo por
-  terreno (arte provisional: color del terreno con borde más oscuro y un detalle suave según su
-  id) en `terrain_coords(indice)` = (índice - 1, 0). `EntranceLayer` marca los puntos de llegada.
+  terreno (`GroundPainter.paint_terrain`) en `terrain_coords(indice)` = (índice - 1, 0). La fuente de
+  suelo tiene un rombo por acabado del estilo en `floor_coords(indice)` = (índice, 0).
+  `EntranceLayer` marca los puntos de llegada.
 - El tinte de habitaciones (`RoomOverlay`) se inserta entre el suelo y las paredes
   (`LevelView.add_ground_overlay`) para no teñir las paredes; su etiqueta flota por encima.
 - Los comandos de forma (`fill_rect_floor`, `outline_rect_walls`, `build_room`, ...) solo añaden
@@ -595,16 +658,25 @@ Nota: el ratón inyectado no mueve el cursor real del sistema, por eso `CellCurs
   pared. Con las paredes completas (modo Arriba) los agentes dentro de una habitación quedan
   tapados por sus paredes frontales; el modo Corte lo resuelve.
 - **Muebles en la vista** (`FurnitureLayer`): un `Node2D` por **celda de la huella** de cada mueble,
-  también colgado de `get_entities_root()` para ordenarse por Y con paredes y agentes; cada trozo
-  dibuja su parte de la caja (cara de arriba elevada la altura del tipo y las dos caras de delante,
-  con almohada en la celda origen de la cama, hojas en la planta y la alfombra plana). El nodo está
+  también colgado de `get_entities_root()` para ordenarse por Y con paredes y agentes; cada nodo
+  dibuja los trozos de la receta del mueble que caen en su celda (ver «Estilo visual»). El nodo está
   `SORT_OFFSET` = 1 px por detrás del centro de la celda, así que un agente sobre la misma celda se
   dibuja delante (el huésped tumbado sobre la cama). Se rehace entero con `furniture_changed`. Los
   muebles se dibujan siempre enteros: el modo corte solo afecta a las paredes.
   `FurnitureLayer.top_point(celda, tipo)` da el punto de la cara de arriba (para comprobar por
-  píxeles). `AgentView.is_lying()` es true para un huésped STAYING sobre una celda no pisable (su
-  cama) y entonces se dibuja tumbado. `FurniturePreview` dibuja la huella y los puntos de uso (y el
-  del empleado) en verde o rojo con el coste o el motivo.
+  píxeles; en la cama, en su celda de los pies se ve la colcha, del color de la cama).
+  `AgentView.is_lying()` es true para un huésped STAYING sobre una celda no pisable (su cama) y
+  entonces se dibuja tumbado a lo largo de la cama, con la cabeza en la almohada: su nodo (y su
+  punto de ordenación) pasa al centro de la celda de la almohada (la origen sin girar), esté el
+  agente en esa celda o en la de los pies, así que lo que hay delante de esa celda (paredes,
+  muebles) lo tapa y, si la celda de los pies queda delante, su colcha le cubre las piernas
+  (`AgentView.lying_body_point()` da el punto del cuerpo que miran las comprobaciones). No
+  ordenarlo más adelante: pasaría por encima de la pared de delante. Las personas (`AgentView`) tienen piernas, torso con
+  un lado en sombra, brazos y cabeza con pelo (piel y pelo por id, de las listas del estilo); el
+  centro del torso (`BODY_CENTER_OFFSET`, pies − 9,5 px) es siempre del color de la ropa (o del
+  chaleco del recepcionista): lo miran las comprobaciones, igual que `BUCKET_POINT` y
+  `lying_body_point()`. `FurniturePreview` dibuja la huella y los puntos de uso (y el del empleado) en
+  verde o rojo con el coste o el motivo.
 - Los paneles de información (`RoomInfoPanel`, `AgentInfoPanel`) ignoran el ratón para no tapar la
   construcción.
 - En los tests, una función conectada a una señal de `GameState` no debe capturar el propio

@@ -65,7 +65,7 @@ func _ready() -> void:
 func _build() -> void:
 	level_view = LevelView.new()
 	add_child(level_view)
-	level_view.setup(state.grid, LEVEL)
+	level_view.setup(state.grid, LEVEL, state.rooms)
 
 	room_overlay = RoomOverlay.new()
 	level_view.add_ground_overlay(room_overlay)

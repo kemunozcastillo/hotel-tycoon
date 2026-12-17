@@ -6,9 +6,11 @@ extends Node2D
 ## encima de todo.
 ##
 ## Sin tipo, el tinte es un tono estable por id (naranja si falta suelo). Con tipo, es el color
-## del tipo si cumple los requisitos y naranja si no (la etiqueta dice el motivo).
+## del tipo, muy suave, si cumple los requisitos y naranja si no (la etiqueta dice el motivo).
 
 const TINT_ALPHA: float = 0.20
+## Con tipo y operativa, el tinte casi desaparece: el acabado del suelo ya dice qué habitación es.
+const OPERATIONAL_TINT_ALPHA: float = 0.06
 const INCOMPLETE_TINT: Color = Color(1.0, 0.6, 0.2, 0.22)
 const HOVER_TINT: Color = Color(1.0, 1.0, 1.0, 0.12)
 const LABEL_FONT_SIZE: int = 15
@@ -59,7 +61,7 @@ static func tint_of(room: Room, type: RoomType = null, status: RoomStatus = null
 	if type != null:
 		if status != null and not status.is_operational():
 			return INCOMPLETE_TINT
-		return Color(type.color, TINT_ALPHA)
+		return Color(type.color, OPERATIONAL_TINT_ALPHA)
 	if not room.has_complete_floor:
 		return INCOMPLETE_TINT
 	return Color.from_hsv(fmod(room.id * 0.17, 1.0), 0.45, 0.95, TINT_ALPHA)

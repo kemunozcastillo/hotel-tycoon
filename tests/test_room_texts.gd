@@ -99,7 +99,7 @@ func test_tint_uses_type_color_when_operational_and_warning_when_not() -> void:
 	var good_room: Room = good[1]
 	var tint: Color = RoomOverlay.tint_of(good_room, good_state.rooms.get_type_of(good_room), good_state.rooms.get_status(good_room))
 	var type_color: Color = good_state.rooms.get_type_of(good_room).color
-	assert_eq(tint, Color(type_color, RoomOverlay.TINT_ALPHA))
+	assert_eq(tint, Color(type_color, RoomOverlay.OPERATIONAL_TINT_ALPHA))
 
 	var bad: Array = _typed_room(Vector2i(2, 2), &"bathroom", false)
 	var bad_state: GameState = bad[0]
